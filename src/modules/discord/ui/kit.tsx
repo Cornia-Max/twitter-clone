@@ -34,6 +34,7 @@ export type ModalState =
   | { kind: 'leave'; serverId: Id }
   | { kind: 'rules'; serverId: Id }
   | { kind: 'about'; serverId: Id }
+  | { kind: 'events'; serverId: Id }
   | { kind: 'status' }
   | { kind: 'switcher' }
   | { kind: 'boost'; serverId: Id }

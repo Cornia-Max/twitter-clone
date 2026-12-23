@@ -4,6 +4,7 @@ import { findActor, getActor, rememberActor } from '@/world/actors';
 import { activeEmployees } from '@/world/company';
 import { actorOfDomain, deskFor } from '@/world/desks';
 import { buyerAt } from '@/world/fans';
+import { employerOf } from '@/world/hands';
 import { findOrg, orgActor } from '@/world/orgs';
 import { persona } from '@/world/personas';
 import { inventedOwner } from '@/world/sites';
@@ -111,6 +112,10 @@ export async function whoIsAt(address: string, writtenBy?: string): Promise<Reci
     return atOwnDomain(address, domainOf(address));
 
   if (accountAt(address)) return { kind: 'self' };
+
+  // Whoever works for the player reads their own mail. The office of the company only gets what is meant for nobody there.
+  const mailbox = departmentOf(address) ? undefined : findActor('email', address);
+  if (mailbox && employerOf(mailbox.id)) return { kind: 'actor', actor: mailbox };
 
   const desk = deskFor(address);
   if (desk) return { kind: 'desk', desk };

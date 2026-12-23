@@ -4,24 +4,25 @@ import { oneLine } from '@/brain/quote';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { clockWaits } from '@/kernel/time';
 import { actorCard, converse, getActor, noteAbout, rememberActor } from '@/world/actors';
-import { worldBrief } from '@/world/brief';
+import { inHomeTime, worldBrief } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { enact } from '@/world/deeds';
+import { atThere, isoThere } from '@/world/governments/seats';
 import { publishHeadline } from '@/world/headlines';
 import { claimIn, unfounded, waysAt } from '@/world/house-ways';
 import { recall, record } from '@/world/journal';
 import { setHolding, standing } from '@/world/holdings';
 import { usd } from '@/world/money';
 import { moverLine, officeLine, planOffice, readsAsOffice } from '@/world/offices';
-import { playerName } from '@/world/player';
+import { getPlayer, playerName } from '@/world/player';
 import { inventedSite, versionsOf } from '@/world/sites';
 import { activeSeat, forTheBoard } from '@/world/seats';
 import { insideMark } from '@/world/story/door';
-import { affect, book, cashOf, changeHeads, levelsNow, numbersLine } from './books';
+import { affect, book, cashOf, changeHeads, groupLine, levelsNow, numbersLine } from './books';
 import { leaves } from './opening';
 import { tell } from './tell';
 import {
@@ -37,6 +38,8 @@ import {
   logged,
   nameOf,
   openThread,
+  ownerName,
+  parentFor,
   peopleOf,
   personThread,
   put,
@@ -71,9 +74,32 @@ declare module '@/kernel/scheduler' {
       outcome?: Outcome;
       /** How often it was tried again. */
       again?: number;
+      /** Parts of the same order that the boss wants at a later moment. */
+      later?: Part[];
+      /** Parts before this one are over: what came of them stands in the order. */
+      goesOn?: boolean;
     };
   }
 }
+
+export interface Part {
+  at: Ms;
+  deed: string;
+}
+
+/* ----------------------------------------------------- the clock -------------------------------------------------- */
+
+const zone = (): string => getPlayer()?.home.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** What the boss's own clock shows: "tomorrow at nine" is meant by that one. */
+const bossClock = (at: Ms = clock.now()): string =>
+  `On the boss's clock it is ${isoThere(at, zone())}, ${inHomeTime(at, { weekday: 'long' })}.`;
+/** '2026-12-29T09:00' on that clock, when it is still to come. */
+const moment = (text?: string | null): Ms | undefined => {
+  const at = text ? atThere(text, zone()) : null;
+  return at && at > clock.now() + MINUTE ? at : undefined;
+};
+export const dayAndHour = (at: Ms): string =>
+  inHomeTime(at, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 /* ------------------------------------------------------ prompts --------------------------------------------------- */
 
@@ -98,8 +124,11 @@ export function insideOf(firm: Firm, over?: Id): string {
     firm.kind === 'held' &&
       (activeSeat(firm.id)
         ? `The boss is ${playerName()}: ${standing(firm.id)} Everybody knows that.`
-        : `The boss is ${playerName()}, who took the company over ${daysAgo(firm.since)}, owns it and decides there now. Everybody knows that.`),
+        : parentFor(firm)
+          ? `The boss is ${playerName()}, who runs ${ownerName(firm)}. ${ownerName(firm)} bought the company ${daysAgo(firm.since)}, owns it, and ${playerName()} decides there now. Everybody knows that.`
+          : `The boss is ${playerName()}, who took the company over ${daysAgo(firm.since)}, owns it and decides there now. Everybody knows that.`),
     `Known inside: ${numbersLine(firm)}`,
+    groupLine(firm),
     officeLine(firm.id),
     waysAt(firm.id),
     says && `Its website said when it was written: ${says}`,
@@ -133,6 +162,7 @@ function situation(firm: Firm, person: Person | undefined, thread: Thread): stri
   return [
     'This is the internal chat of the company. Messages are short. People here are paid to answer, but they answer like colleagues with a job of their own, not like assistants: late at night they may be asleep, they ask back when an order is vague, they say what it costs and takes, they object when they think it is wrong, and they can refuse.',
     WHO_DECIDES,
+    bossClock(),
     `<company>\n${insideOf(firm)}\n</company>`,
     person && `You are ${personLine(person)}.`,
     person && moverLine(person.id),
@@ -146,7 +176,7 @@ function situation(firm: Firm, person: Person | undefined, thread: Thread): stri
         order.plan
           ? ` Your plan on the table: ${order.plan.text} (${usd(order.plan.cents)}, ${order.plan.days} days). Only the boss can approve it, with the button under it.`
           : ''
-      }${order.stage === 'running' ? ` Work on it is going on and will be done around ${new Date(order.dueAt ?? 0).toDateString()}.` : ''}${order.result ? ` ${{ failed: 'It did not come about', running: 'So far' }[order.stage as string] ?? 'It is finished'}: ${order.result} What does not stand there has not been done, whatever anybody wrote.` : ''}${OVER.includes(order.stage) ? ' What the boss wants now, more of it, a part that is missing or something new, is work again: begin it with this answer.' : ''}`
+      }${order.stage === 'running' ? ` Work on it is going on and will be done around ${dayAndHour(order.dueAt ?? 0)}.` : ''}${order.result ? ` ${{ failed: 'It did not come about', running: 'So far' }[order.stage as string] ?? 'It is finished'}: ${order.result} What does not stand there has not been done, whatever anybody wrote.` : ''}${OVER.includes(order.stage) ? ' What the boss wants now, more of it, a part that is missing or something new, is work again: begin it with this answer.' : ''}`
   ]
     .filter(Boolean)
     .join('\n');
@@ -156,6 +186,10 @@ function situation(firm: Firm, person: Person | undefined, thread: Thread): stri
 
 /** Nothing is being done for it any more. What the boss says next can start it again. */
 const OVER: string[] = ['done', 'failed', 'dropped', 'refused'];
+
+/** "20 minutes, from 2026-12-29T09:00: what is done". */
+const AT_ONCE =
+  /^\s*(\d+(?:\.\d+)?)\s*(minutes?|min|hours?|h)\b(?:[\s,]*(?:from|at|on|not before|starting)?\s*(\d{4}-\d\d-\d\d[T ]\d\d:\d\d))?\s*[:.,-]\s*([\s\S]{8,})$/i;
 
 const readPlan = (text = ''): { days: number; text: string } | null => {
   const match = /^\s*(\d+(?:\.\d+)?)\s*days?\s*[:.,-]\s*([\s\S]{8,})$/i.exec(text);
@@ -168,10 +202,13 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
   if (!person || !runs(firm.id)) return [];
   const { order } = thread;
   // Neither a no nor a finished piece of work is the end: the boss may say it once more, or want something else about it.
-  const mayPlan = !order || ['talking', 'proposed', ...OVER].includes(order.stage);
+  // What waits for its hour, or costs nothing, can still be changed before it happens.
+  const waits =
+    order?.stage === 'running' && !order.paidCents && (order.dueAt ?? 0) > clock.now() + 20 * SECOND;
+  const mayPlan = !order || waits || ['talking', 'proposed', ...OVER].includes(order.stage);
   const target = (what: string): Thread => {
     if (!order) return orderFrom(firm, person, thread, what, at);
-    if (OVER.includes(order.stage)) takeUpAgain(thread);
+    if (waits || OVER.includes(order.stage)) takeUpAgain(thread);
     return thread;
   };
   const plan: Ability = {
@@ -193,19 +230,17 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
   };
   const start: Ability = {
     id: 'do_it_now',
-    what: 'simply do what the boss wants, today, without a plan to approve. Saying that you do it does nothing, only this does: whenever it is clear, costs nothing extra, can be taken back and is within your own job, also when you have doubts, which you say in the same breath, and always when the boss repeats it after hearing them: change a text or a price on the website, publish something, answer somebody in the name of the company, call people in, send a letter, stop something. text has to start with the minutes it takes: "20 minutes: exactly what is done, with every word, name and number that belongs to it"',
+    what: 'simply do what the boss wants, today, without a plan to approve. Saying that you do it does nothing, only this does: whenever it is clear, costs nothing extra, can be taken back and is within your own job, also when you have doubts, which you say in the same breath, and always when the boss repeats it after hearing them: change a text or a price on the website, publish something, answer somebody in the name of the company, call people in, send a letter, stop something. text has to start with the minutes it takes: "20 minutes: exactly what is done, with every word, name and number that belongs to it", and nothing public beyond what the boss wants. When the boss named a day or an hour at which it is to be done (not one that only stands in the text or belongs to an event that is put up now), that stands behind the minutes, on their clock: "20 minutes, from 2026-12-29T09:00: ...". Then it really happens at that moment and not before. When only a part of it is for later, no moment stands there, and the text says which part is for when',
     allow: ({ text }) =>
-      /^\s*\d+(?:\.\d+)?\s*(?:minutes?|min|hours?|h)\s*[:.,-]\s*[\s\S]{8,}$/i.test(text ?? '')
-        ? true
-        : 'text has to start with the time it takes: "20 minutes: ..."',
+      AT_ONCE.test(text ?? '') ? true : 'text has to start with the time it takes: "20 minutes: ..."',
     run: ({ text = '' }) => {
-      const [, amount, unit, what] =
-        /^\s*(\d+(?:\.\d+)?)\s*(minutes?|min|hours?|h)\s*[:.,-]\s*([\s\S]+)$/i.exec(text) ?? [];
+      const [, amount, unit, from, what] = AT_ONCE.exec(text) ?? [];
+      const startAt = moment(from);
       const days = clamp(Number(amount) / (/^h/i.test(unit) ? 8 : 480), 0.01, 0.95);
       const { id } = target(what);
-      propose(id, { days, text: what.trim(), cents: 0 }, at, true);
+      propose(id, { days, text: what.trim(), cents: 0, startAt }, at, true);
       approve(id, true);
-      return `${nameOf(person.id)} started at once: ${what.trim()}`;
+      return `${nameOf(person.id)} ${startAt ? `does it on ${dayAndHour(startAt)}` : 'started at once'}: ${what.trim()}`;
     }
   };
   const refuse: Ability = {
@@ -222,8 +257,17 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
       return `${nameOf(person.id)} refused: ${text}`;
     }
   };
+  const callOff: Ability = {
+    id: 'call_it_off',
+    what: 'stop the work on it, because the boss does not want it any more. Without this it still happens',
+    run: () => {
+      drop(thread.id);
+      return `${nameOf(person.id)} stopped: ${thread.title}`;
+    }
+  };
   return [
     ...(mayPlan ? [start, plan] : []),
+    ...(order?.stage === 'running' ? [callOff] : []),
     ...(order && ['talking', 'proposed'].includes(order.stage) ? [refuse] : [])
   ];
 }
@@ -232,12 +276,16 @@ function noteWork(firm: Firm, text: string, who: Id[] = [], weight = 0.25, at?: 
   record({ text: `${firm.name}: ${text}`, who: [firm.id, ...who], weight, mine: true, at });
 }
 
-/** A request that was over goes on with what the boss has just said about it. */
+/** A request that was over, or still waits, goes on with what the boss has just said about it. */
 function takeUpAgain(thread: Thread): void {
+  cancelTask(`hq.finish:${thread.id}`);
+  cancelTask(`hq.deed:${thread.id}`);
   const wanted = thread.messages.findLast(({ from }) => from === 'player')?.text;
   editThread(thread.id, (t) => {
     if (!t.order) return;
-    if (wanted) t.order.text = wanted;
+    // A change to what still waits is said about the order, and is not the whole of it.
+    if (wanted)
+      t.order.text = t.order.stage === 'running' ? `${t.order.text}\nThen: ${wanted}`.slice(-3000) : wanted;
     for (const key of ['result', 'paidCents', 'startedAt', 'dueAt', 'asked'] as const) delete t.order[key];
   });
 }
@@ -272,9 +320,14 @@ export function orderFor(firm: Firm, actorId: Id, wanted: string): Thread {
 }
 
 export const titleOf = (text: string): string => {
-  const [start] = text.trim().split(/(?<=[.!?])\s|\n/);
+  // A sentence that ends inside a quotation is not the end of what the boss said.
+  const whole = text.trim();
+  const start =
+    [...whole.matchAll(/[.!?]\s|[.!?]["”]\s+(?=[A-Z])|\n/g)]
+      .map(({ index, 0: end }) => whole.slice(0, index + end.trimEnd().length))
+      .find((part) => (part.match(/["“”]/g) ?? []).length % 2 === 0) ?? whole.replace(/\s+/g, ' ');
   // A greeting says nothing about the rest, and a quotation that is cut open reads like a mistake.
-  const first = (start.length < 12 ? oneLine(text) : start).replace(/[.!]$/, '');
+  const first = (start.length < 12 ? oneLine(text) : start).replace(/[.!:]$/, '');
   const cut = first.length > 72 ? `${first.slice(0, 70).replace(/\s+\S*$/, '')}…` : first;
   const open = (cut.match(/["“”]/g) ?? []).length % 2 === 1;
   const before = cut.slice(0, cut.search(/["“][^"“”]*$/)).replace(/[\s:,]+$/, '');
@@ -283,7 +336,7 @@ export const titleOf = (text: string): string => {
 
 export function propose(
   threadId: Id,
-  plan: { days: number; text: string; cents: number },
+  plan: { days: number; text: string; cents: number; startAt?: Ms },
   at: Ms = clock.now(),
   /** The boss is told somewhere else. */
   quiet = false
@@ -472,16 +525,17 @@ export const askAgain = (threadId: Id): void => {
 };
 
 /** Friction is one thing, a company that does nothing its head says another. */
-export const WHO_DECIDES = `The boss decides, and their word is the approval. They are in office and everybody there knows it: nobody asks for proof of that, for minutes or for a resolution of the board. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice, who may open a file or a page) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Taking the company's own posts, files, data, repositories or pages down for good is lawful and the boss's to decide: they warn once and have the plan ready with that same answer, and when the boss says it again they do it. It is no reason to refuse, to ask the board or to offer something milder a second time. The same holds for giving away what is the company's own, the weights of a model above all: warned once, said again, done. When the order itself says that it is final, the warning and the work come in one answer. What the boss says in a chat is said: nobody asks for it in writing, for a ticket, a signature or a finished review. Asked for a suggestion, they make one, with a name and a number.`;
+export const WHO_DECIDES = `The boss decides, and their word is the approval. They are in office and everybody there knows it: nobody asks for proof of that, for minutes or for a resolution of the board. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice, who may open a file or a page) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Taking the company's own posts, files, data, repositories or pages down for good is lawful and the boss's to decide: they warn once and have the plan ready with that same answer, and when the boss says it again they do it. It is no reason to refuse, to ask the board or to offer something milder a second time. The same holds for giving away what is the company's own, the weights of a model above all: warned once, said again, done. An offer for another company is a letter and binds nobody: they send it when the boss says so, find out themselves whom to write to, and the board votes on the price before anything is signed. When the order itself says that it is final, the warning and the work come in one answer. What the boss says in a chat is said: nobody asks for it in writing, for a ticket, a signature or a finished review. Asked for a suggestion, they make one, with a name and a number.`;
 
 const ASSIGN = `The boss of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
 Pick by who would really be responsible, not by who sounds nicest. If it is several people's job, the one who would have to answer for it.
 The answer is theirs: one to three short messages in their own way of writing. At this moment nothing is done yet, not even when it goes fast: they never write "Done" or that something is up, they say that they are on it. They judge the order like somebody who has to carry it out and live with it. Vague orders get a question back. Bad ideas get an objection. Good ones may still be too expensive, too early or not their priority. They never simply cheer.
 ${WHO_DECIDES}
-plan: whenever it is clear enough to say what will be done, what it costs and how long it takes. The work only happens through plan: when messages say that they do it, are doing it or have done it, plan is there. Null only when they ask back or refuse. costUsd is everything the company pays for it at real prices for a company of this size; 0 when it is only the time of people who are paid anyway. days are working days in reality, also parts of one: a text, a price or a banner on a page 0.03, a post or a notice 0.02, a statement to the press 0.1, a letter to customers 0.3, a campaign two or three weeks, a new product months.
+plan: whenever it is clear enough to say what will be done, what it costs and how long it takes. The work only happens through plan: when messages say that they do it, are doing it or have done it, plan is there. Null only when they ask back or refuse. It holds what the boss ordered and nothing public beyond it: no post, note, page, mail or announcement that nobody asked for; whoever thinks one is needed says so in messages. It promises no screenshot, no check and no word later, and messages do not either: what came of it is told by itself. An hour without a zone is meant on the boss's clock. costUsd is everything the company pays for it at real prices for a company of this size, but never the price of a company that is to be bought: that is paid at closing, months later, and by then agreed with its owners and the board; 0 when it is only the time of people who are paid anyway. days are working days in reality, also parts of one: a text, a price or a banner on a page 0.03, a post or a notice 0.02, a statement to the press 0.1, a letter to customers 0.3, a campaign two or three weeks, a new product months.
 What cannot be taken back (jobs, a purchase, a lawsuit, a contract over years) is where they dig in; still, when the order says what is wanted, they also put a plan with a price and a date on the table instead of only asking.
 office: only when the order is that the head office moves to another town or that one more office opens somewhere: "move" or "open", the town with region and country, and the boss's reason, separated by |, like "move | Austin, Texas, United States | lower rent". Then plan is null, and messages say that they work out rent, taxes, papers and who of the staff would come, that it stands on the page Offices for the boss to decide, and what they think of it. Otherwise null.
-atOnce: true when the order is clear, costs nothing extra and can be taken back: a text, a banner, a price, a limit, a logo on the website, a post, a notice, an invitation. Then they start, and messages say so, with any doubt, instead of asking for approval. False for what costs money, touches many people's jobs or binds the company.
+startAt: the moment on the boss's clock, like "2026-12-29T09:00", when they said when it is to happen ("tomorrow at 9", "not before nine", "on Monday morning"): nobody begins before it, and it happens at that moment by itself. It is when the company does the thing, never a date that belongs to what is put up: an event for Friday, a text that says "see you on Monday" or a sale until the 31st is put up now, so null. Null too when they named none, and when only a part of the order is for later: then the plan says which part is for when.
+atOnce: true when the order is clear, costs nothing extra and can be taken back, also when it is for a later moment, and always when the boss gave the very words of a post, an event or a page: a text, a banner, a price, a limit, a logo on the website, a post, a notice, an invitation. Then they start, and messages say so, with any doubt, instead of asking for approval. False for what costs money, touches many people's jobs or binds the company.
 refuses: true only when they would really not do it: illegal, against their conscience, or clearly ruinous. Then the messages say so. Never for deleting, changing or giving away something the company owns itself, a dataset, a repository, a post, a page, the weights of a model, however many people use it: then they warn in one message that it cannot be brought back, name the milder way, and plan is there with exactly what was ordered and atOnce false.`;
 
 async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
@@ -519,6 +573,7 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
         .join('\n')}\n</staff>`,
       thread.order.forCompanyId &&
         `What they do is for another company of the boss: ${currentCompany()?.name ?? 'their start-up'}.`,
+      bossClock(),
       `<order from="${playerName()}">\n${oneLine(thread.order.text).slice(0, 2000)}\n</order>`
     ]
       .filter(Boolean)
@@ -536,6 +591,7 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
             ),
           costUsd: z.number(),
           days: z.number(),
+          startAt: z.string().nullable(),
           atOnce: z.boolean()
         })
         .nullable(),
@@ -561,7 +617,8 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
       {
         text: answer.plan.what.trim(),
         cents: Math.round(Math.max(0, answer.plan.costUsd) * 100),
-        days: clamp(answer.plan.days, 0.01, 540)
+        days: clamp(answer.plan.days, 0.01, 540),
+        startAt: moment(answer.plan.startAt)
       },
       at,
       now
@@ -606,7 +663,10 @@ export function approve(
       ok: false,
       message: `${firm.name} has ${usd(cashOf(firm) ?? 0)}. That does not cover ${usd(plan.cents)}.`
     };
-  const dueAt = now + (itself ? atDesk(plan.days) : workingTime(plan.days));
+  const wait = plan.startAt && plan.startAt > now ? plan.startAt : undefined;
+  // For something quick the moment the boss named is when it is there. Real work needs its time from then on.
+  const dueAt =
+    (wait ?? now) + (itself || (wait && plan.days < 1) ? atDesk(plan.days) : workingTime(plan.days));
   editThread(
     threadId,
     (t) => void Object.assign(t.order!, { stage: 'running', startedAt: now, dueAt, paidCents: plan.cents })
@@ -615,8 +675,8 @@ export function approve(
     threadId,
     'note',
     itself
-      ? `${nameOf(thread.withId)} is on it`
-      : `${playerName()} approved ${plan.cents ? `${usd(plan.cents)} and ` : ''}${daysOf(plan.days)}`,
+      ? `${nameOf(thread.withId)} ${wait ? `does it on ${dayAndHour(wait)}` : 'is on it'}`
+      : `${playerName()} approved ${plan.cents ? `${usd(plan.cents)} and ` : ''}${daysOf(plan.days)}${wait ? `. It starts on ${dayAndHour(wait)}` : ''}`,
     now
   );
   noteWork(
@@ -730,7 +790,8 @@ const OUTCOME = `A piece of work in a company is over. You decide how it turned 
 The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so. The last thing the boss wrote counts, also over the plan: when they insisted or changed something after it, exactly that was carried out, also when it cannot be undone. Nobody holds a part of it back for a check or for one more confirmation. The boss is in office and the order is valid: that nobody could find a decision, an approval or a record behind it never happens. A setting, a text, a post, a note or a page of the company's own takes minutes and simply comes out as ordered.
 result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
 report: what the person responsible writes to the boss in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes. It names no check, test, review or try that is not part of the plan, and promises nothing for later. The boss is called by name or role, never he or she.
-deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), publish, change, gate, hide or delete something on its Hugging Face, GitHub, Discord, LinkedIn, YouTube or app store page or answer somebody there, open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling, put a planned model on the line-up, move it, change it or call it off, open the weights of a model. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null only when no page, account, app, price, setting or plan for a model is different now.
+deed: what the boss ordered of what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), publish, change, gate, hide or delete something on its Hugging Face, GitHub, Discord, LinkedIn, YouTube or app store page or answer somebody there, open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, write to the owners of another company with an offer to buy it (its name, the price, the part and the letter when the boss gave them), stop selling, put a planned model on the line-up, move it, change it or call it off, open the weights of a model. The words the boss ordered, exactly. When the order has several parts in different places, every one of them stands in it. A public step that is only in the plan, a post, a note, a page or an announcement that the boss never asked for, does not. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null only when no page, account, app, price, setting or plan for a model is different now.
+later: usually empty. The parts of the order that the boss wants at another moment that is still to come ("and at noon delete it again", "on Friday the second post"): the moment on their clock, like "2026-12-29T12:00", and the whole deed. They are then not in deed, and result and report do not call them done. Never something the boss did not order.
 extraCostUsd: the final bill against the budget in the plan: 0 when they match, more than 0 when it cost more, negative when some of that budget was left.
 staff: people it added to or removed from the payroll, usually 0.`;
 
@@ -743,6 +804,7 @@ const Outcome = z.object({
       'customers, readers or partners can see or feel what result says: a price, a page, an app, a limit, a post'
     ),
   deed: z.string().nullable(),
+  later: z.array(z.object({ at: z.string(), deed: z.string() })).optional(),
   extraCostUsd: z.number(),
   staff: z.number(),
   renamedTo: z.string().nullable().describe('only when the company itself has a new name now, else null'),
@@ -804,11 +866,11 @@ async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
       `<plan>\n${order.plan!.text}\nBudget ${usd(order.plan!.cents)}, ${order.plan!.days} working days. Agreed on ${new Date(order.startedAt ?? at).toDateString()}\n</plan>`,
       `<talk>\n${talk.join('\n')}\n</talk>`,
       order.forCompanyId && `The work was for the boss's other company, ${currentCompany()?.name}.`,
-      `Today is ${new Date(at).toDateString()}. The time is up and the work is behind them: tell what came out of it.`
+      `${bossClock(at)} The time is up and the work is behind them: tell what came out of it.`
     ]
       .filter(Boolean)
       .join('\n'),
-    schema: Outcome
+    schema: Outcome.extend({ later: z.array(z.object({ at: z.string(), deed: z.string() })) })
   });
   const result = outcome.result.trim();
   // What takes minutes and costs nothing is a change somewhere: a post, a price, a model on the line-up. It is looked at
@@ -818,8 +880,19 @@ async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
     getActor(companyActorId(firm)) && (outcome.deed?.trim() || ((outcome.outside || quick) && result));
   // From here on it is the company that acts. A task of its own, so that a closed phone cannot swallow it. Until it has
   // happened the order is still being worked on: nobody reads "Done" above something that then does not come about.
+  const later = (outcome.later ?? [])
+    .flatMap((part) => {
+      const when = moment(part.at);
+      return when && part.deed.trim().length > 8 ? [{ at: when, deed: part.deed.trim() }] : [];
+    })
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 5);
   if (deed)
-    schedule('hq.deed', { firmId: firm.id, threadId, deed, outcome }, { at, key: `hq.deed:${threadId}` });
+    schedule(
+      'hq.deed',
+      { firmId: firm.id, threadId, deed, outcome, later },
+      { at, key: `hq.deed:${threadId}` }
+    );
   else {
     settle(firm, threadId, outcome, result, at);
     // What the outside sees is written down by the deed itself.
@@ -869,9 +942,18 @@ function report(firm: Firm, thread: Thread, text: string, at: Ms): void {
 /** Tries of something that did not work the first time and may later: the limit of a site, somebody who is away. */
 const MOST_TRIES = 2;
 
+/** Cut between words, and never inside an address: half a link leads nowhere. */
+function short(text: string, most: number): string {
+  if (text.length <= most) return text;
+  return `${text
+    .slice(0, most)
+    .replace(/\s+\S*$/, '')
+    .replace(/[\s,;:]+$/, '')}…`;
+}
+
 /** An order becomes true outside, with everything a company in this world can do. Only then somebody says that it is done. */
 async function carryOut(
-  { firmId, threadId, deed, outcome, report: words = '', again = 0 }: TaskMap['hq.deed'],
+  { firmId, threadId, deed, outcome, report: words = '', again = 0, later = [], goesOn }: TaskMap['hq.deed'],
   at: Ms
 ): Promise<void> {
   const firm = getFirm(firmId);
@@ -894,25 +976,31 @@ async function carryOut(
     !done ? ['nothing came of it'] : !done.happened ? [done.text] : (done.failed ?? []).filter(Boolean)
   ).map((why) => why.replace(/^not done\s*[.:]\s*/i, ''));
   // What is really different now, whatever was reported before: the boss sees it here first.
-  for (const what of did) put(threadId, 'note', oneLine(what).slice(0, 300), at);
-  for (const why of failed) put(threadId, 'note', `Not done: ${oneLine(why).slice(0, 260)}`, at);
-  const before = again ? (thread.order.result ?? '').replace(/\s*Not done: .*$/s, '') : '';
+  for (const what of did) put(threadId, 'note', short(oneLine(what), 900), at);
+  for (const why of failed) put(threadId, 'note', `Not done: ${short(oneLine(why), 700)}`, at);
+  const before = again || goesOn ? (thread.order.result ?? '').replace(/\s*Not done: .*$/s, '') : '';
   const really = [before, ...did, ...failed.map((why) => `Not done: ${why}`)].map(oneLine).filter(Boolean);
   const nothing = !did.length && !before && failed.length > 0;
-  const result = (really.length ? really.join(' ') : (outcome?.result.trim() ?? done?.text ?? '')).slice(
-    0,
-    600
-  );
+  const result = short(really.length ? really.join(' ') : (outcome?.result.trim() ?? done?.text ?? ''), 1600);
 
-  const told = await tellHow(firm, thread, { did, failed, again }, at);
+  const told = await tellHow(firm, thread, { did, failed, again, later }, at);
   if (told.again) {
     // Promised, so it happens: until then the order stays open, with the day on it.
     const next = at + told.again.hours * HOUR;
     editThread(threadId, (t) => void Object.assign(t.order!, { stage: 'running', result, dueAt: next }));
     schedule(
       'hq.deed',
-      { firmId, threadId, deed: told.again.what, outcome, again: again + 1 },
+      { firmId, threadId, deed: told.again.what, outcome, again: again + 1, later, goesOn },
       { at: next, key: `hq.deed:${threadId}` }
+    );
+  } else if (later.length) {
+    // The boss named a moment for the rest: the order stays open until then.
+    const [next, ...rest] = later;
+    editThread(threadId, (t) => void Object.assign(t.order!, { stage: 'running', result, dueAt: next.at }));
+    schedule(
+      'hq.deed',
+      { firmId, threadId, deed: next.deed, outcome, later: rest, goesOn: true },
+      { at: Math.max(at, next.at), key: `hq.deed:${threadId}` }
     );
   } else if (nothing) {
     editThread(threadId, (t) => void Object.assign(t.order!, { stage: 'failed', result }));
@@ -935,13 +1023,13 @@ async function carryOut(
   if (second) put(thread.id, thread.withId, second, at + SECOND);
 }
 
-const TELL = `Somebody in a company carried out what the boss ordered. Write what they now tell the boss in the company's chat: one or two short messages in their own way of writing. What stands under done is done, what stands under failed is not, and there is nothing beyond that: no check, test, second look or visit to a page that is not listed, nothing a colleague did, nothing that will "go out later". With everything done one sentence is enough, a doubt they still have may stand beside it. Where something failed they say what and why, and what they need or what could be done instead. No excuses by the book. The boss is called by name or role, never he or she; they speak of themselves as I. It goes to the boss and to nobody else: a text for customers or partners does not belong here.
+const TELL = `Somebody in a company carried out what the boss ordered. Write what they now tell the boss in the company's chat: one or two short messages in their own way of writing. What stands under done is done, what stands under failed is not, and there is nothing beyond that: no check, test, second look or visit to a page that is not listed, nothing a colleague did, nothing that will "go out later" or that somebody "still has to" do, unless it stands under planned. A file, a repository or a page that somebody would want to look at is named with its address. With everything done one sentence is enough, a doubt they still have may stand beside it. Where something failed they say what and why, and what they need or what could be done instead. No excuses by the book. The boss is called by name or role, never he or she; they speak of themselves as I. No picture, screenshot or file can go along in this chat, now or later: whoever had announced one gives the address of the page instead, if it stands under done. It goes to the boss and to nobody else: a text for customers or partners does not belong here.
 again: only when the reason passes by itself (a limit for the hour, a service that is down, somebody who is asleep) and trying once more has a point: in how many hours, and what exactly will then be done, complete, with every name, word and number. It really happens then, so only with this they may say that they try again. Otherwise null, and they promise nothing.`;
 
 async function tellHow(
   firm: Firm,
   thread: Thread,
-  { did, failed, again }: { did: string[]; failed: string[]; again: number },
+  { did, failed, again, later }: { did: string[]; failed: string[]; again: number; later: Part[] },
   at: Ms
 ): Promise<{ messages: string[]; again?: { hours: number; what: string } }> {
   const person = peopleOf(firm).find(({ id }) => id === thread.withId);
@@ -959,8 +1047,12 @@ async function tellHow(
         `<plan>\n${oneLine(thread.order?.plan?.text ?? '')}\n</plan>`,
         `<done>\n${did.map(oneLine).join('\n') || (failed.length ? 'nothing' : 'everything in the plan')}\n</done>`,
         failed.length > 0 && `<failed>\n${failed.map(oneLine).join('\n')}\n</failed>`,
+        later.length > 0 &&
+          `<planned>\nThese parts happen by themselves at the moment the boss named, and may be mentioned:\n${later
+            .map((part) => `${dayAndHour(part.at)}: ${oneLine(part.deed)}`)
+            .join('\n')}\n</planned>`,
         again >= MOST_TRIES && 'It has been tried often enough: again is null.',
-        `It is ${new Date(at).toUTCString()}.`
+        bossClock(at)
       ]
         .filter(Boolean)
         .join('\n'),
@@ -969,12 +1061,12 @@ async function tellHow(
         again: z.object({ hours: z.number(), what: z.string() }).nullable()
       })
     });
-    const later = failed.length > 0 && again < MOST_TRIES && answer.again;
+    const retry = failed.length > 0 && again < MOST_TRIES && answer.again;
     return {
       messages: answer.messages.map((text) => text.trim()).filter(Boolean),
-      ...(later &&
-        later.what.trim().length > 8 && {
-          again: { hours: clamp(later.hours || 2, 0.5, 14 * 24), what: later.what.trim() }
+      ...(retry &&
+        retry.what.trim().length > 8 && {
+          again: { hours: clamp(retry.hours || 2, 0.5, 14 * 24), what: retry.what.trim() }
         })
     };
   } catch (error) {

@@ -29,7 +29,7 @@ import {
   startPursuit
 } from './state';
 import { agree, importanceOf, learnWorth, openBooks, openTalks, over } from './steps';
-import { addLine, checkLater, listen, nudge } from './talk';
+import { addLine, checkLater, listen, nudge, promise } from './talk';
 import type { Actor, AbilityArgs, Ability } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 import type { Pursuit } from './state';
@@ -160,11 +160,31 @@ function talking(p: Pursuit): Power[] {
         return `${p.name} quietly asks around whether somebody pays more than ${buyerPerson(p)}.`;
       }
     });
+  if (!p.owes && !listing)
+    list.push({
+      id: 'promise_answer',
+      when: 'talk',
+      what: 'take something to the owners, the board or somebody else first and come back with it on a certain day. Whenever this message says that they will discuss, check or decide something and write again. text: what they will bring, in one sentence. amount: in how many days, 1 to 14.',
+      allow: ({ text }) => (text ? true : 'text has to say what they will bring'),
+      run: ({ text = '', amount }) => {
+        promise(p.id, text, amount ?? 3);
+        return `${p.name} will come back to ${buyerPerson(p)} with this: ${text}`;
+      }
+    });
   list.push({
     id: 'end_talks',
     when: 'talk',
     what: 'say no and end it. text: the reason in one sentence, as they see it.',
-    allow: ({ text }) => (text ? true : 'the reason is missing'),
+    allow: ({ text }) => {
+      if (!text) return 'the reason is missing';
+      const theirTurn = !!p.owes || p.messages.findLast(({ from }) => from !== 'note')?.from === 'player';
+      return theirTurn &&
+        /\b(silen\w+|no (?:answer|reply|response)|unanswered|(?:did|has|have) not (?:answer|repl|respond|write|written)\w*|not heard)\b/i.test(
+          text
+        )
+        ? 'the buyer has written last and waits: it is their own answer that is missing'
+        : true;
+    },
     run: ({ text = '' }) => {
       over(p.id, text);
       if (listing && listing.access !== 'granted')

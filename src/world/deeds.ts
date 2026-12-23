@@ -69,6 +69,10 @@ touches lists the names of others whom it concerns enough to hear of it and reac
 later is at most two things that will follow by themselves if nobody interferes, with the hours until then and what would stop it. It is something whoever did this, or the world, does next; never what the player would do: they answer, sign, decide or pay themselves or not at all.
 towardsPlayer is how the deed changes what they feel about the player, -20 to 20, usually 0.`;
 
+/** Refusals that name what is there, or say what is missing. A limit or an account that is not theirs is none of them. */
+const CAN_BE_PUT_RIGHT =
+  /\bwhich\b|several|there (?:is|are)|not said|no such|\bcalled\b|\bneeds?\b|has to|have to|already exists|not (?:a|one of)|nothing (?:to|was)|text:/i;
+
 /** So that a chain of consequences ends some day. */
 const DEEPEST = 6;
 /** Things in the pipeline. More would turn into noise nobody can follow. */
@@ -301,9 +305,10 @@ export async function enact(
   if (!ruling.possible) return { happened: false, text, public: ruling.public, importance };
 
   const did: string[] = [];
-  const failed: string[] = [];
-  for (const { id, amount, text: argument } of ruling.effects.slice(0, options.ordered ? 6 : 4))
-    if (id !== 'none') {
+  const carry = async (effects: typeof ruling.effects): Promise<{ part: string; why: string }[]> => {
+    const refused: { part: string; why: string }[] = [];
+    for (const { id, amount, text: argument } of effects.slice(0, options.ordered ? 6 : 4)) {
+      if (id === 'none') continue;
       const result = await perform(
         actorId,
         id,
@@ -314,12 +319,45 @@ export async function enact(
         at,
         options.ordered
       );
-      if ('refused' in result) failed.push(result.refused);
+      if ('refused' in result)
+        refused.push({ part: `${id}: ${oneLine(argument ?? '').slice(0, 700)}`, why: result.refused });
       else if (result.done) did.push(result.done);
       // Word passed on leaves nothing to look at, but whoever ordered it hears that it was done.
       else if (options.ordered && id === 'tell_somebody' && argument)
         did.push(`Told ${oneLine(argument).slice(0, 300)}`);
     }
+    return refused;
+  };
+  let refused = await carry(ruling.effects);
+  // "Which of the two?" has its answer in the order more often than not: whoever sits there looks once more and does it.
+  const open = options.ordered
+    ? refused.filter(({ why }) => CAN_BE_PUT_RIGHT.test(why) && !/\blimit\b|cannot be reached/i.test(why))
+    : [];
+  if (open.length) {
+    const second = await rule(
+      `<second_try>\nDone already, and never done again: ${did.map(oneLine).join(' / ') || 'nothing yet'}\nThese did not go through:\n${open
+        .map(({ part, why }) => `- ${part}\n  because: ${oneLine(why).slice(0, 700)}`)
+        .join(
+          '\n'
+        )}\nEffects now holds only these, put right with what the reasons and the order say: the exact name, address or number that is there, in the form the power asks for. One that the order leaves open, or that is not there, is left out: nobody guesses which one was meant.\n</second_try>`
+    ).catch((error: unknown) => {
+      // The rest has happened and must not happen again because of this.
+      if (error instanceof BrainError) return null;
+      throw error;
+    });
+    if (second?.possible && second.effects.some(({ id }) => id !== 'none')) {
+      const before = did.length;
+      const still = await carry(second.effects);
+      const solved = did.length - before;
+      if (solved)
+        refused = [
+          ...refused.filter((one) => !open.includes(one)),
+          ...open.slice(solved + still.length),
+          ...still
+        ];
+    }
+  }
+  const failed = refused.map(({ why }) => why);
   if (options.ordered) {
     // What nobody there has the means for is told like everything else that did not work, not passed over.
     for (const part of (ruling as { left?: string[] }).left ?? [])
@@ -347,7 +385,8 @@ export async function enact(
   if (touched.length) tryService('agency')?.stir({ actorIds: touched, about: text });
   // Every link of a chain is less likely than the last one, and the pipeline is finite.
   const room = Math.min(depth ? 1 : 2, MOST_PENDING - pendingTasks('deeds.later').length);
-  if (depth < DEEPEST)
+  // What a company does next that its head has not ordered is for the head to order.
+  if (depth < DEEPEST && !options.ordered)
     for (const { hours, what, unless } of ruling.later.slice(0, Math.max(0, room)))
       if (
         what.trim() &&

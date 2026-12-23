@@ -12,6 +12,7 @@ import './bankruptcy/petition';
 import { court, shield } from './bankruptcy/state';
 import { addPart, runClockwork } from './clockwork';
 import { collectionsPart, watchBills, watchSuits } from './collections';
+import { openBankCounters } from './counter';
 import { creditPart, liftSuspensions } from './credit-card';
 import { clearOverdrafts, depositsPart } from './deposits';
 import { openDesks } from './desk';
@@ -92,6 +93,7 @@ export function startBank(): Unsubscribe[] {
     reportTransit('bank', underway),
     ...watchMoney(),
     ...openDesks(),
+    openBankCounters(),
     watchSuits(),
     watchBills(),
     grantBankPowers(),

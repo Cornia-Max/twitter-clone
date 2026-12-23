@@ -5,6 +5,7 @@ import { castPeople, countryOf, wasOnceNearby } from '@/world/casting';
 import { faces, mayKeep } from '@/world/faces';
 import { AMERICA, isAmerican } from '@/world/names';
 import { crowd, persona, personaId } from '@/world/personas';
+import { getPlayer } from '@/world/player';
 import { insideMark } from '@/world/story/door';
 import { accounts, isSilenced, worldSeed } from './state';
 import { topicOf, topicScores } from './topics';
@@ -296,6 +297,27 @@ export function inPassing(random: Rng): string {
   return `; now: ${read}, types ${random.int(from, to)} words`;
 }
 
+const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+
+/** What comes to somebody's mind: the last things between them and the player, and older ones when it is about those. */
+export function recalled(notes: Actor['relation']['notes'], about = ''): string[] {
+  const [latest, words] = [notes.slice(-3), wordsOf(about)];
+  const older = notes
+    .slice(0, -3)
+    .map((note) => ({ note, shared: [...wordsOf(note.text)].filter((word) => words.has(word)).length }))
+    .filter(({ shared }) => shared > 1)
+    .sort((a, b) => b.shared - a.shared)
+    .slice(0, 2)
+    .map(({ note }) => note);
+  return [...notes.filter((note) => older.includes(note)), ...latest].map(({ text }) => text);
+}
+
+/** Whether somebody is from where the player lives, which on X hardly anybody is by chance. */
+export function isCompatriot({ id, location = '' }: Actor): boolean {
+  const country = getPlayer()?.home.country;
+  return !!country && ((crowd.get().lives[id]?.country ?? '') === country || location.includes(country));
+}
+
 /**
  * One line per person: enough for Claude to write like them, short enough to list twenty. `stranger`: where the player
  * has no part in it, what they once had to do with the player stays out.
@@ -303,7 +325,7 @@ export function inPassing(random: Rng): string {
 export function castLine(
   actor: Actor,
   handle = actor.handles.x ?? actor.name,
-  { stranger = false }: { stranger?: boolean } = {}
+  { stranger = false, about: subject }: { stranger?: boolean; about?: string } = {}
 ): string {
   const { relation } = actor;
   const interests = [...new Set(actor.interests)];
@@ -316,12 +338,7 @@ export function castLine(
   const history =
     relation.familiarity > 2 && !stranger
       ? `; ${mood(relation.sentiment)}${
-          relation.notes.length
-            ? `, remembers: ${relation.notes
-                .slice(-2)
-                .map(({ text }) => text)
-                .join('; ')}`
-            : ''
+          relation.notes.length ? `, remembers: ${recalled(relation.notes, subject).join('; ')}` : ''
         }`
       : '';
   // Older worlds still hold what famous people passed on as if they had said it.

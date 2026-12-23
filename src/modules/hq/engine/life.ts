@@ -11,7 +11,7 @@ import { faces } from '@/world/faces';
 import { knownFor } from '@/world/fame';
 import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
-import { playerName } from '@/world/player';
+import { byTheirNameIn, playerName } from '@/world/player';
 import { activeSeat } from '@/world/seats';
 import { closeMonth, comparable, nextMonth, profitOf } from './books';
 import { checkMoney } from './exit';
@@ -79,63 +79,67 @@ export async function weekOf(firmId: Id, lane: 'react' | 'ambient', at: Ms): Pro
   const since = firm.reviewedAt ?? firm.since;
   const refs = team.map((_, i) => `s${i + 1}`);
   const moved = firm.effects.filter((e) => e.at > since - 10 * DAY).map((e) => `${daysAgo(e.at)}: ${e.why}`);
-  const answer = await brain.json({
-    task: 'hq.week',
-    lane,
-    system: WEEK,
-    maxTokens: 4000,
-    prompt: [
-      worldBrief({ news: 6 }),
-      `<company>\n${insideOf(firm)}\nProducts: ${firm.about.products.map((p) => p.name).join(', ')}\n</company>`,
-      team.length > 0 &&
-        `<staff>\n${team
-          .map(
-            (p, i) =>
-              `${refs[i]}: ${personLine(p)}${unanswered(firm, p.id)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; mood ${Math.round(p.mood * 100)}/100; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`
-          )
-          .join('\n')}\n</staff>`,
-      `<happened>\n${[...recall({ actorId: firmId, about: firm.name, limit: 10 }), ...moved].join('\n') || 'Nothing in particular.'}\n</happened>`,
-      firm.platform && `Moderation: ${decisionsLine(firmId)}`,
-      `<already_on_the_list>\n${firm.roadmap
-        .slice(0, 12)
-        .map(({ title }) => title)
-        .join('; ')}\n</already_on_the_list>`,
-      `Time since the last look: ${Math.max(1, Math.round((at - since) / DAY))} days.`
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    schema: z.object({
-      effects: EFFECTS,
-      people: z.array(
-        z.object({
-          who: z.enum((refs.length ? refs : ['nobody']) as [string, ...string[]]),
-          moodChange: z
-            .number()
-            .describe('points up or down since the last look, -15 to 15, 0 for as before'),
-          writes: z.string().nullable(),
-          does: z.string().nullable()
-        })
-      ),
-      contacts: z
-        .array(
+  const answer = byTheirNameIn(
+    await brain.json({
+      task: 'hq.week',
+      lane,
+      system: WEEK,
+      maxTokens: 4000,
+      prompt: [
+        worldBrief({ news: 6 }),
+        `<company>\n${insideOf(firm)}\nProducts: ${firm.about.products.map((p) => p.name).join(', ')}\n</company>`,
+        team.length > 0 &&
+          `<staff>\n${team
+            .map(
+              (p, i) =>
+                `${refs[i]}: ${personLine(p)}${unanswered(firm, p.id)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; mood ${Math.round(p.mood * 100)}/100; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`
+            )
+            .join('\n')}\n</staff>`,
+        `<happened>\n${[...recall({ actorId: firmId, about: firm.name, limit: 10 }), ...moved].join('\n') || 'Nothing in particular.'}\n</happened>`,
+        firm.platform && `Moderation: ${decisionsLine(firmId)}`,
+        `<already_on_the_list>\n${firm.roadmap
+          .slice(0, 12)
+          .map(({ title }) => title)
+          .join('; ')}\n</already_on_the_list>`,
+        `Time since the last look: ${Math.max(1, Math.round((at - since) / DAY))} days.`
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      schema: z.object({
+        effects: EFFECTS,
+        people: z.array(
           z.object({
-            name: z.string(),
-            who: z.string().describe('under 10 words'),
-            picture: z.enum(['man', 'woman']),
-            text: z.string(),
-            wants: z.string().describe('what they are really after')
+            who: z.enum((refs.length ? refs : ['nobody']) as [string, ...string[]]),
+            moodChange: z
+              .number()
+              .describe('points up or down since the last look, -15 to 15, 0 for as before'),
+            writes: z.string().nullable(),
+            does: z.string().nullable()
           })
-        )
-        .describe('0 to 2'),
-      requests: z
-        .array(z.object({ title: z.string(), detail: z.string(), from: z.string().describe('who wants it') }))
-        .describe('0 to 3'),
-      drafts: z.array(z.string()).describe('0 to 2'),
-      incident: z
-        .object({ title: z.string(), detail: z.string(), severity: z.enum(['low', 'medium', 'high']) })
-        .nullable()
+        ),
+        contacts: z
+          .array(
+            z.object({
+              name: z.string(),
+              who: z.string().describe('under 10 words'),
+              picture: z.enum(['man', 'woman']),
+              text: z.string(),
+              wants: z.string().describe('what they are really after')
+            })
+          )
+          .describe('0 to 2'),
+        requests: z
+          .array(
+            z.object({ title: z.string(), detail: z.string(), from: z.string().describe('who wants it') })
+          )
+          .describe('0 to 3'),
+        drafts: z.array(z.string()).describe('0 to 2'),
+        incident: z
+          .object({ title: z.string(), detail: z.string(), severity: z.enum(['low', 'medium', 'high']) })
+          .nullable()
+      })
     })
-  });
+  );
   edit(firmId, (f) => {
     f.reviewedAt = at;
     for (const r of answer.requests.slice(0, 3))

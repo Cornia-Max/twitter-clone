@@ -1,6 +1,6 @@
 import { startPageTalk } from './about-pages';
 import { bus } from '@/kernel/bus';
-import { MINUTE, SECOND } from '@/kernel/clock';
+import { HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { accountsOf } from '@/world/accounts';
 import { contributeBrief } from '@/world/brief';
@@ -30,7 +30,7 @@ import { startReactions } from './react';
 import { xBrief } from './reputation';
 import { social } from './service';
 import { tidy, worldSeed, xInFront } from './state';
-import { rotate } from './sync';
+import { fillFeed, rotate } from './sync';
 import { refreshTrends } from './trends';
 import { startWaves } from './waves';
 import type { ModuleDef } from '@/contracts/module';
@@ -69,7 +69,13 @@ export function startX(): Unsubscribe[] {
     ...startPublishing(),
     ...startAmbient(),
     ...startPictures(),
-    ...startCompanies()
+    ...startCompanies(),
+    // Whoever opens X after days that were skipped finds what was written today.
+    bus.on('world.skipped', ({ from, at }) => {
+      if (at - from < HOUR) return;
+      quietly(castRegulars().then(() => ambient(at)));
+      quietly(fillFeed(() => undefined, 12));
+    })
   ];
 }
 

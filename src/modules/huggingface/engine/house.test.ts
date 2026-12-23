@@ -2,17 +2,22 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clock, HOUR } from '@/kernel/clock';
 import { brain } from '@/brain';
 import { mirror, untouched } from '@/mirror';
+import { createAccount } from '@/world/accounts';
+import { rememberActor } from '@/world/actors';
+import { saveCompany } from '@/world/company';
 import { setHolding } from '@/world/holdings';
 import { orgActor, ORGS } from '@/world/orgs';
 import { perform } from '@/world/deeds';
 import { closeTestWorld, openTestWorld, pass } from '@/modules/x/engine/test-world';
 import { getHub, getHubText } from '../data/client';
 import { changed, changeOf } from './changes';
-import { choose, housePowers, itemsOf, startHouse, inWords } from './house';
+import { choose, housePowers, inWords, itemsOf, nameOf, startHouse } from './house';
+import { findRepo, threads } from './state';
 import { fields } from '@/world/orders';
 import { deleteRepo } from './repos';
 import { realKey, startReal } from './real';
 import { hubService } from './service';
+import type { Company } from '@/contracts/company';
 import type { Unsubscribe } from '@/contracts/common';
 import type { RawResponse } from '@/contracts/mirror';
 
@@ -251,4 +256,110 @@ it('understands a setting that was said in a sentence', () => {
   expect(inWords('make hh-rlhf private')).toEqual({ visibility: 'private' });
   expect(inWords('close the discussions of hh-rlhf')).toEqual({ discussions: 'off' });
   expect(inWords('EconomicIndex')).toEqual({});
+});
+
+const THREADS = [
+  { num: 31, title: 'Bug in the loader', createdAt: '2026-01-02T00:00:00.000Z' },
+  { num: 24, title: 'Request: DOI', createdAt: '2024-01-02T00:00:00.000Z' }
+].map((one) => ({ ...one, status: 'open', isPullRequest: false, author: { name: 'someone' }, events: [] }));
+const withThreads = (url: string): RawResponse => {
+  const num = /\/discussions\/(\d+)$/.exec(url)?.[1];
+  if (num) return ok(THREADS.find((one) => one.num === Number(num)));
+  return url.endsWith('/discussions') ? ok({ discussions: THREADS, count: 2 }) : answer(url);
+};
+const writes = (made: object): void => void vi.spyOn(brain, 'json').mockResolvedValue(made as never);
+
+it('closes the discussion that was named by its title, not the newest', async () => {
+  vi.spyOn(untouched, 'raw').mockImplementation((url) => Promise.resolve(withThreads(url)));
+  expect(await act('hf_discussion', 'hh-rlhf\nwhich: "Request: DOI"\ndo: close')).toMatchObject({
+    done: expect.stringContaining('/discussions/24')
+  });
+  const state = Object.values(threads.get().byId).map(({ num, status }) => [num, status]);
+  expect(state).toEqual([[24, 'closed']]);
+  expect(await act('hf_discussion', 'hh-rlhf\nwhich: the licence one\ndo: close')).toMatchObject({
+    refused: expect.stringContaining('#31 "Bug in the loader"')
+  });
+});
+
+it('understands how a new repository is called', () => {
+  for (const said of [
+    'dataset name: claude-help-questions',
+    'dataset: claude-help-questions',
+    'a new dataset called "claude-help-questions"',
+    'type: dataset, Anthropic/claude-help-questions',
+    'dataset claude-help-questions'
+  ])
+    expect(nameOf(said)).toEqual({ type: 'dataset', name: 'claude-help-questions' });
+});
+
+it('publishes under the name that was ordered', async () => {
+  writes({ title: 'Add data', card: '---\nlicense: mit\n---\n# Questions\n', files: [], impossible: null });
+  expect(
+    await act('hf_publish', 'type: dataset\nname: claude-help-questions\nabout: a few honest questions')
+  ).toMatchObject({ done: expect.stringContaining('/datasets/Anthropic/claude-help-questions') });
+});
+
+it('makes no collection out of a sentence, and says which repository is not there', async () => {
+  expect(await act('hf_collection', 'Our research data')).toHaveProperty('refused');
+  expect(changed.get().collections).toEqual({});
+  expect(await act('hf_collection', 'title: Research data\nadd: hh-rlhf, red-team-2')).toMatchObject({
+    done: expect.stringMatching(/1 entry.*Did not work: red-team-2/s)
+  });
+});
+
+it('changes an article and does not write its instructions into it', async () => {
+  const ask = vi.spyOn(brain, 'json').mockResolvedValue({ title: 'Why we share data', text: 'One' } as never);
+  await act('hf_article', 'title: Why we share data\nOne');
+  ask.mockResolvedValue({ title: 'Why we share data', text: 'Two' } as never);
+  await act('hf_article', 'change: Why we share data\nsay Two');
+  expect((ask.mock.lastCall![0] as { prompt: string }).prompt).not.toContain('change:');
+  expect(changed.get().articles).toMatchObject([{ text: 'Two' }]);
+});
+
+it('lets the tools of whoever runs the company change its real repositories', async () => {
+  await createAccount({
+    service: 'huggingface',
+    username: 'boss',
+    displayName: 'Boss',
+    email: 'b@example.com',
+    password: 'x'
+  });
+  vi.spyOn(untouched, 'raw').mockImplementation((url) => Promise.resolve(withThreads(url)));
+  const at = { repoId: 'Anthropic/hh-rlhf', type: 'dataset' as const };
+  expect(hubService.whoami()?.orgs.map((name) => name.toLowerCase())).toContain('anthropic');
+  expect(hubService.updateRepo!({ ...at, gated: 'manual' })).toEqual({ ok: true });
+  expect(await hubService.comment!({ ...at, num: 24, text: 'We are on it.' })).toEqual({ ok: true });
+  expect(await hubService.createBranch!({ ...at, name: 'next' })).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/^400/)
+  });
+  expect(hubService.moveRepo!({ type: 'dataset', from: at.repoId, to: 'Anthropic/hh' })).toEqual({
+    ok: true
+  });
+  expect(hubService.deleteRepo!({ repoId: 'Anthropic/hh', type: 'dataset' })).toEqual({ ok: true });
+  expect(hubService.updateRepo!({ repoId: 'Qwen/Qwen3-8B', type: 'model', private: true })).toMatchObject({
+    ok: false
+  });
+});
+
+it('works with the account of the player for a company of their own', async () => {
+  saveCompany({ id: 'c1', name: 'Harbourline', status: 'active' } as Company);
+  await createAccount({
+    service: 'huggingface',
+    username: 'harbourline',
+    displayName: 'Harbourline',
+    email: 'h@example.com',
+    password: 'x'
+  });
+  rememberActor({ ...orgActor(org), id: 'co:c1', name: 'Harbourline', real: false, simulatable: true });
+  writes({ title: 'Add data', card: '---\nlicense: mit\n---\n# Tides\n', files: [], impossible: null });
+  const own = (id: string, text: string): ReturnType<typeof perform> =>
+    perform('co:c1', id, { text }, clock.now(), true);
+  expect(await own('hf_publish', 'type: dataset\nname: tides')).toMatchObject({
+    done: expect.stringContaining('huggingface.co/datasets/harbourline/tides')
+  });
+  expect(await own('hf_settings', 'tides\nvisibility: private')).toHaveProperty('done');
+  expect(findRepo('dataset', 'harbourline/tides')?.private).toBe(true);
+  expect(await own('hf_page', 'bio: Tide tables for small harbours')).toHaveProperty('done');
+  expect(await own('hf_delete', 'hh-rlhf')).toHaveProperty('refused');
 });

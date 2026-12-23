@@ -236,6 +236,44 @@ describe('the desk of a company', () => {
     expect(pendingTasks('account.review')).toHaveLength(0);
   });
 
+  it('waits for nothing any more once somebody is approved without it', async () => {
+    await write('1,024 GPUs please');
+    await applyDecided(cloud.id);
+    expect(fileOf(cloud.id)?.requirements).toHaveLength(2);
+    mind['account.desk'] = () => ({
+      ...NOTHING,
+      checks: [{ n: 1, state: 'accepted', why: null }],
+      status: 'approved',
+      reason: 'The certificate is enough.'
+    });
+    await write('Here it is\n[Attachment: certificate.pdf]');
+    await applyDecided(cloud.id);
+    expect(fileOf(cloud.id)?.status).toBe('approved');
+    expect(fileOf(cloud.id)?.requirements.map(({ state }) => state)).toEqual(['accepted']);
+    // A small question afterwards takes nothing back.
+    mind['account.desk'] = () => ({
+      ...NOTHING,
+      newMatter: true,
+      status: 'open',
+      tell: 'No second seat for free.'
+    });
+    await write('Can we get a second seat for free?');
+    await applyDecided(cloud.id);
+    expect(fileOf(cloud.id)?.status).toBe('approved');
+    // A word about a bill does not give the whole matter its name.
+    const { subject } = fileOf(cloud.id)!;
+    const { number } = issueInvoice(cloud.id, {
+      kind: 'invoice',
+      text: 'June',
+      amountCents: 100,
+      dueAt: clock.now() + DAY
+    })!;
+    mind['account.desk'] = () => ({ ...NOTHING, subject: `Invoice ${number}` });
+    await write('When is it due?');
+    await applyDecided(cloud.id);
+    expect(fileOf(cloud.id)?.subject).toBe(subject);
+  });
+
   it('carries out changes of the app at the moment the answer arrives, and only what is possible', async () => {
     const raised = vi.fn(() => 'The limit is 500 now.');
     stops.push(
@@ -330,7 +368,7 @@ describe('the desk of a company', () => {
     json.mockClear();
     await write('Hello, is anybody there?');
     expect(last('account.desk')).toContain('Nobody is turned down for something that has not come yet');
-    expect(last('converse.email')).toContain('Nothing has been decided');
+    expect(last('converse.email')).toContain('Nothing is decided yet');
     await applyDecided(cloud.id);
     expect(fileOf(cloud.id)?.status).toBe('open');
   });

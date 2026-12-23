@@ -4,6 +4,9 @@ import { contributeBrief } from '@/world/brief';
 import { holdings } from '@/world/holdings';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
+import { offerByMail, readsAsOffer } from '../deals/by-mail';
+import { startDirectSales } from '../deals/direct';
+import { startOrders } from '../deals/orders';
 import { setInHand, startListings } from '../deals/listings';
 import { startOwn } from '../deals/own';
 import { startPapers } from '../deals/papers';
@@ -49,7 +52,9 @@ const service: MarketService = {
   },
   worldFactor,
   pursuits: () => Object.values(deals.get().items).map(viewOf),
-  approach
+  approach,
+  offerByMail,
+  readsAsOffer
 };
 
 function brief(): string[] {
@@ -105,6 +110,8 @@ export function startMarket(): Unsubscribe[] {
     ...startPapers(),
     ...startSteps(),
     ...startPowers(),
+    ...startDirectSales(),
+    ...startOrders(approach),
     ...startOwn(),
     ...startListings()
   ];

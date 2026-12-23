@@ -121,7 +121,7 @@ function Contact({ l, navigate }: { l: Listing; navigate: (path: string) => void
   const refused = refusedLately(l.founder.id);
   const founder = getActor(l.founder.id);
   const open = l.access === 'granted';
-  const buyer = useBuyer();
+  const buyer = useBuyer(text);
   const request = (): void => {
     const p = startPursuit({
       companyId: l.founder.id,
@@ -182,7 +182,7 @@ function Contact({ l, navigate }: { l: Listing; navigate: (path: string) => void
             Name, website and books are private until the founder lets you in. Say who you are and what you
             would do with it.
           </p>
-          <WhoBuys className='[--d-ink:#fff] [--d-tint:#ffffff22]' />
+          <WhoBuys said={text} className='[--d-ink:#fff] [--d-tint:#ffffff22]' />
           <Label text={`Message from ${playerName()}`}>
             <Area
               name='request'

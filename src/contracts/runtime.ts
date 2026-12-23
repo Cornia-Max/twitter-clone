@@ -209,6 +209,12 @@ export interface GitHubService {
     message: string;
     files: { path: string; data: Uint8Array | string | null }[];
   }): Promise<{ ok: true; sha: string } | { ok: false; error: string }>;
+  /** A new, empty repository of the signed-in player. */
+  create?(input: {
+    name: string;
+    description?: string;
+    private?: boolean;
+  }): Promise<{ ok: true; fullName: string } | { ok: false; error: string }>;
   /** What an account may do in a repository of this world: read it, or push to it as well. Null: it does not see it. */
   mayUse?(login: string, fullName: string): 'read' | 'write' | null;
   /**

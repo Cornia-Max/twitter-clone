@@ -1,3 +1,4 @@
+import { closest, folded as fold } from '@/mirror/spelling';
 import type { GeoPlace } from '@/contracts/common';
 
 /** Large cities with their coordinates and time zones, for a first guess and for when the place search is offline. */
@@ -116,13 +117,14 @@ export function cityForZone(zone: string): GeoPlace | null {
   return same.find((place) => fold(place.city) === fold(named ?? '')) ?? same[0] ?? null;
 }
 
-const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-
-/** Built-in cities matching a typed name, accents optional. */
+/** Built-in cities matching a typed name, accents optional, and spelling mistakes if nothing else fits. */
 export function findCities(query: string): GeoPlace[] {
   const wanted = fold(query);
   if (!wanted) return [];
-  return CITIES.filter((place) => fold(place.city).startsWith(wanted) || fold(place.country) === wanted);
+  const exact = CITIES.filter(
+    (place) => fold(place.city).startsWith(wanted) || fold(place.country) === wanted
+  );
+  return exact.length ? exact : closest(query, CITIES, (place) => place.city);
 }
 
 export const placeDetail = (place: GeoPlace): string =>

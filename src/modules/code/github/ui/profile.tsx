@@ -11,6 +11,8 @@ import { asPerson, isMe, useMe } from '../engine/account';
 import { followersNow, myRepos } from '../engine/repos';
 import { pathOf } from '../engine/threads';
 import { allRepos, findRepo, github, threads } from '../engine/state';
+import { changed, nameNow } from '../engine/changes';
+import { domainOf, orgNamed } from '../engine/orgs';
 import { A, usePage } from './context';
 import { ContributionGraph, useContributions } from './contributions';
 import { Icon } from './icon';
@@ -456,6 +458,8 @@ function RealProfile({ login, tab }: { login: string; tab: Tab }): React.JSX.Ele
   if (!data)
     return status === 404 ? (
       <NotFound />
+    ) : domainOf(login) ? (
+      <UnreadOrg login={login} tab={tab} retry={profile.reload} />
     ) : (
       <div className='mx-auto w-full max-w-3xl p-6'>
         <Offline retry={profile.reload} what={`The profile of ${login}`} />
@@ -507,11 +511,46 @@ function RealProfile({ login, tab }: { login: string; tab: Tab }): React.JSX.Ele
   );
 }
 
+/** GitHub does not answer. What a company has done in this world is there all the same. */
+function UnreadOrg({ login, tab, retry }: { login: string; tab: Tab; retry: () => void }): React.JSX.Element {
+  const { repos, orgs } = changed.use((s) => ({ repos: s.repos, orgs: s.orgs }));
+  const ofThem = (owner: string): boolean => owner.toLowerCase() === login.toLowerCase();
+  const names = Object.values(repos)
+    .filter((change) => ofThem(change.full.split('/')[0]) && !change.deletedAt && !change.private)
+    .map(nameNow);
+  const real = useAsync(() => rowsByName(names), [names.join()], login).data ?? [];
+  const opened = allRepos().filter(
+    ({ owner, private: hidden, removal }) => ofThem(owner) && !hidden && !removal
+  );
+  const rows = [...ownRows(opened), ...real];
+  const org = orgs[login.toLowerCase()];
+  return (
+    <Layout
+      person={{
+        login,
+        name: org?.name ?? orgNamed(login)?.name,
+        avatarUrl: `https://github.com/${login}.png?size=160`,
+        provenance: 'mirrored'
+      }}
+      tab={tab}
+      about={{ bio: org?.bio, location: org?.location, website: org?.blog ?? domainOf(login) }}
+    >
+      {rows.length > 0 && tab !== 'stars' && (
+        <div className='mb-6'>
+          <RepoList rows={rows} empty={null} />
+        </div>
+      )}
+      <Offline retry={retry} what={rows.length ? `Everything else of ${login}` : `The profile of ${login}`} />
+    </Layout>
+  );
+}
+
 export function ProfilePage({ login, tab: given }: { login: string; tab: string | null }): React.JSX.Element {
   const account = useMe();
   const tab: Tab = given === 'repositories' || given === 'stars' ? given : 'overview';
   if (isMe(login, account)) return <MyProfile tab={tab} />;
-  const person = findPerson(login);
+  // An organisation that has written here is still the real one with its real repositories.
+  const person = domainOf(login) ? undefined : findPerson(login);
   if (person) return <Simulated person={person} tab={tab} />;
   return <RealProfile login={login} tab={tab} />;
 }

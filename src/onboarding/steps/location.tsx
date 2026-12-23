@@ -15,7 +15,7 @@ export function Location({ next, back }: StepProps): React.JSX.Element {
       primary={{ label: 'Next', disabled: !place }}
       onSubmit={next}
     >
-      <PlacePicker value={place} onPick={(picked) => setup.set((s) => void (s.place = picked))} />
+      <PlacePicker auto value={place} onPick={(picked) => setup.set((s) => void (s.place = picked))} />
     </Frame>
   );
 }

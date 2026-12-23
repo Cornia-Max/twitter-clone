@@ -1,13 +1,15 @@
+import { DAY } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
 import { asksForProof } from '@/world/doubt';
 import { fameOf, fameText, fansAmong, pullOf, stanceLine } from '@/world/fame';
+import { getPlayer } from '@/world/player';
 import { seats } from '@/world/seats';
 import { accountById, accountOfActor, actorOfAccount, findAccount } from './accounts';
 import { circleOf } from './circles';
-import { castLine, inPassing, peopleKnown, personOf, pickCast } from './population';
-import { ancestorsOf, mentionsIn, storedPost } from './posts';
+import { castLine, inPassing, isCompatriot, peopleKnown, personOf, pickCast } from './population';
+import { ancestorsOf, mentionsIn, postsBy, repliesTo, storedPost } from './posts';
 import { sentiment } from './reputation';
 import { isMine, life, relationsOf } from './state';
 import type { Actor } from '@/contracts/actors';
@@ -38,6 +40,35 @@ const watching = (blocked: Record<Id, unknown>, without: Set<Id>): Id[] =>
     chaos.pick([0, 1, 1, 2])
   );
 
+/** How likely somebody who has just been under one, two, three posts of an author lets the next one pass. */
+const PASSES = [0, 0.45, 0.75, 0.9];
+/** Nobody comments on everything somebody writes. Those who did lately leave room for others. */
+function haveSaidEnough(post: StoredPost): Set<Id> {
+  const times = new Map<Id, number>();
+  const before = postsBy(post.authorId, post.createdAt)
+    .filter(
+      ({ id, replyToId, createdAt }) => id !== post.id && !replyToId && post.createdAt - createdAt < 3 * DAY
+    )
+    .slice(0, 5);
+  for (const { id } of before)
+    for (const by of new Set(repliesTo(id).map(({ authorId }) => authorId)))
+      times.set(by, (times.get(by) ?? 0) + 1);
+  return new Set(
+    [...times]
+      .filter(([, n]) => chaos.chance(PASSES[Math.min(n, PASSES.length - 1)]))
+      .map(([id]) => accountById(id)?.actorId ?? id)
+  );
+}
+
+/** Whoever has only thrown in a GIF the last time is not "the one with the GIFs": this time they say something. */
+const onlyShowed = (accountId: Id, to: Id): boolean => {
+  const last = postsBy(accountId).find(({ replyToId }) => storedPost(replyToId)?.authorId === to);
+  return !!last && !last.text.trim() && last.media.some(({ kind }) => kind === 'gif');
+};
+
+/** So few follow somebody new that no neighbour has found them yet. */
+const UNKNOWN = 300;
+
 /**
  * The organisation an account speaks for. Whoever was put at the head of a well-known one is met as that on their own
  * account too, unless they have a company of their own and this is about something else.
@@ -67,7 +98,11 @@ export async function audienceOfPost(
     ...mentionsIn(post.text).map((handle) => findAccount(handle)?.id)
   ].filter((id): id is Id => !!id && !isMine(id));
   const inThread = above.map((p) => p.authorId).filter((id) => !isMine(id));
-  const fans = chaos.sample(Object.keys(own.followers), 5);
+  const enough = haveSaidEnough(post);
+  const fans = chaos.sample(
+    Object.keys(own.followers).filter((id) => !enough.has(id)),
+    4
+  );
   // Real organisations and public figures answer through 'x.real', rarely; here everybody is invented.
   const invented = (id: Id): boolean => {
     const actor = actorOfAccount(accountById(id)) ?? personOf(id);
@@ -82,6 +117,7 @@ export async function audienceOfPost(
   };
   const [fame] = await Promise.all([fameOf(speaksFor(author, post.text), options.lane), peopleKnown()]);
   const mood = sentiment();
+  const isAtHome = getPlayer()?.home.countryCode === 'US';
   // What is protected or said in a community is only read there.
   const circle = author.protected ? Object.keys(own.followers) : circleOf(post.communityId)?.ids;
   const cast = (
@@ -95,8 +131,14 @@ export async function audienceOfPost(
           include: [...addressed, ...inThread, ...fans, ...watching(own.blocked, without)].filter(
             (id) => invented(id) && !without.has(id)
           ),
-          exclude: [...Object.keys(own.blocked), ...without],
+          exclude: [
+            ...Object.keys(own.blocked),
+            ...without,
+            ...[...enough].filter((id) => !addressed.includes(id) && !inThread.includes(id))
+          ],
           preferFamiliar: true,
+          suits: (actor) =>
+            author.followers > UNKNOWN || actor.relation.familiarity > 0 || isAtHome || !isCompatriot(actor),
           pull: fame && ((actor) => pullOf(actor, fame, mood)),
           random: chaos
         })
@@ -105,7 +147,7 @@ export async function audienceOfPost(
   const lines = [...people]
     .map(
       ([handle, actor]) =>
-        `${castLine(actor, handle)}${fame ? stanceLine(actor, fame, mood, post.id) : ''}${inPassing(chaos)}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`
+        `${castLine(actor, handle, { about: post.text })}${fame ? stanceLine(actor, fame, mood, post.id) : ''}${inPassing(chaos)}${onlyShowed(accountOfActor(actor).id, author.id) ? '; words this time, their last comment was only a GIF' : ''}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`
     )
     .join('\n');
   return {

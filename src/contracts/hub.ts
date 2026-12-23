@@ -245,7 +245,7 @@ export interface HubService {
     title: string;
     text: string;
   }): Promise<{ ok: true; num: number } | { ok: false; error: string }>;
-  comment?(input: { repoId: string; type: RepoType; num: number; text: string }): HubDone;
+  comment?(input: { repoId: string; type: RepoType; num: number; text: string }): Promise<HubDone>;
   settle?(input: {
     repoId: string;
     type: RepoType;

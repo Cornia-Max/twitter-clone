@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { planOf } from '../rooms';
 import { buildBody, MODEL_HEIGHT } from './body';
 import { Cast, PLAYER } from './cast';
-import { traitsOf } from './looks';
+import { PEOPLE, traitsOf } from './looks';
 import type { PlaceKind } from '@/contracts/outside';
 import type { Figure, Look, StageTarget } from '../types';
 
@@ -35,6 +35,66 @@ describe('looks', () => {
   it('keep the person when only the clothes change', () => {
     const [a, b] = [traitsOf(look('ada')), traitsOf(look('ada', { outfit: 'suit' }))];
     expect([b.skin, b.hair, b.height]).toEqual([a.skin, a.hair, a.height]);
+  });
+});
+
+describe('what is said about somebody', () => {
+  const said = (words: string, more: Partial<Look> = {}) =>
+    traitsOf(look('ada', { outfit: 'smart', words, ...more }));
+  it('is what they wear', () => {
+    const teller = said('teller at the left window, in a navy blazer');
+    expect([teller.top, teller.colors.top]).toEqual(['blazer', '#22304a']);
+    const guard = said('security guard by the red door, in a white short-sleeved shirt and black trousers');
+    expect([guard.top, guard.colors.top, guard.colors.bottom]).toEqual(['shirt', '#f0f0ec', '#1f2024']);
+    const suit = said('manager in a charcoal suit and red tie', { outfit: 'suit' });
+    expect([suit.top, suit.colors.top, suit.colors.bottom, suit.tie]).toEqual([
+      'jacket',
+      '#3a3d42',
+      '#3a3d42',
+      true
+    ]);
+    expect(said('customer with grey hair in a bun and round glasses')).toMatchObject({
+      hair: '#a5a29c',
+      hairStyle: 'bun',
+      glasses: 'round'
+    });
+    expect(said('bald man with a short white beard', { presents: 'masculine' })).toMatchObject({
+      hairStyle: 'bald',
+      beard: 'short'
+    });
+    expect(said('woman in a yellow dress', { presents: 'feminine' })).toMatchObject({
+      bottom: 'dress',
+      colors: { top: '#d8ad3f' }
+    });
+  });
+  it('leaves the rest alone, and everything when nothing is said about their looks', () => {
+    const plain = traitsOf(look('ada', { outfit: 'smart' }));
+    expect(said('branch manager')).toEqual(plain);
+    expect(said('driver by the red car')).toEqual(plain);
+    expect(said('the man at the blue door in a hurry')).toEqual(plain);
+    const blazer = said('teller in a navy blazer');
+    expect([blazer.skin, blazer.hair, blazer.height]).toEqual([plain.skin, plain.hair, plain.height]);
+    // A uniform stays a uniform: only its colour can be told.
+    expect(said('officer in a dark blue shirt', { outfit: 'police' }).top).toBe(
+      traitsOf(look('ada', { outfit: 'police' })).top
+    );
+  });
+});
+
+it('makes the people of a street fit the country, with everybody in it', () => {
+  const dark = (country?: string): number =>
+    Array.from({ length: 400 }, (_, i) => traitsOf(look(`street-${i}`, { country }))).filter(({ skin }) =>
+      PEOPLE.slice(4).some((one) => one.skin === skin)
+    ).length / 400;
+  expect(dark('JM')).toBeGreaterThan(0.75);
+  expect(dark('NO')).toBeLessThan(0.25);
+  expect(dark('NO')).toBeGreaterThan(0.03);
+  expect(dark('US')).toBeGreaterThan(0.3);
+  expect(dark('US')).toBeLessThan(0.6);
+  // The player's own choice stays.
+  expect(traitsOf(look('me', { skin: 2, hair: 'locs' }))).toMatchObject({
+    skin: PEOPLE[2].skin,
+    hairStyle: 'locs'
   });
 });
 

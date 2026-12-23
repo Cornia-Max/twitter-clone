@@ -3,8 +3,10 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
 import { provide, tryService } from '@/kernel/services';
-import { rememberActor } from '@/world/actors';
+import { getActor, rememberActor } from '@/world/actors';
 import { notifications } from '@/world/comms';
+import { toolsFor } from '@/world/hands';
+import { grantPowers } from '@/world/powers';
 import { startSlack, slackTicks } from './index';
 import { resolve } from './markup';
 import { archive, createChannel, deactivate, runCommand, search, send, whenIn } from './player';
@@ -12,6 +14,7 @@ import { dmWith } from './setup';
 import { chats, editWs, messagesIn, plans, slack, unreadOf, wsOf } from './state';
 import { channelFor } from './bots';
 import { decide } from './acts';
+import type { ToolResult, Worker } from '@/contracts/hands';
 import type { FirmInside, FirmRequest, HqService } from '@/contracts/hq';
 import type { Workspace } from './types';
 
@@ -411,4 +414,44 @@ it('understands moments', () => {
   expect(whenIn('tomorrow at 3pm', now)?.at).toBe(new Date(2026, 11, 23, 15, 0).getTime());
   expect(whenIn('2 hours', now)?.at).toBe(now + 2 * HOUR);
   expect(whenIn('soon', now)).toBeNull();
+});
+
+it('gives everybody who works there the accounts of the company, and nothing is done twice in a row', async () => {
+  person(FIRM, 'Acme');
+  const said: string[] = [];
+  const stop = grantPowers('toy', (actor) =>
+    actor.id === FIRM
+      ? [
+          {
+            id: 'toy_post',
+            when: 'ordered',
+            what: 'posts',
+            run: ({ text = '' }) => {
+              said.push(text);
+              return `Posted ${said.length}.`;
+            }
+          }
+        ]
+      : []
+  );
+  const worker = (id: string): Worker => ({ actor: getActor(id)! }) as Worker;
+  const tools = (id: string) => toolsFor(worker(id));
+  const post = async (text: string): Promise<ToolResult> =>
+    tools('hq:b')
+      .find(({ name }) => name === 'as_company')!
+      .run(
+        { action: 'toy_post', text, amount: 0 },
+        worker('hq:b'),
+        new AbortController().signal
+      ) as Promise<ToolResult>;
+  const words = 'channel: general\nOffice hours start on Friday at six, bring your own anvil.';
+  expect(await post(words)).toMatchObject({ did: 'Posted 1.' });
+  expect((await post(words)).text).toContain('stands there already');
+  expect(await post(words.replace('six', 'six.\nAsk for number 12'))).toMatchObject({ did: 'Posted 2.' });
+  // Once it was taken away, it may go up again.
+  await post('delete: the last one');
+  expect(await post(words)).toMatchObject({ did: 'Posted 4.' });
+  runs = false;
+  expect(tools('hq:b').some(({ name }) => name === 'as_company')).toBe(false);
+  stop();
 });

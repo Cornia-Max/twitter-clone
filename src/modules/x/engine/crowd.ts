@@ -30,6 +30,8 @@ Nobody under a post is there to help its author. Each stopped for a second, for 
 - text is what they then type, and only that. Somebody who had not seen the post could not have written it, and under any other post it would make no sense.
 - They talk to the post itself: to 0. At most one in five answers somebody else's comment, where that one really asks for it.
 - After "now" stands how much of it they read and about how many words they type today. Keep to both. After "writes" stands how they type: a note for you, never part of a text.
+- "remembers" holds. Whoever vouched for something, was promised it, got it or gave it a name knows that and does not ask for it again as if it were new. When the post asks what was, whoever has it in their "remembers" says it, also that they had it differently.
+- A pet word or a habit after "writes" is in one of three comments of the same person. When their "remembers" shows it already, this one does without: another beginning, another mood, no slogan and no offer they made before.
 - Work, place and history decide what they notice. Who does this for a living corrects the detail with a case of their own; a customer remembers their own bill; somebody from there knows the street; a fan defends; a joker turns the one word that can be turned. Some read only half, take a joke seriously, miss the point or make it about themselves. A person this post would leave cold does not appear: leave them out, do not stretch their job or hobby until it fits.
 - Where <standing> is given, many here are no strangers to the author: a fan is warm, proud, silly or protective, because it is theirs. Everywhere else:
 - Strangers are not polite by nature. Many are dry, mocking, doubting, bored, envious or annoyed, some say it with contempt; others are warm without a reason, gush, or cheer for somebody they never met. Around death and illness they are short and kind, and some tell of their own. Nobody gives balanced advice.
@@ -46,7 +48,7 @@ Nobody under a post is there to help its author. Each stopped for a second, for 
   old: what is the number of an entry in <earlier>, held next to this post because it contradicts it, foretold it or is funny beside it
   page: what is the number of an entry in <pages>, as a screenshot they just took of it; their words fit what stands there
   link: what is such a number, to send others there
-  poll: what is two to four answers separated by " / ", from somebody who loves polls; the question is their text
+  poll: what is only the two to four answers, at most 25 letters each, separated by " / ", from somebody who loves polls; the question is their text and does not stand in what
 - newcomers: people who are not in the list and come because of what this post is, never more than <situation> allows; [] is fine. Each wants something from it. Kinds that exist, not a menu: somebody whose trade is exactly what the post is about and who sees at once what is wrong or missing; somebody it happened to; an account that lives on outrage and twists what the author did into bait; a parody of the author or their company; somebody who works for a competitor and does not say so; the writer of a small newsletter who wants a quote; a customer or former colleague with a score to settle; somebody who has kept the author's old posts; a seller of coins, courses or AI secrets who pastes the same line everywhere (spam true). Good bait sounds reasonable: it takes one true thing out of its place and lets the others fight. They are invented: no real person, company or outlet, no name of a public person. In the list of comments they are new_1, new_2 ...`;
 
 /** What this bunch is like. Which things people hang on comments is chance, whether it fits is up to them. */
@@ -436,6 +438,25 @@ export function readWith(entry: Said | undefined): { kind: string; what: string 
   return kind && what ? { kind, what } : null;
 }
 
+/** The most that fits on one line of a poll of X. */
+const LONGEST_CHOICE = 25;
+/** The answers of a poll. Its question sometimes stands in front of them once more, and is no answer. */
+export function choicesIn(what: string): string[] {
+  const labels = what
+    .split(/\s*[/|\n]\s*/)
+    .map((label) => label.replace(/^\s*(?:[-*•]|\d[.)])\s+/, '').trim())
+    .filter(Boolean);
+  const [first, ...answers] = labels;
+  const asks = answers.length > 1 && (/[?:]$/.test(first) || first.length > LONGEST_CHOICE);
+  return (asks ? answers : labels)
+    .map((label) => {
+      if (label.length <= LONGEST_CHOICE) return label;
+      const cut = label.slice(0, LONGEST_CHOICE + 1);
+      return (cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut.slice(0, LONGEST_CHOICE)).trim();
+    })
+    .slice(0, 4);
+}
+
 /** At most one drawing and one screenshot in one bunch, or the day's budget and the player's phone would feel it. */
 export async function furnish(entries: (Said | undefined)[], scene: Scene): Promise<Extras[]> {
   const read = entries.map(readWith);
@@ -481,11 +502,7 @@ export async function furnish(entries: (Said | undefined)[], scene: Scene): Prom
         return {};
       }
       case 'poll': {
-        const options = one.what
-          .split(/\s*[/|\n]\s*/)
-          .map((label) => label.trim().slice(0, 25))
-          .filter(Boolean)
-          .slice(0, 4);
+        const options = choicesIn(one.what);
         return options.length > 1 && entries[i]?.text.trim()
           ? { poll: { options: options.map((label) => ({ label, votes: 0 })), endsAt: clock.now() + DAY } }
           : {};

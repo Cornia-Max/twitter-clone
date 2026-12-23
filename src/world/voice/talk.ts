@@ -3,7 +3,7 @@ import { brain, BrainError } from '@/brain';
 import { readSoFar } from '@/brain/partial';
 import { oneLine, quoted } from '@/brain/quote';
 import { clamp } from '@/kernel/rng';
-import { SECOND } from '@/kernel/clock';
+import { clock, SECOND } from '@/kernel/clock';
 import { schedule } from '@/kernel/scheduler';
 import { actorCard, addStrike, getActor, noteAbout } from '../actors';
 import { worldBrief } from '../brief';
@@ -253,6 +253,7 @@ export async function afterTalk(
 ): Promise<AfterTalk> {
   const actor = getActor(actorId);
   if (!actor?.simulatable) return {};
+  const over = clock.now();
   // What they said they would do at a computer they do there, and tell about it where they can write to the player.
   const computer = atComputer(actor, place);
   const letGo = leaveIt(actor, place);
@@ -301,7 +302,7 @@ export async function afterTalk(
     actions?: RawAction[];
     letter?: { subject: string; text: string } | null;
   };
-  noteAbout(actorId, answer.memory?.trim() || null, clamp(answer.sentimentDelta, -25, 25), 6);
+  noteAbout(actorId, answer.memory?.trim() || null, clamp(answer.sentimentDelta, -25, 25), 6, over);
   addStrike(actorId, answer.conduct);
   // Whoever was in the middle of something when they were spoken to takes the words along to it.
   const words = transcript.filter(({ from }) => from === 'player').map(({ text }) => oneLine(text));

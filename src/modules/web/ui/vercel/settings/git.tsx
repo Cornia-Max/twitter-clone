@@ -1,18 +1,28 @@
 import { useState } from 'react';
 import { openUrl, toast } from '@/os/api';
 import { useAccount } from '@/world/accounts';
-import { linkRepo, unlinkRepo } from '../engine/git';
+import { linkRepo, saveToGitHub, unlinkRepo } from '../engine/git';
 import { ownRepos } from '../engine/sources';
 import { vercel } from '../engine/state';
-import { Button, TextLink } from '../kit/controls';
+import { Button } from '../kit/controls';
 import { GitHubMark } from '../kit/marks';
 import { Modal, Setting } from '../kit/surface';
+import { githubAsk, useNav } from '../nav';
 import type { HostingProject } from '@/contracts/web';
 
 export function GitSettings({ project }: { project: HostingProject }): React.JSX.Element {
   const account = useAccount('github');
+  const { inApp, project: page } = useNav();
   const { repo } = vercel.use((s) => ({ repo: s.repos[project.id] }));
   const [asking, setAsking] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    const made = await saveToGitHub(project.id, { open });
+    setSaving(false);
+    toast('error' in made ? made.error : `The code is in ${made.fullName} now`);
+  };
   // A deployment builds what lies in the project's own volume, so only the repository it came from can feed it.
   const fitting = ownRepos().filter(({ volume }) => volume === project.volume);
   return (
@@ -44,7 +54,12 @@ export function GitSettings({ project }: { project: HostingProject }): React.JSX
           <Button
             icon={<GitHubMark />}
             look='secondary'
-            onClick={() => openUrl('https://github.com/login', { preferApp: true })}
+            onClick={() =>
+              openUrl(githubAsk('vercel', page(project, 'settings/git'), inApp), {
+                preferApp: inApp,
+                newTab: inApp
+              })
+            }
           >
             Continue with GitHub
           </Button>
@@ -69,15 +84,24 @@ export function GitSettings({ project }: { project: HostingProject }): React.JSX
             </div>
           ))
         ) : (
-          <p className='rounded-lg bg-(--hover) px-4 py-4 leading-6 text-(--soft)'>
-            This project was created from{' '}
-            {project.volume.startsWith('vercel_') ? 'uploaded files' : 'a folder'}, not from a repository.
-            Push the code to GitHub and{' '}
-            <TextLink onClick={() => openUrl('https://vercel.com/new', { preferApp: true })}>
-              import it
-            </TextLink>{' '}
-            as a new project to deploy with every push.
-          </p>
+          <div className='grid justify-items-start gap-4 rounded-lg px-4 py-4 shadow-[0_0_0_1px_var(--edge)]'>
+            <p className='leading-6 text-(--soft)'>
+              The code of this project is only here. Put it into a new repository of {account.username}, and
+              every push is built and published. Your domain and settings stay.
+            </p>
+            <label className='flex min-h-11 items-center gap-3'>
+              <input
+                type='checkbox'
+                className='size-4.5 accent-(--blue)'
+                checked={!open}
+                onChange={(event) => setOpen(!event.target.checked)}
+              />
+              Private: only you see the code
+            </label>
+            <Button icon={<GitHubMark />} busy={saving} onClick={() => void save()}>
+              Create Git Repository
+            </Button>
+          </div>
         )}
       </Setting>
       <Modal

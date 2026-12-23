@@ -183,6 +183,27 @@ export function setHurried(on: boolean): void {
 /** How many messages are on their way. */
 export const useMessagesOnTheWay = (): number => useWaiting(MESSAGES);
 
+/** What the player wrote and nobody has answered yet: on its way, unopened, or being read right now. */
+const UNREAD: (keyof TaskMap)[] = [
+  'gmail.deliver',
+  'gmail.read',
+  'basics.text.think',
+  'x.dm.answer',
+  'discord.dm',
+  'slack.dm',
+  'market.support',
+  'shopping.support.ask',
+  'spheron.support.ask',
+  'web.support.ask',
+  'stripe.chatAsk',
+  'local.chat.ask',
+  'people.read',
+  'hq.read',
+  'web.names.read',
+  'web.sales.read'
+];
+export const useNotReadYet = (): number => useWaiting(UNREAD);
+
 const timetables = new Set<(within: Ms) => void>();
 /** For modules that keep their own timetable of what others will say: `bring` moves it into the time that is left. */
 export function keepPace(bring: (within: Ms) => void): Unsubscribe {

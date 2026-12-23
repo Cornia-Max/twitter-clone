@@ -114,7 +114,8 @@ export function submitApplication(): void {
     m.status = 'review';
     m.submittedAt = now;
     m.question = undefined;
-    m.name = m.activation.legalName ?? m.name;
+    // Somebody who sells as themselves keeps the name of the shop: buyers do not know the owner's.
+    if (m.activation.businessType !== 'individual') m.name = m.activation.legalName ?? m.name;
     const company = currentCompany();
     if (company) {
       m.companyId = company.id;

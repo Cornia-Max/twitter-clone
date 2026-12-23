@@ -103,7 +103,7 @@ export const BRANDS = {
   hackerone: b('HackerOne', 'hackerone.com', '#494649', { icon: 'hackerone' }),
   namecheap: b('Namecheap', 'namecheap.com', '#DE3723', { icon: 'namecheap' }),
   docusign: b('Docusign', 'docusign.com', '#4C00FF', { tile: '#ffffff' }),
-  clio: b('Clio for Clients', 'clio.com', '#1A56FF', { tile: '#1A56FF', glyph: '#ffffff' }),
+  clio: b('Clio for Clients', 'clio.com', '#1A56FF', { tile: '#000000', glyph: '#ffffff' }),
   upcounsel: b('UpCounsel', 'upcounsel.com', '#009DDC', { tile: '#ffffff' }),
   stripe: b('Stripe', 'stripe.com', '#635BFF', { icon: 'stripe', tile: '#635BFF', glyph: '#ffffff' }),
   delaware: b('State of Delaware', 'delaware.gov', '#235294', { tile: '#ffffff' }),
@@ -160,6 +160,18 @@ export const getBrand = (key: string | undefined): Brand | undefined =>
 
 /** Addresses from which a company writes besides the one it is known by. */
 const ALSO: Partial<Record<BrandKey, string>> = { spheron: 'spheron.ai' };
+
+/** The brand that signs with this one word, as in a text message: 'JPS'. */
+export const brandNamed = (name: string): BrandKey | undefined =>
+  (Object.keys(BRANDS) as BrandKey[]).find(
+    (key) => BRANDS[key].domain.includes('.') && BRANDS[key].name.toLowerCase() === name.trim().toLowerCase()
+  );
+
+/** The site whose icon a picture is, if it is one. */
+export const siteOfIcon = (src?: string): string | undefined =>
+  src?.startsWith('/api/mirror/favicon?')
+    ? (new URLSearchParams(src.split('?')[1]).get('domain') ?? undefined)
+    : undefined;
 
 /**
  * The company an address belongs to: mail.stripe.com is Stripe's. Only whole names count, so that whoever writes from

@@ -7,7 +7,7 @@ import { charge, credit, usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { affect, book, cashOf, levelsNow, runwayOf } from './books';
 import { giveOrder, titleOf } from './talk';
-import { edit, FINANCE, getFirm, logged, playersPart, runs, whoLeads } from './state';
+import { edit, FINANCE, getFirm, logged, ownersPart, parentFor, runs, whoLeads } from './state';
 import type { Cents, Id } from '@/contracts/common';
 import type { MoneyAccount, PaySource } from '@/contracts/money';
 import type { Firm } from './state';
@@ -15,21 +15,35 @@ import type { Firm } from './state';
 export type Moved = { ok: true } | { ok: false; message: string };
 const no = (message: string): Moved => ({ ok: false, message });
 
-/** The owner puts money into the company. */
-export function payIn(firmId: Id, source: PaySource, cents: Cents): Moved {
+/** The owner puts money into the company. What belongs to another company gets it from there, never from the player. */
+export function payIn(firmId: Id, source: PaySource | null, cents: Cents): Moved {
   const firm = getFirm(firmId);
   if (!firm?.business || !runs(firmId)) return no('You no longer decide there.');
   if (!Number.isFinite(cents) || cents < 100) return no('Enter an amount.');
-  const paid = charge({
-    source,
-    amountCents: cents,
-    merchant: firm.name,
-    memo: 'Capital contribution',
-    category: 'investment',
-    ref: `hq:${firmId}`
-  });
+  const parent = parentFor(firm);
+  if (parent) {
+    if (
+      !book(parent.companyId, { cents: -Math.round(cents), what: `Money for ${firm.name}`, kind: 'capital' })
+    )
+      return no(`${parent.name} does not have that much.`);
+  } else if (!source) return no('Choose where it comes from.');
+  const paid =
+    parent || !source
+      ? ({ ok: true } as const)
+      : charge({
+          source,
+          amountCents: cents,
+          merchant: firm.name,
+          memo: 'Capital contribution',
+          category: 'investment',
+          ref: `hq:${firmId}`
+        });
   if (!paid.ok) return no(paid.message);
-  book(firmId, { cents: Math.round(cents), what: `Paid in by ${playerName()}`, kind: 'capital' });
+  book(firmId, {
+    cents: Math.round(cents),
+    what: `Paid in by ${parent?.name ?? playerName()}`,
+    kind: 'capital'
+  });
   const weeks = weight(firm, cents);
   if (weeks > 2)
     affect(firmId, {
@@ -39,9 +53,9 @@ export function payIn(firmId: Id, source: PaySource, cents: Cents): Moved {
       fadeDays: 90,
       why: 'The owner put money in'
     });
-  logged(firmId, playerName(), `Paid in ${usd(cents)}`);
+  logged(firmId, playerName(), `Paid in ${usd(cents)}${parent ? ` from ${parent.name}` : ''}`);
   record({
-    text: `${playerName()} put ${usd(cents)} into ${firm.name}.`,
+    text: `${parent?.name ?? playerName()} put ${usd(cents)} into ${firm.name}.`,
     who: [firmId],
     weight: 0.3,
     mine: true
@@ -61,7 +75,7 @@ export function dividendPreview(
   firm: Firm,
   cents: Cents
 ): { mine: Cents; others: Cents; monthsLeft: number } {
-  const mine = Math.round(cents * playersPart(firm));
+  const mine = Math.round(cents * ownersPart(firm));
   const levels = levelsNow(firm);
   const costs = levels ? levels.variable + levels.payroll + levels.other : 0;
   return { mine, others: cents - mine, monthsLeft: costs ? ((cashOf(firm) ?? 0) - cents) / costs : Infinity };
@@ -72,23 +86,27 @@ export function payOut(firmId: Id, cents: Cents, account?: MoneyAccount): Moved 
   const firm = getFirm(firmId);
   if (!firm?.business || !runs(firmId)) return no('You no longer decide there.');
   if (!Number.isFinite(cents) || cents < 100) return no('Enter an amount.');
-  const to = account ?? receivingAccount({});
-  if (!to || to.status !== 'active') return no('Open a bank account first. There is nowhere to send it.');
+  const parent = parentFor(firm);
+  const to = parent ? undefined : (account ?? receivingAccount({}));
+  if (!parent && to?.status !== 'active')
+    return no('Open a bank account first. There is nowhere to send it.');
   const { mine, others, monthsLeft } = dividendPreview(firm, Math.round(cents));
   if (!book(firmId, { cents: -Math.round(cents), what: 'Dividend', kind: 'dividend' }))
     return no(`${firm.name} has ${usd(cashOf(firm) ?? 0)}.`);
-  credit({
-    accountId: to.id,
-    amountCents: mine,
-    merchant: firm.name,
-    memo: others ? `Dividend, ${(playersPart(firm) * 100).toFixed(1)}%` : 'Dividend',
-    category: 'income',
-    ref: `hq:${firmId}`
-  });
+  if (parent) book(parent.companyId, { cents: mine, what: `Dividend from ${firm.name}`, kind: 'dividend' });
+  if (to)
+    credit({
+      accountId: to.id,
+      amountCents: mine,
+      merchant: firm.name,
+      memo: others ? `Dividend, ${(ownersPart(firm) * 100).toFixed(1)}%` : 'Dividend',
+      category: 'income',
+      ref: `hq:${firmId}`
+    });
   logged(firmId, playerName(), `Paid out ${usd(cents)}`);
   const thin = monthsLeft < 3;
   record({
-    text: `${playerName()} took ${usd(cents)} out of ${firm.name} as a dividend${thin ? `, which leaves it with money for ${Math.max(0, monthsLeft).toFixed(1)} months of costs` : ''}.`,
+    text: `${parent?.name ?? playerName()} took ${usd(cents)} out of ${firm.name} as a dividend${thin ? `, which leaves it with money for ${Math.max(0, monthsLeft).toFixed(1)} months of costs` : ''}.`,
     who: [firmId, ...(whoLeads(firm, FINANCE) ? [whoLeads(firm, FINANCE)!.id] : [])],
     weight: thin ? 0.5 : 0.25,
     mine: true

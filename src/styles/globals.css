@@ -11,6 +11,8 @@
  * `dark:` follows the nearest `.dark` or `.light` above an element, because themes nest: a light phone can show a dark
  * app that opens a light page. The second half is for a dark one inside a light one inside a dark one.
  */
+/* A phone on its side: hardly any height. Needs an ancestor with container-type: size. */
+@custom-variant short (@container (max-height: 440px));
 @custom-variant dark (&:where(:is(.dark, .dark *):not(.dark .light, .dark .light *), :is(.dark .light .dark, .dark .light .dark *):not(.dark .light .dark .light, .dark .light .dark .light *)));
 
 /* X's own typeface, shipped with the original clone. */

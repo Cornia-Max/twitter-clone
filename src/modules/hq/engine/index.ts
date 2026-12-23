@@ -22,7 +22,7 @@ import { endFirm, onHolding, startExit } from './exit';
 import { startFront } from './front';
 import { lookAround, ownerBrief, settleFirms, startLife, startMonths } from './life';
 import { keepOffices, leaveOldOffice, startOffice } from './office';
-import { countAgain, lacksNumbers, leaves, openFirm } from './opening';
+import { countAgain, dismissDouble, lacksNumbers, leaves, openFirm } from './opening';
 import { insidePowers } from './powers';
 import { seatService, startSeat } from './seat';
 import { insideService } from './shared';
@@ -137,6 +137,7 @@ function sync(): void {
   for (const holding of Object.values(holdings.get().items)) if (holding.control) admit(holding);
   for (const company of Object.values(companies.get().items)) follow(company);
   for (const firm of Object.values(hq.get().firms)) {
+    dismissDouble(firm.id);
     if (!firm.endedAt && !mayRun(firm.id, firm.kind)) endFirm(firm.id, 'You no longer control the company');
     else if (firm.stage === 'opening' && !firm.endedAt) retry(firm.id);
     else if (!firm.endedAt && lacksNumbers(firm))

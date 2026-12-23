@@ -8,6 +8,7 @@ import { replace } from './counts';
 import { countReaders, importPosts, postsBy } from './posts';
 import { accounts, life, myId, posts, relationsOf, setBusy, setTrouble, xInFront } from './state';
 import { startTimeline } from './timeline';
+import { isOnline } from '@/os/connection';
 import { leaderOf } from '@/world/governments';
 import { getPlayer } from '@/world/player';
 import type { Ms } from '@/contracts/common';
@@ -55,6 +56,11 @@ export function lookup(handle: string, maxAge = FRESH): Promise<StoredAccount | 
  * itself would wait a while.
  */
 export async function findOnX(handle: string): Promise<{ account?: StoredAccount; why: string }> {
+  if (!isOnline())
+    return {
+      account: findAccount(cleanHandle(handle)),
+      why: 'You’re offline. Connect to the internet and try again.'
+    };
   const wanted = cleanHandle(handle);
   unreached.delete(wanted);
   askAtOnce(profileKey(wanted));
@@ -118,6 +124,8 @@ export function nextToRefresh(count: number, now = clock.now()): string[] {
   const wanted = new Map<string, number>();
   for (const { handle, topic } of CATALOGUE)
     wanted.set(handle.toLowerCase(), 1 + (2 * (taste[topic] ?? 0)) / liked);
+  // After a skip the latest of those who were read before is as old as the skip. Of others it is news.
+  const skipped = clock.ahead() > HOUR;
   const own = leaderOf(getPlayer()?.home.countryCode || 'US')?.handle;
   if (own) wanted.set(own.toLowerCase(), 3);
   for (const id of Object.keys(following)) {
@@ -132,7 +140,10 @@ export function nextToRefresh(count: number, now = clock.now()): string[] {
         now - (life.get().missing[handle] ?? 0) < 6 * HOUR || now - (unreached.get(handle) ?? 0) < 5 * MINUTE;
       return {
         handle,
-        score: age < 8 * MINUTE || missing ? 0 : (age / HOUR + 1) * weight * chaos.float(0.5, 1.5)
+        score:
+          age < 8 * MINUTE || missing
+            ? 0
+            : (age / HOUR + 1) * weight * (skipped && !at ? 3 : 1) * chaos.float(0.5, 1.5)
       };
     })
     .filter(({ score }) => score > 0)
@@ -143,7 +154,7 @@ export function nextToRefresh(count: number, now = clock.now()): string[] {
 
 /** A first look at the real X: enough accounts across subjects to fill a timeline. */
 export async function fillFeed(onProgress: () => void, count = 26): Promise<void> {
-  if (mirrorResting()) return;
+  if (mirrorResting() || !isOnline()) return;
   setBusy('feed', true);
   try {
     const seen = new Map<Topic, number>();
@@ -165,7 +176,7 @@ export async function fillFeed(onProgress: () => void, count = 26): Promise<void
 
 /** The accounts people follow for one subject. */
 export async function fillTopic(topic: Topic, onProgress: () => void): Promise<void> {
-  if (mirrorResting()) return;
+  if (mirrorResting() || !isOnline()) return;
   const about = new Set(
     CATALOGUE.filter((entry) => entry.topic === topic).map(({ handle }) => handle.toLowerCase())
   );
@@ -189,7 +200,7 @@ let rotatedAt: Ms = 0;
  */
 export async function rotate(): Promise<boolean> {
   const now = Date.now();
-  if (mirrorResting() || now - rotatedAt < (xInFront() ? 50_000 : 12 * MINUTE)) return false;
+  if (mirrorResting() || !isOnline() || now - rotatedAt < (xInFront() ? 50_000 : 12 * MINUTE)) return false;
   rotatedAt = now;
   const handles = nextToRefresh(xInFront() ? 3 : 1);
   await inParallel(handles, 3, (handle) => lookup(handle));

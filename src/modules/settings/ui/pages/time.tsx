@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { HOUR, MINUTE } from '@/kernel/clock';
-import { replyTimeInWords, setReplyTime, useMessagesOnTheWay, useReplyTime } from '@/world/pace';
+import {
+  replyTimeInWords,
+  setReplyTime,
+  useMessagesOnTheWay,
+  useNotReadYet,
+  useReplyTime
+} from '@/world/pace';
 import { plural } from '@/ui/format';
 import { Button, MaterialDialog, TextField } from '../../shared/controls';
 import { Group, Page, RadioRow, Row } from '../kit';
@@ -16,6 +22,7 @@ const LONGEST = 24 * 60;
 function RepliesSection(): React.JSX.Element {
   const after = useReplyTime();
   const onTheWay = useMessagesOnTheWay();
+  const unopened = useNotReadYet();
   const [asking, setAsking] = useState(false);
   const own = after !== null && !CHOICES.some((choice) => choice.after === after);
   return (
@@ -51,9 +58,17 @@ function RepliesSection(): React.JSX.Element {
       <Group note='The button “Speed up” in the quick settings switches between real time and your last choice. Swipe down from the top of the screen to find it.'>
         <Row
           title={
-            onTheWay ? `${plural(onTheWay, 'message')} on the way to you` : 'No message on the way right now'
+            onTheWay
+              ? `${plural(onTheWay, 'message')} on the way to you`
+              : unopened
+                ? `${plural(unopened, 'message')} of yours not answered yet`
+                : 'No message on the way right now'
           }
-          detail={onTheWay && after === null ? 'Choose a faster time above and they come sooner' : undefined}
+          detail={
+            (onTheWay || unopened) && after === null
+              ? 'Choose a faster time above and it goes quicker'
+              : undefined
+          }
         />
       </Group>
       {asking && <DelayDialog after={own ? after : 10 * MINUTE} onClose={() => setAsking(false)} />}

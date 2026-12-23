@@ -3,8 +3,10 @@ import { clock, DAY } from '@/kernel/clock';
 import { schedule } from '@/kernel/scheduler';
 import { inHomeTime } from '../brief';
 import { money, nextRenewal, refund, usd } from '../money';
-import { homeOf } from './files';
+import { getActor } from '../actors';
+import { customers, homeOf, logLine } from './files';
 import type { Ability, Actor } from '@/contracts/actors';
+import type { Cents, Unsubscribe } from '@/contracts/common';
 import type { Subscription } from '@/contracts/money';
 
 /*
@@ -25,6 +27,42 @@ function theirs(actor: Actor): (merchant: string) => boolean {
   };
 }
 const day = (at: number): string => inHomeTime(at, { month: 'long', day: 'numeric', year: 'numeric' });
+
+/** Whose plans can be taken in this world. A landlord has no plan to make cheaper. */
+const SELLS_PLANS =
+  /(^|\.)(vercel|cloudflare|github|discord|x|linkedin|openai|anthropic|claude|google|amazon|namecheap|cursor|perplexity|mistral)\.(com|ai|co)$|(^|\.)huggingface\.co$/;
+/** So long an agreed price waits for the customer. */
+const WAITS = 90 * DAY;
+
+const agreedWith = (merchant: string): [string, { off: number; plan: string; until: number }] | undefined =>
+  Object.entries(customers.get().prices ?? {}).find(([actorId, { until }]) => {
+    const actor = getActor(actorId);
+    return until > clock.now() && !!actor && theirs(actor)(merchant);
+  });
+const reduced = (cents: Cents, off: number): Cents => Math.round(cents * (1 - off / 100));
+
+/** What a plan costs this customer: the list price, or what was agreed before they took it. */
+export function agreedPrice(merchant: string, listCents: Cents): Cents {
+  const agreed = agreedWith(merchant);
+  return agreed ? reduced(listCents, agreed[1].off) : listCents;
+}
+
+/** The first plan they take after that has the agreed price from its first payment on, wherever it was bought. */
+export const keepPrices = (): Unsubscribe =>
+  bus.on('money.subscription', ({ subscription, event }) => {
+    const agreed = event === 'started' ? agreedWith(subscription.merchant) : undefined;
+    if (!agreed) return;
+    const [actorId, { off }] = agreed;
+    const { id, amountCents, merchant, plan, trialUntil } = subscription;
+    const cents = reduced(amountCents, off);
+    money.set((s) => void (s.subscriptions[id].amountCents = cents));
+    const charged =
+      !trialUntil &&
+      money.get().txns.find((txn) => txn.merchant === merchant && txn.amountCents === -amountCents);
+    if (charged) refund(charged.id, amountCents - cents);
+    customers.set((s) => void delete s.prices[actorId]);
+    logLine(actorId, 'them', `${plan}: ${usd(cents)} instead of ${usd(amountCents)}, as agreed`);
+  });
 
 export function planChanges(actor: Actor, others: Ability[]): Ability[] {
   const mine = theirs(actor);
@@ -77,6 +115,21 @@ export function planChanges(actor: Actor, others: Ability[]): Ability[] {
         const cents = Math.round(plan.amountCents * (1 - amount / 100));
         money.set((s) => void (s.subscriptions[plan.id].amountCents = cents));
         return `${plan.plan} costs ${usd(cents)} per ${plan.interval} from the next payment on.`;
+      }
+    });
+  if (!plans.length && SELLS_PLANS.test(homeOf(actor) ?? ''))
+    list.push({
+      id: 'price_for_new_plan',
+      what: 'agree on a lower price for a plan of yours this customer has not taken yet. text: the name of the plan. amount: percent off, 5 to 50. It holds from the first payment on when they take the plan within 90 days. The only way a lower price is real before they have a plan; never just because they ask. Say the percentage and the price that comes out.',
+      allow: ({ amount = 0 }) => (amount >= 5 && amount <= 50 ? true : 'between 5 and 50 percent'),
+      run: ({ amount = 10, text = 'your plan' }) => {
+        const plan = text.trim().slice(0, 60) || 'your plan';
+        const until = now + WAITS;
+        customers.set((s) => {
+          s.prices ??= {};
+          s.prices[actor.id] = { off: Math.round(amount), plan, until };
+        });
+        return `${plan}: ${Math.round(amount)} percent off from the first payment on, when it is taken by ${day(until)}.`;
       }
     });
   if (paid)

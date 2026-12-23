@@ -89,11 +89,11 @@ async function placeFor(duty: Duty, seed: string): Promise<Place> {
   const outside = tryService('outside')!;
   const home = outside.home?.() ?? outside.whereabouts().place;
   if (duty.kind === 'service') {
-    const parks = await outside.find('[leisure=park]', home, 6000, 6);
+    const parks = await outside.find('[leisure=park]', home, 0.06, 6);
     if (parks.length) return rng(seed).pick(parks);
   }
   if (duty.kind === 'bail') {
-    const [station] = await outside.find('[amenity=police]', home, 12_000, 1);
+    const [station] = await outside.find('[amenity=police]', home, 0.12, 1);
     if (station) return station;
   }
   const office = await outside.nearest('government');
@@ -200,7 +200,26 @@ export async function arrangeDuty(file: LegalCase, now: Ms): Promise<void> {
     ref: file.id
   });
   change(file.id, (draft) => void (draft.duty = { ...duty, visitId: visit.id }));
+  const day = new Date(at).toLocaleDateString(homeOf().countryCode === 'US' ? 'en-US' : 'en-GB', {
+    dateStyle: 'full',
+    timeZone: homeOf().timezone
+  });
+  const entry = enter(file.id, {
+    at: now,
+    by: 'court',
+    kind: 'notice',
+    title: `${visit.title}: when and where`,
+    text: `${day}, from ${timeAt(at)}, at ${place.name}${place.address ? `, ${place.address}` : ''}.\n\n${visit.note ?? ''}`
+  });
+  postNotice(caseOf(file.id) ?? file, entry, now, `${day}, from ${timeAt(at)}, at ${place.name}.`);
 }
+
+const timeAt = (at: Ms): string =>
+  new Date(at).toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: homeOf().timezone
+  });
 
 const sentHome = new Set<Id>();
 
@@ -226,7 +245,7 @@ function direction(visit: Visit, so: SceneSoFar): Direction | undefined {
   if (!duty) return undefined;
   const length = duty.kind === 'bail' ? 2 : 5;
   return {
-    text: `This takes about ${length} exchanges, now it is number ${so.turns + 1}. ${so.turns + 1 >= length ? 'It is time to finish: the signature is put down and everybody goes home (over).' : 'It is an ordinary day here, with other people and their own worries.'} Everybody who came gets the signature in the end, whether they were charming or not. The next appointment comes by letter; nobody makes one up.`
+    text: `This takes about ${length} exchanges, now it is number ${so.turns + 1}. ${so.turns + 1 >= length ? 'It is time to finish: the signature is put down and everybody goes home (over).' : 'It is an ordinary day here, with other people and their own worries.'} Everybody who came gets the signature in the end, whether they were charming or not. ${duty.kind === 'service' ? `The signature today is for the whole round of ${roundHours(duty)} hours; the days in between are not played.` : ''} The next appointment comes by letter: nobody names a day or an hour, asked for it they say that.`
   };
 }
 

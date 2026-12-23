@@ -33,6 +33,11 @@ export function startJustice(panel: ComponentType<{ visit: Visit }>): Unsubscrib
     misuse,
     book,
     held,
+    phoneAway: () =>
+      !!held() ||
+      !!tryService('outside')
+        ?.visits()
+        .some(({ kind, status }) => status === 'here' && kind === 'law.hearing'),
     want,
     jail,
     bring,

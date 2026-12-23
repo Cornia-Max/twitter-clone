@@ -1,5 +1,5 @@
 import { clock, DAY } from '@/kernel/clock';
-import { currentCompany } from '@/world/company';
+import { currentCompany, founded } from '@/world/company';
 import { controls } from '@/world/holdings';
 import { orgOf } from '@/world/orgs';
 import { fields, newest, no, OFF, plain, report } from '@/world/orders';
@@ -8,7 +8,17 @@ import { grantPowers } from '@/world/powers';
 import { BOARD_NAMES, boardJobs } from './boards';
 import { deletePost, editPost, publish, removeComment } from './feed';
 import { savePage } from './network';
-import { authorOf, changePage, layJobs, pageOf, pinPost, postOpening, putBack, takeOff } from './pages';
+import {
+  addressOf,
+  authorOf,
+  changePage,
+  layJobs,
+  pageOf,
+  pinPost,
+  postOpening,
+  putBack,
+  takeOff
+} from './pages';
 import { linkedin, PAGE, posts, hiring } from './state';
 import { setJobStatus } from './jobs';
 import type { Actor } from '@/contracts/actors';
@@ -34,8 +44,8 @@ const art = async (actor: Actor, brief: string): Promise<Awaited<ReturnType<type
 
 async function post(actor: Actor, text: string): Promise<string> {
   const author = authorOf(actor.id);
-  const wish = fields(text, ['text', 'picture', 'pin']);
-  const words = (wish.text ?? wish.head).trim();
+  const wish = fields(text, ['text', 'picture', 'pin'], ['text']);
+  const words = [wish.text, wish.head].filter(Boolean).join('\n\n').trim();
   if (!words) return no('there is nothing to say yet');
   if (words.length > 3000)
     return no(`a post on LinkedIn has at most 3,000 characters, this has ${words.length}`);
@@ -82,7 +92,7 @@ export function whichPosts(all: Post[], said: string): Post[] | string {
 
 async function change(actor: Actor, text: string): Promise<string> {
   const author = authorOf(actor.id);
-  const wish = fields(text, ['do', 'text', 'comment']);
+  const wish = fields(text, ['do', 'text', 'comment'], ['text', 'comment']);
   const all = postsOf(author);
   if (!all.length) return no(`${actor.name} has no posts on LinkedIn`);
   const meant = whichPosts(all, wish.head);
@@ -151,7 +161,7 @@ async function page(actor: Actor, text: string): Promise<string> {
     lines.push({
       what: `changed the ${Object.keys(patch)
         .map((key) => named[key] ?? key)
-        .join(' and the ')} of the page, ${linkOf(`/company/${own?.slug ?? actor.id}`)}`
+        .join(' and the ')} of the page, ${linkOf(`/company/${own?.slug ?? addressOf(actor.id)}`)}`
     });
   }
   if ((wish.picture && !logo) || (wish.cover && !cover))
@@ -166,7 +176,7 @@ const boardOf = async (actor: Actor): Promise<ReturnType<typeof layJobs>> => {
 };
 
 async function job(actor: Actor, text: string): Promise<string> {
-  const wish = fields(text, ['do', 'location', 'text']);
+  const wish = fields(text, ['do', 'location', 'text'], ['text']);
   const title = wish.head.split('\n')[0].trim();
   if (!title) return no('it was not said which position');
   const back = /back|reopen/i.test(wish.do ?? '');
@@ -222,7 +232,8 @@ async function job(actor: Actor, text: string): Promise<string> {
 }
 
 export function housePowers(actor: Actor): Power[] {
-  const own = actor.id === currentCompany()?.id;
+  const own = !!founded(actor.id);
+  if (own && founded(actor.id)?.id !== currentCompany()?.id) return [];
   if (own ? !linkedin.get().page : !controls(actor.id) || actor.kind !== 'org') return [];
   const pinned = posts.get().items.find(({ id }) => id === pageOf(authorOf(actor.id))?.pinnedId);
   const recent = postsOf(authorOf(actor.id))

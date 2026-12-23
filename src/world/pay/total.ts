@@ -68,5 +68,12 @@ const BANKS: Record<string, string> = {
   mercury: 'Mercury',
   robinhood: 'Robinhood'
 };
+/** 'NCB' is in the name of the account there. */
+const inItsName = (institution: string): string | undefined =>
+  Object.values(money.get().accounts)
+    .find(({ institution: at, name }) => at === institution && name.toLowerCase().startsWith(institution))
+    ?.name.slice(0, institution.length);
 export const bankName = (institution: string): string =>
-  BANKS[institution] ?? institution.charAt(0).toUpperCase() + institution.slice(1);
+  BANKS[institution] ??
+  inItsName(institution) ??
+  institution.charAt(0).toUpperCase() + institution.slice(1).replaceAll('-', ' ');

@@ -71,6 +71,7 @@ const KNOWN: Record<string, Category> = {
   nightclub: c('venue', 'Night club', 'bar', 'evening'),
   bank: c('bank', 'Bank', 'money', 'bank'),
   bureau_de_change: c('bank', 'Currency exchange', 'money', 'shop'),
+  atm: c('street', 'ATM', 'money', 'always', false),
   courthouse: c('court', 'Courthouse', 'civic', 'court'),
   notary: c('notary', 'Notary public', 'work', 'office'),
   lawyer: c('notary', 'Law firm', 'work', 'office'),
@@ -177,7 +178,7 @@ const KNOWN: Record<string, Category> = {
 
 const NOT_A_PLACE = new Set(
   `parking parking_entrance parking_space bicycle_parking motorcycle_parking toilets bench waste_basket drinking_water
-   gate bollard lift_gate cycle_barrier stile block sally_port entrance toll_booth recycling telephone post_box atm
+   gate bollard lift_gate cycle_barrier stile block sally_port entrance toll_booth recycling telephone post_box
    shelter grave_yard cemetery information vending_machine charging_station bicycle_rental car_sharing taxi
    swing_gate traffic_signals crossing`.split(/\s+/)
 );
@@ -215,7 +216,10 @@ export const hoursRuleOf = (place: { kind: PlaceKind; category?: string }): Hour
 
 export const groupOf = (place: { kind: PlaceKind; category?: string }): Group =>
   Object.values(KNOWN).find(({ label, kind }) => label === place.category && kind === place.kind)?.group ??
-  Object.values(KNOWN).find(({ kind }) => kind === place.kind)?.group ??
+  // Nobody knows what it is: that is no hospital, although a hospital is of the same kind.
+  (place.kind === 'other'
+    ? undefined
+    : Object.values(KNOWN).find(({ kind }) => kind === place.kind)?.group) ??
   'other';
 
 export const KIND_LABEL: Record<PlaceKind, string> = {

@@ -17,6 +17,7 @@ import {
 import { worldBrief } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { deliverEmail, sendEmail } from '@/world/comms';
+import { companyAddress } from '@/world/inname';
 import { deskFor } from '@/world/desks';
 import { recall } from '@/world/journal';
 import { persona } from '@/world/personas';
@@ -246,6 +247,7 @@ async function consider(agreement: Agreement, at: Ms): Promise<void> {
   );
   if (mail?.trim() && does !== 'ignore')
     deliverEmail({
+      to: (agreement.companyId && companyAddress(agreement.companyId)) || undefined,
       from: {
         name: agreement.counterpartyName,
         email: agreement.counterpartyEmail ?? 'notices@docusign.net'

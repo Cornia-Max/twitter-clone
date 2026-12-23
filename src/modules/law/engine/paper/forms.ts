@@ -49,14 +49,18 @@ const line = (x1: number, y: number, x2: number): Mark => ({
 
 /* ------------------------------------------------------ pieces ---------------------------------------------------- */
 
-const sideName = (court: Court, side: Side): string =>
+const sideName = (court: Court, side: Side, { kind }: Pick<LegalCase, 'kind'>): string =>
   court.country === 'US'
     ? side === 'plaintiff'
       ? 'Plaintiff'
       : 'Defendant'
     : side === 'plaintiff'
-      ? 'Claimant'
-      : 'Defendant';
+      ? kind === 'criminal'
+        ? 'Prosecution'
+        : 'Claimant'
+      : kind === 'criminal'
+        ? 'Accused'
+        : 'Defendant';
 
 const firmAddress = (party: CaseParty): string[] => {
   const firm = Object.values(law.get().firms).find(({ name }) => name === party.counsel?.firm);
@@ -73,7 +77,7 @@ function signer(file: LegalCase, side: Side, court: Court): string[] {
       counsel.lawyer,
       counsel.firm,
       ...firmAddress(party),
-      `${court.country === 'US' ? 'Attorneys' : 'Attorneys-at-law'} for ${sideName(court, side)} ${party.name}`
+      `${court.country === 'US' ? 'Attorneys' : 'Attorneys-at-law'} for ${sideName(court, side, file)} ${party.name}`
     ];
   return [party.name, ...(own ? homeAddress() : []), court.country === 'US' ? 'Pro se' : 'In person'];
 }
@@ -82,7 +86,7 @@ const captionOf = (file: LegalCase, court: Court, title: string): Block[] => {
   const number = file.docket.split(' ').pop() ?? file.docket;
   const side = (which: Side): Run[][] => [
     [text(file[which].name.toUpperCase(), 'r'), text(',')],
-    [text(`                    ${sideName(court, which)}${which === 'plaintiff' ? ',' : '.'}`)]
+    [text(`                    ${sideName(court, which, file)}${which === 'plaintiff' ? ',' : '.'}`)]
   ];
   if (court.country === 'US')
     return [
@@ -107,12 +111,14 @@ const captionOf = (file: LegalCase, court: Court, title: string): Block[] => {
   return [
     {
       kind: 'text',
-      runs: [text(`CLAIM NO. ${file.docket || 'to be assigned'}`, 'b')],
+      runs: [
+        text(`${file.kind === 'criminal' ? 'CASE' : 'CLAIM'} NO. ${file.docket || 'to be assigned'}`, 'b')
+      ],
       align: 'right',
       after: 14
     },
-    ...row('BETWEEN', file.plaintiff.name, sideName(court, 'plaintiff')),
-    ...row('AND', file.defendant.name, sideName(court, 'defendant')),
+    ...row('BETWEEN', file.plaintiff.name, sideName(court, 'plaintiff', file)),
+    ...row('AND', file.defendant.name, sideName(court, 'defendant', file)),
     { kind: 'rule', before: 2, after: 10 },
     { kind: 'text', runs: [text(title.toUpperCase(), 'b')], align: 'center', after: 0 },
     { kind: 'rule', before: 6, after: 14 }

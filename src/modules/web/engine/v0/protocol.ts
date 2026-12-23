@@ -128,6 +128,8 @@ export function applyChanges(
       .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
       .join('\\s+');
     const found = loose && new RegExp(loose).exec(out);
+    // The same edit once more, after an answer that something else held up.
+    if (!found && to.trim().length > 12 && out.includes(to.trim())) continue;
     if (!found) return { missing: from };
     out = out.slice(0, found.index) + to.trim() + out.slice(found.index + found[0].length);
   }

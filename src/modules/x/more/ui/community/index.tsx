@@ -230,6 +230,7 @@ export function CommunityPage({ path }: MoreScreenProps): React.JSX.Element {
       <PageHeader title={community.name}>
         <XMenu
           label='Community options'
+          sheet={false}
           align='end'
           trigger={
             <IconButton label='More'>
@@ -400,6 +401,11 @@ function About({ community, mod }: { community: Community; mod: boolean }): Reac
           <li className='flex gap-3'>
             <Icon name='calendar' size={20} className='shrink-0' /> Created {shortDate(community.createdAt)}
           </li>
+          {community.credit && (
+            <li className='flex gap-3'>
+              <Icon name='image' size={20} className='shrink-0' /> Photo: {community.credit}
+            </li>
+          )}
         </ul>
       </Section>
       {community.rules.length > 0 && (

@@ -39,6 +39,8 @@ import { placeOnTheWay } from '../engine/encounters';
 import { ownHalls } from '../engine/halls';
 import { answerEncounter, doorOf, enterPlace, enterVisit, lookAround, startVisit } from '../engine/scene';
 import { currentPlace, currentSpot, homePlace, looks, outside } from '../engine/state';
+import { PEOPLE } from '../stage/people/looks';
+import type { HairStyle } from '../stage/people/looks';
 import { leaveBy, visitAt, visits } from '../engine/visits';
 import { goIndoors } from '../engine/walking';
 import { skyFrom, skyWord } from '../engine/weather';
@@ -543,7 +545,8 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
 
       <div
         className={cn(
-          'pointer-events-none absolute z-20 flex flex-col gap-2.5',
+          // While somebody searches the list covers everything, the card at the bottom too.
+          'pointer-events-none absolute z-20 flex flex-col gap-2.5 has-[[data-searching]]:z-30',
           wide ? 'top-4 left-4 w-[392px]' : 'inset-x-3 top-3'
         )}
       >
@@ -764,6 +767,20 @@ function Around({
   );
 }
 
+const HAIR: [HairStyle, string][] = [
+  ['crop', 'Short'],
+  ['side', 'Parted'],
+  ['buzz', 'Buzz cut'],
+  ['curly', 'Curly'],
+  ['afro', 'Afro'],
+  ['locs', 'Locs'],
+  ['bob', 'Bob'],
+  ['long', 'Long'],
+  ['ponytail', 'Ponytail'],
+  ['bun', 'Bun'],
+  ['bald', 'Bald']
+];
+
 function HowYouLook({ open, onClose }: { open: boolean; onClose: () => void }): React.JSX.Element {
   const chosen = looks.use();
   const group = <K extends 'presents' | 'outfit'>(
@@ -802,7 +819,11 @@ function HowYouLook({ open, onClose }: { open: boolean; onClose: () => void }): 
       open={open}
       onClose={onClose}
       label='How you look'
-      className={cn('w-full max-w-[380px] rounded-[28px] p-6 font-google', SURFACE, FLOAT)}
+      className={cn(
+        'max-h-[calc(100%-2rem)] w-full max-w-[380px] overflow-y-auto rounded-[28px] p-6 font-google',
+        SURFACE,
+        FLOAT
+      )}
     >
       <h2 className='text-[22px] font-medium'>How you look</h2>
       <p className={cn('mt-1 text-[14px]', SOFT)}>
@@ -818,6 +839,55 @@ function HowYouLook({ open, onClose }: { open: boolean; onClose: () => void }): 
         ['neutral', 'Neutral'],
         ['masculine', 'Masculine']
       ])}
+      <fieldset className='mt-5'>
+        <legend className={cn('mb-2 text-[13px] font-medium', SOFT)}>Skin</legend>
+        <div className='flex justify-between'>
+          {PEOPLE.map(({ skin }, i) => (
+            <label
+              key={skin}
+              className={cn(
+                'size-9 cursor-pointer rounded-full outline-offset-2 has-focus-visible:ring-2 has-focus-visible:ring-[#007b8b]',
+                chosen.skin === i && 'outline-2 outline-[#007b8b] dark:outline-[#7fd9e8]'
+              )}
+              style={{ backgroundColor: skin }}
+            >
+              <input
+                type='radio'
+                name='skin'
+                className='sr-only'
+                aria-label={`Skin tone ${i + 1} of ${PEOPLE.length}`}
+                checked={chosen.skin === i}
+                onChange={() => looks.set((s) => void (s.skin = i))}
+              />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className='mt-5'>
+        <legend className={cn('mb-2 text-[13px] font-medium', SOFT)}>Hair</legend>
+        <div className='flex flex-wrap gap-2'>
+          {HAIR.map(([value, text]) => (
+            <label
+              key={value}
+              className={cn(
+                'cursor-pointer rounded-full border px-3.5 py-1.5 text-[14px] has-focus-visible:ring-2 has-focus-visible:ring-[#007b8b]',
+                LINE,
+                chosen.hair === value &&
+                  'border-transparent bg-[#d2f7ff] font-medium text-[#00545f] dark:bg-[#004f59] dark:text-[#b5f1fd]'
+              )}
+            >
+              <input
+                type='radio'
+                name='hair'
+                className='sr-only'
+                checked={chosen.hair === value}
+                onChange={() => looks.set((s) => void (s.hair = value))}
+              />
+              {text}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <label
         className={cn(
           'mt-6 flex cursor-pointer items-center justify-between gap-4 border-t pt-4 text-[15px]',

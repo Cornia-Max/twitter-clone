@@ -11,7 +11,7 @@ import { publishHeadline } from '@/world/headlines';
 import { companyAddress } from '@/world/inname';
 import { recall, record } from '@/world/journal';
 import { usd } from '@/world/money';
-import { playerName } from '@/world/player';
+import { byTheirNameIn, playerName } from '@/world/player';
 import { grantPowers } from '@/world/powers';
 import { knownFacts } from '@/world/public-facts';
 import { activeSeat, editSeat, seats } from '@/world/seats';
@@ -182,12 +182,20 @@ const KIND: Record<Exclude<z.infer<typeof Verdict>['verdict'], 'fine'>, BoardMin
 };
 
 /** One of them writes to the player: into the board room of the console and by mail. */
-function writes(firm: Firm, memberId: Id, subject: string, text: string, at: Ms): void {
+function writes(
+  firm: Firm,
+  memberId: Id,
+  subject: string,
+  text: string,
+  at: Ms,
+  /** The mailbox at the company ends with the chair: the letter about that goes to the private address. */
+  { farewell = false } = {}
+): void {
   const member = getActor(memberId);
   put(boardThread(firm, memberId).id, memberId, text, at);
   if (member?.handles.email)
     deliverEmail({
-      to: companyAddress(firm.id) ?? undefined,
+      to: (!farewell && companyAddress(firm.id)) || undefined,
       from: { name: member.name, email: member.handles.email },
       actorId: memberId,
       subject,
@@ -204,26 +212,28 @@ export async function review(companyId: Id, at: Ms): Promise<void> {
   const firm = getFirm(companyId);
   if (!seat?.board.length || !firm || !runs(companyId) || seat.voteAt) return;
   const said = talksWith(firm, seat);
-  const answer = await brain.json({
-    task: 'seat.review',
-    lane: 'react',
-    effort: 'medium',
-    system: REVIEW,
-    maxTokens: 2500,
-    prompt: [
-      worldBrief({ news: 4 }),
-      `<company>\n${insideOf(firm)}\n</company>`,
-      `<board>\n${boardLines(seat)}\n</board>`,
-      `<person_at_the_top name="${playerName()}" title="${seat.title}">\n${recordOf(seat, firm)}\n</person_at_the_top>`,
-      said && `<talks_with_members>\n${said}\n</talks_with_members>`,
-      seat.warnedAt
-        ? `The board warned them on ${new Date(seat.warnedAt).toDateString()}.`
-        : 'The board has never warned them.'
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    schema: Verdict
-  });
+  const answer = byTheirNameIn(
+    await brain.json({
+      task: 'seat.review',
+      lane: 'react',
+      effort: 'medium',
+      system: REVIEW,
+      maxTokens: 2500,
+      prompt: [
+        worldBrief({ news: 4 }),
+        `<company>\n${insideOf(firm)}\n</company>`,
+        `<board>\n${boardLines(seat)}\n</board>`,
+        `<person_at_the_top name="${playerName()}" title="${seat.title}">\n${recordOf(seat, firm)}\n</person_at_the_top>`,
+        said && `<talks_with_members>\n${said}\n</talks_with_members>`,
+        seat.warnedAt
+          ? `The board warned them on ${new Date(seat.warnedAt).toDateString()}.`
+          : 'The board has never warned them.'
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      schema: Verdict
+    })
+  );
   const indexOf = (ref: string): number => Number(/\d+/.exec(ref)?.[0] ?? 0) - 1;
   const heavy = seat.notes.some(({ weight, at: when }) => weight >= 0.9 && at - when < 14 * DAY);
   // Nobody is voted out who could not see it coming.
@@ -271,24 +281,26 @@ export async function vote(companyId: Id, at: Ms): Promise<void> {
   const seat = activeSeat(companyId);
   const firm = getFirm(companyId);
   if (!seat?.board.length || !firm || !runs(companyId)) return;
-  const answer = await brain.json({
-    task: 'seat.vote',
-    lane: 'react',
-    effort: 'medium',
-    system: VOTE,
-    maxTokens: 2500,
-    prompt: [
-      worldBrief({ news: 4 }),
-      `<board>\n${boardLines(seat)}\n</board>`,
-      `<person_at_the_top name="${playerName()}" title="${seat.title}">\n${recordOf(seat, firm)}\n</person_at_the_top>`,
-      `<talks_with_members>\n${talksWith(firm, seat) || 'They spoke to nobody.'}\n</talks_with_members>`
-    ].join('\n'),
-    schema: z.object({
-      votes: z.array(z.object({ who: z.string(), stays: z.boolean(), why: z.string() })),
-      statement: z.string(),
-      message: z.string()
+  const answer = byTheirNameIn(
+    await brain.json({
+      task: 'seat.vote',
+      lane: 'react',
+      effort: 'medium',
+      system: VOTE,
+      maxTokens: 2500,
+      prompt: [
+        worldBrief({ news: 4 }),
+        `<board>\n${boardLines(seat)}\n</board>`,
+        `<person_at_the_top name="${playerName()}" title="${seat.title}">\n${recordOf(seat, firm)}\n</person_at_the_top>`,
+        `<talks_with_members>\n${talksWith(firm, seat) || 'They spoke to nobody.'}\n</talks_with_members>`
+      ].join('\n'),
+      schema: z.object({
+        votes: z.array(z.object({ who: z.string(), stays: z.boolean(), why: z.string() })),
+        statement: z.string(),
+        message: z.string()
+      })
     })
-  });
+  );
   const votes = seat.board.map((member, i) => {
     const mine = answer.votes.find(({ who }) => Number(/\d+/.exec(who)?.[0] ?? 0) === i + 1);
     return { id: member.id, stays: mine?.stays ?? member.trust > 0.4, why: mine?.why ?? member.view };
@@ -312,7 +324,8 @@ export async function vote(companyId: Id, at: Ms): Promise<void> {
     seat.board[0].id,
     out ? `The board has decided, ${seat.name}` : `You stay, ${seat.name}`,
     answer.message.trim(),
-    at
+    at,
+    { farewell: out }
   );
   if (!out) return;
   const known = knownFacts(companyId);

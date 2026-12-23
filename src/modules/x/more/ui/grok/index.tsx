@@ -376,6 +376,7 @@ function Prompt({
             {tab === 'ask' && (
               <XMenu
                 label='Mode'
+                sheet={false}
                 align='start'
                 trigger={
                   <button

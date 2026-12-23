@@ -31,8 +31,8 @@ export function chanceOfRead(input: {
     Math.min(0.25, Math.log10(input.playerFollowers + 1) * 0.045) +
     input.buzz * 0.3 +
     (input.playerVerified ? 0.05 : 0) +
-    (input.follows ? 0.4 : 0) +
-    // Organisations at least have somebody whose job it is to look.
-    (input.kind === 'org' || input.kind === 'service' ? 0.06 : 0);
-  return clamp(crowded + known * (0.4 + crowded), 0.02, 0.98);
+    (input.follows ? 0.4 : 0);
+  // Organisations have somebody whose job it is to look.
+  const desk = input.kind === 'org' || input.kind === 'service' ? 0.22 : 0;
+  return clamp(crowded + known * (0.4 + crowded) + desk, 0.02, 0.98);
 }

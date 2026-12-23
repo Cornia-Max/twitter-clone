@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
+import { provide } from '@/kernel/services';
 import { runDueTasks, schedule } from '@/kernel/scheduler';
 import { accountsState, createAccount, currentAccount } from '@/world/accounts';
 import { actors, rememberActor } from '@/world/actors';
@@ -17,6 +18,8 @@ import { startReceiving } from './receive';
 import { gmail, setPrefs } from './state';
 import { threadOf, threadsIn } from './threads';
 import { strangerAt, whoIsAt } from './who';
+import type { Desk } from '@/world/desks';
+import type { Services } from '@/kernel/services';
 import type { Email } from '@/contracts/comms';
 import type { SimAccount } from '@/contracts/identity';
 import type { Unsubscribe } from '@/contracts/common';
@@ -239,6 +242,26 @@ describe('answers', () => {
     });
     expect(await whoIsAt('peter.pan@mangolabs.dev')).toEqual({ kind: 'bounce', reason: 'no_user' });
     expect(domain).not.toHaveBeenCalled();
+  });
+
+  it('come from the colleague who was written to, not from the help desk of the company', async () => {
+    const colleague = { ...strangerAt('priya@bigco.example'), id: 'hq:priya', name: 'Priya Raman' };
+    rememberActor(colleague);
+    provide('hq', {
+      firms: () => [{ id: 'org:bigco.example', name: 'Big Co' }],
+      staff: () => [{ actorId: 'hq:priya' }]
+    } as unknown as Services['hq']);
+    const close = openDesk({
+      org: 'Big Co',
+      addresses: ['bigco.example'],
+      knowledge: () => '',
+      actions: () => []
+    } as unknown as Desk);
+    expect(await whoIsAt('priya@bigco.example')).toMatchObject({ kind: 'actor', actor: { id: 'hq:priya' } });
+    expect(await whoIsAt('support@bigco.example')).toMatchObject({ kind: 'desk' });
+    expect(await whoIsAt('somebody@bigco.example')).toMatchObject({ kind: 'desk' });
+    close();
+    provide('hq', undefined as never);
   });
 
   it('go on from the latest mail when money that was talked about arrives', async () => {

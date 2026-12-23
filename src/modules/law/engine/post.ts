@@ -143,7 +143,7 @@ export function postNotice(file: LegalCase, entry: CaseEntry, at: Ms, note?: str
   const body = [
     `**${file.track === 'authority' ? `${file.cause[0].toUpperCase()}${file.cause.slice(1)}` : file.title}**`,
     file.docket &&
-      `${file.track === 'authority' ? 'Our reference' : court.country === 'US' ? 'Case number' : 'Claim number'}: ${file.docket}`,
+      `${file.track === 'authority' ? 'Our reference' : court.country === 'US' || file.kind === 'criminal' ? 'Case number' : 'Claim number'}: ${file.docket}`,
     `${entry.title}, ${new Date(entry.at).toLocaleDateString('en-GB', { dateStyle: 'long' })}. The document is attached.`,
     note,
     link && `The record of the case: ${link}`
@@ -156,7 +156,8 @@ export function postNotice(file: LegalCase, entry: CaseEntry, at: Ms, note?: str
     text: body.replace(/\*\*/g, ''),
     html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#0b0c0c;max-width:640px"><p style="font-size:17px;border-bottom:3px solid #0b0c0c;padding-bottom:8px"><b>${escape(address.name)}</b></p>${htmlOf(body)}</div>`,
     attachments: [attachEntry(file, entry)],
-    category: 'updates',
+    // Nobody should find out under "Updates" that a judge waits for them.
+    category: file.kind === 'criminal' ? 'primary' : 'updates',
     important: true,
     provenance: 'simulated',
     threadId: threadOf(file, address.email, entry.title),

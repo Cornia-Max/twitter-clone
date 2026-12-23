@@ -1,14 +1,15 @@
+import { useState } from 'react';
 import { useNow, MINUTE } from '@/kernel/clock';
 import { openApp } from '@/os/api';
 import { createSlice } from '@/kernel/slice';
 import { secrets } from '@/world/settings';
-import { useMe, usePostingBlock } from '../../engine';
+import { updateXSettings, useMe, usePostingBlock, useXSettings } from '../../engine';
 import { Icon } from '../core/icons';
 import { useNav } from '../core/nav';
-import { IconButton } from '../parts/button';
+import { IconButton, XButton } from '../parts/button';
 import { sendTime } from '../compose/send-time';
 
-const seen = createSlice('x.notices', () => ({ noKey: false }));
+const seen = createSlice('x.notices', () => ({ noKey: false, phone: false }));
 
 /** Without a key the network is real but quiet: said once, in one line, and never again after closing it. */
 export function KeyNotice(): React.JSX.Element | null {
@@ -58,6 +59,39 @@ export function AccountNotice(): React.JSX.Element | null {
       >
         See the decision and appeal
       </button>
+    </div>
+  );
+}
+
+/** Whoever has switched everything off is asked once more, where they see what the phone has kept to itself. */
+export function PhoneNotice(): React.JSX.Element | null {
+  const { push } = useXSettings();
+  const closed = seen.use((s) => s.phone);
+  const [answered, setAnswered] = useState(false);
+  if (closed || answered || Object.values(push).some(Boolean)) return null;
+  return (
+    <div className='flex items-start gap-3 border-b border-(--x-line) py-3 pr-1.5 pl-4'>
+      <div className='min-w-0 flex-1'>
+        <h2 className='font-bold'>Turn on notifications</h2>
+        <p className='mt-0.5 text-(--x-dim)'>
+          Your phone then tells you when somebody replies, follows you or sends you a message.
+        </p>
+        <XButton
+          size='sm'
+          className='mt-3'
+          onClick={() => {
+            setAnswered(true);
+            updateXSettings({
+              push: { likes: true, reposts: true, replies: true, follows: true, messages: true }
+            });
+          }}
+        >
+          Allow notifications
+        </XButton>
+      </div>
+      <IconButton label='Dismiss' className='size-8!' onClick={() => seen.set((s) => void (s.phone = true))}>
+        <Icon name='close' size={18} />
+      </IconButton>
     </div>
   );
 }

@@ -84,7 +84,7 @@ function warn({ ref, count, dialled }: { ref: string; count: number; dialled: st
       email: `${german ? 'leitstelle' : 'emergency.communications'}@${force.domain}`
     },
     subject,
-    text: `${original}${playerName()}\n\nReference: ${ref}\n\nOur records show ${count} calls to ${dialled} from the telephone registered to you in which no emergency was reported. While an operator speaks to you, somebody else waits.\n\n${last ? 'You have been warned before. This is the final warning. If it happens again, officers will be sent to you at once, and you can be arrested and brought before the court.' : 'This is a formal warning. It is kept on file. Calling an emergency number without a reason is an offence.'}\n\nIf you believe this is a mistake, reply to this message and quote the reference.\n\n${force.unit}\n${force.name}`,
+    text: `${original}${playerName()}\n\nReference: ${ref}\n\nOur records show ${count} calls to ${dialled} from the telephone registered to you in which no emergency was reported. While an operator speaks to you, somebody else waits.\n\n${last ? 'You have been warned before. This is the final warning. If it happens again, officers will be sent to you at once, and you can be arrested and brought before the court.' : 'This is a formal warning. It is kept on file. Calling an emergency number without a reason is against the law.'}\n\nIf you believe this is a mistake, reply to this message and quote the reference.\n\n${force.unit}\n${force.name}`,
     category: 'primary',
     important: true,
     provenance: 'simulated',

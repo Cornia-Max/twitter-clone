@@ -24,6 +24,7 @@ import { send, createDraft, saveDraft } from '../compose';
 import { startReceiving } from '../receive';
 import { gmail } from '../state';
 import { closedAt, enterMailbox, mailboxOf, startCompanyMail } from './index';
+import { sentAt } from './fill';
 import { largestSum } from './spoken';
 import { boxes } from './state';
 import type { Actor } from '@/contracts/actors';
@@ -232,6 +233,19 @@ it('lets strangers write only to a mailbox somebody looks into', () => {
   expect(openDoor()).toBeNull();
   enterMailbox(ORG);
   expect(openDoor()?.companyId).toBe(ORG);
+});
+
+it('lets nobody write about the new head before there was one', () => {
+  const now = Date.UTC(2026, 11, 20);
+  const since = now - 60 * MINUTE;
+  const at = (text: string, hoursAgo: number): number =>
+    sentAt({ subject: 'Hello', text, hoursAgo }, now, since, true);
+  expect(at('Your invoice 4411 is open.', 30)).toBe(now - 30 * 60 * MINUTE);
+  expect(at('Congratulations on your appointment.', 30)).toBeGreaterThan(since);
+  expect(at('Dear Alex Rivera, about the racks', 30)).toBeGreaterThan(since);
+  expect(at('Congratulations on your appointment.', 40)).toBeLessThan(
+    at('Congratulations on your appointment.', 3)
+  );
 });
 
 it('finds the largest sum somebody named', () => {

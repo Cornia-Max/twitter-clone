@@ -142,6 +142,17 @@ describe('a reserved cluster', () => {
     expect(invoices.map(({ status }) => status)).toEqual(['cancelled', 'open']);
   });
 
+  it('never asks more for each GPU because somebody takes more of them', () => {
+    const [send] = reservationChanges();
+    const wish = (count: number) => ({
+      amount: 2.3,
+      text: `${count}x h100-sxm, start ${start(10)}, 3 months, deposit $100000, notice 30 days`
+    });
+    expect(send.what).toContain('1024x h100-sxm for 3 months at $2.00');
+    expect(send.allow?.(wish(1536))).toContain('$2.00');
+    expect(send.allow?.(wish(256))).toBe(true);
+  });
+
   it('ends for good after two weeks and keeps the deposit', async () => {
     signAgreement(the().agreementId, 'Alex Rivera');
     const actorId = spheronActor()!;
@@ -205,6 +216,9 @@ describe('a reserved cluster', () => {
     payInvoice(actorId, last.id, { accountId });
     expect(money.get().accounts[accountId].balanceCents - before).toBe(120_000_000 - last.amountCents);
     expect(fileOf(actorId)!.invoices[0].status).toBe('refunded');
+    const history = fileOf(actorId)!.log.map(({ text }) => text);
+    expect(history.at(-1)).toMatch(/^Deposit \S+: \$1,200,000\.00 sent back\.$/);
+    expect(history.some((text) => /^Gave notice for .*, last day /.test(text))).toBe(true);
   });
 
   it('lets a contract lapse when its deposit never comes', async () => {

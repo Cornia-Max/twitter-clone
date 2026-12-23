@@ -9,7 +9,7 @@ import {
   useMe,
   useRelation
 } from '../../../engine';
-import { Empty, Icon, IconButton, NameBadges, to, useActions, useNav, XMenu } from '../../../ui';
+import { Empty, Icon, IconButton, NameBadges, to, useActions, useNav, PhoneNotice, XMenu } from '../../../ui';
 import { Drawer } from '../../../ui';
 import { AvatarImage } from '../../../ui';
 import { Chip } from '../parts';
@@ -95,6 +95,7 @@ export function Inbox({ requests, openId }: { requests: boolean; openId?: string
       )}
 
       <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>
+        <PhoneNotice />
         {requests && (
           <p className='border-b border-(--x-line) px-4 pb-4 text-[13px] leading-4 text-(--x-dim)'>
             Message requests from people you don’t follow live here. To reply to their messages, you need to
@@ -218,6 +219,7 @@ function Row({
       >
         <XMenu
           label='Conversation options'
+          sheet={false}
           align='end'
           trigger={
             <IconButton label='More'>

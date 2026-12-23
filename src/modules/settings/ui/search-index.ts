@@ -41,7 +41,12 @@ const ITEMS: Item[] = [
   item('/data', 'Export world', 'Claude & world, Backup', 'save zip download copy'),
   item('/data', 'Import world', 'Claude & world, Backup', 'restore load zip'),
   item('/data', 'Keep data safe', 'Claude & world, Backup', 'persistent storage eviction'),
-  item('/data', 'Erase world', 'Claude & world, Backup', 'factory reset delete start over wipe'),
+  item(
+    '/data',
+    'Erase world',
+    'Claude & world, Backup',
+    'factory reset delete start over wipe restart begin again new game world save'
+  ),
   item('/network', 'Wi-Fi', 'Network & internet', 'internet wlan offline'),
   item('/network', 'Airplane mode', 'Network & internet', 'flight offline'),
   item('/network', 'Mobile number', 'Network & internet', 'sim carrier phone'),

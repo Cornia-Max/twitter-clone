@@ -5,7 +5,7 @@ import { change, enter, openDeadlines } from './docket';
 import { objection, submit } from './filing';
 import { arrangeHearing } from './hearing';
 import { dropVisit, settlePayment } from './judgment';
-import { debtorOf, outstanding, payCourt } from './money';
+import { debtorOf, feeOf, outstanding, payCourt } from './money';
 import { lodge, open } from './open';
 import { postNotice } from './post';
 import { termsOf } from './courts';
@@ -45,13 +45,6 @@ export const filePaper = (
   const result = submit(caseId, file.playerIs, { ...input, title: input.title.trim() || 'Filing' });
   return result.ok ? { ok: true } : result;
 };
-
-/** Courts charge for beginning something, not for answering. */
-export function feeOf(file: LegalCase, type: FilingType): Cents {
-  if (type !== 'appeal' || file.track === 'authority') return 0;
-  const court = courtOf(file);
-  return court.system === 'ecf' ? 60_500 : court.small ? 7500 : Math.max(court.feeCents, 15_000);
-}
 
 export interface NewClaim {
   defendant: Actor;

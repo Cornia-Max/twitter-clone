@@ -12,6 +12,7 @@ import { nameOf, talks, unread, usePeople, useThread } from '../../engine/state'
 import { Chat } from '../chat';
 import { Counsel } from '../counsel';
 import { Area, Badge, Block, Button, Choice, Empty, LINE, Page, QUIET, Row, Tabs, useConsole } from '../kit';
+import { Linked } from '../linked';
 import type { Thread } from '../../engine/state';
 import type { Tone } from '../kit';
 
@@ -205,7 +206,9 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
           </Block>
           {order.result && (
             <Block title={stage === 'refused' ? 'Refused' : stage === 'running' ? 'So far' : 'Result'}>
-              <p className='leading-[1.45]'>{order.result}</p>
+              <p className='leading-[1.45] wrap-anywhere'>
+                <Linked text={order.result} />
+              </p>
             </Block>
           )}
         </div>

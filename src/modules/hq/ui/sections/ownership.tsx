@@ -21,7 +21,16 @@ import {
 } from '../../engine/exit';
 import { askPerks } from '../../engine/life';
 import { takePerk } from '../../engine/perks';
-import { companyFor, getFirm, holdingFor, nameOf, playersPart, runs } from '../../engine/state';
+import {
+  companyFor,
+  getFirm,
+  holdingFor,
+  nameOf,
+  ownerName,
+  ownersPart,
+  parentFor,
+  runs
+} from '../../engine/state';
 import {
   Area,
   Badge,
@@ -51,13 +60,17 @@ function Shares(): React.JSX.Element {
   const company = companyFor(firm);
   const [worth, setWorth] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const mine = playersPart(firm);
+  const mine = ownersPart(firm);
+  const parent = parentFor(firm);
   const holders = company
     ? company.holders.map((h) => ({
         name: h.name,
         part: h.shares / company.holders.reduce((s, x) => s + x.shares, 0)
       }))
-    : [{ name: 'You', part: mine }, ...(mine < 1 ? [{ name: 'Other shareholders', part: 1 - mine }] : [])];
+    : [
+        { name: parent?.name ?? 'You', part: mine },
+        ...(mine < 1 ? [{ name: 'Other shareholders', part: 1 - mine }] : [])
+      ];
   return (
     <Block title='Shares' flush>
       {holders.map((h) => (
@@ -72,12 +85,12 @@ function Shares(): React.JSX.Element {
       <dl className='space-y-1.5 px-3.5 py-3'>
         {holding && (
           <div className='flex justify-between'>
-            <dt className={QUIET}>You paid</dt>
+            <dt className={QUIET}>{parent ? `${parent.name} paid` : 'You paid'}</dt>
             <dd className='tabular-nums'>{usd(holding.costCents, { compact: true })}</dd>
           </div>
         )}
         <div className='flex justify-between'>
-          <dt className={QUIET}>Yours since</dt>
+          <dt className={QUIET}>{parent ? 'Since' : 'Yours since'}</dt>
           <dd>{day(holding?.since ?? firm.since)}</dd>
         </div>
         {firm.kind === 'held' && (
@@ -114,7 +127,7 @@ function BidCard({ bid }: { bid: Bid }): React.JSX.Element {
   useAgreements();
   const contract = bid.agreementId ? getAgreement(bid.agreementId) : undefined;
   const email = bid.actorId && getActor(bid.actorId)?.handles.email;
-  const part = playersPart(firm);
+  const part = ownersPart(firm);
   const over = bid.status === 'open' && bid.until < clock.now();
   return (
     <div className={cn('border-b px-3.5 py-3 last:border-b-0', LINE)}>
@@ -123,7 +136,9 @@ function BidCard({ bid }: { bid: Bid }): React.JSX.Element {
         <span className='text-[15px] font-semibold tabular-nums'>{usd(bid.cents)}</span>
       </div>
       {part < 1 && (
-        <p className={cn('text-right text-[12px]', QUIET)}>{usd(bid.cents * part)} for your part</p>
+        <p className={cn('text-right text-[12px]', QUIET)}>
+          {usd(bid.cents * part)} for {parentFor(firm) ? `the part of ${ownerName(firm)}` : 'your part'}
+        </p>
       )}
       <p className='mt-1 leading-[1.5]'>{bid.words}</p>
       <div className='mt-2 flex flex-wrap items-center gap-2'>
@@ -258,6 +273,7 @@ function BigSteps({ step, onClose }: { step: Exclude<Step, null>; onClose: () =>
         <p>
           A banker asks quietly who would buy. That takes a few days, and offers come here and by mail.
           Nothing is sold before you sign. The staff may hear of it.
+          {parentFor(firm) && ` The price goes into the books of ${ownerName(firm)}.`}
         </p>
       </Modal>
     );
@@ -337,8 +353,8 @@ function BigSteps({ step, onClose }: { step: Exclude<Step, null>; onClose: () =>
           placeholder={firm.about.products[1]?.name ?? 'A product, a department, an office'}
         />
         <p className={QUIET}>
-          Finance works out what goes with it: revenue, people and money. You own the same part of the new
-          company.
+          Finance works out what goes with it: revenue, people and money.{' '}
+          {parentFor(firm) ? `${ownerName(firm)} owns` : 'You own'} the same part of the new company.
         </p>
         {error && <p className={DANGER}>{error}</p>}
       </Modal>
@@ -381,7 +397,10 @@ export function Ownership(): React.JSX.Element {
   const held = firm.kind === 'held';
   const signed = firm.bids.some(({ status }) => status === 'accepted');
   return (
-    <Page title='Ownership' sub={`You own ${percent(playersPart(firm))} of ${firm.name}.`}>
+    <Page
+      title='Ownership'
+      sub={`${parentFor(firm) ? `${ownerName(firm)} owns` : 'You own'} ${percent(ownersPart(firm))} of ${firm.name}.`}
+    >
       <div className='grid items-start gap-4 @4xl/console:grid-cols-[minmax(0,1fr)_340px]'>
         <div className='min-w-0 space-y-4'>
           {firm.windDownAt && (

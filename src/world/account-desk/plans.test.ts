@@ -3,9 +3,10 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
 import { rememberActor } from '../actors';
-import { money } from '../money';
+import { money, openAccount, subscribe } from '../money';
 import { persona } from '../personas';
-import { planChanges } from './plans';
+import { customers } from './files';
+import { agreedPrice, keepPrices, planChanges } from './plans';
 import type { Actor } from '@/contracts/actors';
 
 let maker: Actor;
@@ -52,4 +53,35 @@ it('lets whoever sells a plan change that plan, and nobody else’s', () => {
   expect(money.get().subscriptions.a.amountCents).toBe(600);
   expect(money.get().subscriptions.b.amountCents).toBe(800);
   expect(list[1].allow?.({ amount: 90 })).not.toBe(true);
+});
+
+it('keeps a price that was agreed before the plan was taken', () => {
+  money.set((s) => {
+    s.subscriptions = {};
+    s.txns = [];
+  });
+  customers.reset();
+  const offer = planChanges(maker, []).find(({ id }) => id === 'price_for_new_plan')!;
+  offer.run({ amount: 25, text: 'Premium' });
+  expect(agreedPrice('X Corp.', 800)).toBe(600);
+  expect(agreedPrice('Netflix', 800)).toBe(800);
+  const accountId = openAccount({
+    kind: 'checking',
+    institution: 'chase',
+    name: 'Everyday',
+    balanceCents: 10_000
+  }).id;
+  const stop = keepPrices();
+  const taken = subscribe({
+    merchant: 'X Corp.',
+    plan: 'Premium',
+    amountCents: 800,
+    interval: 'month',
+    source: { accountId },
+    category: 'software'
+  });
+  stop();
+  expect(taken.ok && money.get().subscriptions[taken.subscription.id].amountCents).toBe(600);
+  expect(money.get().accounts[accountId].balanceCents).toBe(9400);
+  expect(agreedPrice('X Corp.', 800)).toBe(800);
 });

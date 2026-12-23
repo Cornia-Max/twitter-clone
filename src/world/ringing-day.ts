@@ -11,6 +11,7 @@ import { skipping } from '@/kernel/time';
 import { customers, fileOf } from './account-desk/files';
 import { describeFile } from './account-desk/work';
 import { actors, noteAbout, rememberActor } from './actors';
+import { agreementsWith } from './agreements';
 import { inHomeTime, worldBrief } from './brief';
 import { mail, sms } from './comms';
 import { activeEmployees, currentCompany } from './company';
@@ -156,6 +157,24 @@ function fromOutside(found: string): Candidate[] {
     .map((org) => ({ actor: orgActor(org), from: found, weight: 1 }));
 }
 
+/** What is signed is signed, and nobody rings to ask for it. */
+const contractsWith = (actorId: Id, now: Ms): string[] =>
+  agreementsWith(actorId)
+    .filter(
+      ({ status, offeredAt }) => status === 'signed' || (status === 'offered' && now - offeredAt < 30 * DAY)
+    )
+    .slice(-2)
+    .map(
+      ({ title, status, obligations }) =>
+        `Contract "${oneLine(title)}": ${status === 'signed' ? 'signed by both, nothing in it is missing or still to be agreed' : 'sent to the player, not signed yet'}. ${obligations
+          .slice(0, 5)
+          .map(
+            (duty) =>
+              `${duty.by === 'player' ? 'The player' : 'They'}: ${oneLine(duty.text).slice(0, 110)} (${duty.status})`
+          )
+          .join('; ')}`
+    );
+
 function describe({ actor, from }: Candidate, ref: string): string {
   const { relation } = actor;
   const job = activeEmployees().find(({ actorId }) => actorId === actor.id);
@@ -179,6 +198,7 @@ function describe({ actor, from }: Candidate, ref: string): string {
         .slice(0, 320)}`,
     file && `Record: ${oneLine(describeFile(file)).slice(0, 420)}`,
     desk && `On file: ${oneLine(desk).slice(0, 520)}`,
+    ...contractsWith(actor.id, clock.now()),
     before && `Between them:\n${before}`,
     `</${ref}>`
   ]

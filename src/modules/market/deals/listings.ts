@@ -45,6 +45,8 @@ export interface Listing {
   status: 'live' | 'under_offer' | 'sold' | 'withdrawn';
   access: 'none' | 'requested' | 'granted' | 'declined';
   note?: string;
+  /** Sold by its founder without the marketplace: it stands on none of its pages. */
+  direct?: boolean;
   postedAt: Ms;
   changedAt: Ms;
   views: number;
@@ -93,7 +95,7 @@ export const TYPES = [
 /** How the real marketplaces are made up, roughly. */
 const MIX = [40, 12, 14, 9, 4, 4, 5, 6, 1, 5].map((weight, i) => ({ item: TYPES[i], weight }));
 
-const Fresh = z.object({
+export const Fresh = z.object({
   name: z.string().describe('invented; must not be a company that exists'),
   headline: z.string().describe('how the seller sums it up without the name, at most 110 characters'),
   description: z
@@ -169,15 +171,20 @@ function founderOf(id: Id, domain: string, fresh: z.infer<typeof Fresh>): Actor 
 
 const slug = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'startup';
 
-export function toListing(fresh: z.infer<typeof Fresh>, at: Ms): Listing {
+export function toListing(
+  fresh: z.infer<typeof Fresh>,
+  at: Ms,
+  /** A founder the player knows already, with the address they write from. */
+  known?: { founder: Actor; domain: string }
+): Listing {
   const id = newId('lst');
   const r = rng(id);
   const cents = (value: number): Cents => Math.round(value) * 100;
   const revenue = Math.max(0, fresh.revenueUsd);
   const ask = clamp(fresh.askUsd, 5000, 40_000_000);
   const real = clamp(fresh.realRevenueShare, 0.2, 1);
-  const domain = `${slug(fresh.name)}.${r.pick(['com', 'io', 'app', 'co', 'so'])}`;
-  const founder = founderOf(id, domain, fresh);
+  const domain = known?.domain ?? `${slug(fresh.name)}.${r.pick(['com', 'io', 'app', 'co', 'so'])}`;
+  const founder = known?.founder ?? founderOf(id, domain, fresh);
   return {
     id,
     name: fresh.name.trim(),
@@ -205,7 +212,8 @@ export function toListing(fresh: z.infer<typeof Fresh>, at: Ms): Listing {
       floorCents: cents(clamp(fresh.lowestUsd, ask * 0.45, ask))
     },
     status: 'live',
-    access: 'none',
+    access: known ? 'granted' : 'none',
+    ...(known && { direct: true }),
     postedAt: at,
     changedAt: at,
     views: r.int(3, 140)
@@ -245,7 +253,7 @@ export async function updateListings(lane: 'live' | 'ambient' = 'ambient'): Prom
     const now = clock.now();
     const taken = inHand();
     const live = Object.values(listings.get().items).filter(
-      (l) => l.status === 'live' || l.status === 'under_offer'
+      (l) => !l.direct && (l.status === 'live' || l.status === 'under_offer')
     );
     const open = live.filter((l) => !busy(l, taken));
     const days = listings.get().updatedAt ? (now - listings.get().updatedAt) / DAY : 0;

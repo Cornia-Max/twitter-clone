@@ -126,8 +126,11 @@ export function logCall(call: Call, now: Ms): void {
   };
   calls.set((s) => {
     const at = s.log.findIndex(({ id }) => id === call.id);
-    if (at < 0) s.log.unshift(entry);
-    else s.log[at] = entry;
+    // Newest first, also when what was missed during a skip arrives late.
+    if (at < 0) {
+      const place = s.log.findIndex((one) => one.at <= entry.at);
+      s.log.splice(place < 0 ? s.log.length : place, 0, entry);
+    } else s.log[at] = entry;
   });
 }
 

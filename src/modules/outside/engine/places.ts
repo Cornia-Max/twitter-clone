@@ -70,10 +70,16 @@ const MAP_WORDS: [said: RegExp, map: string][] = [
   [/^(cash|cash ?machines?)$/i, 'atm'],
   [/^(drug ?stores?|chemists?)$/i, 'pharmacy'],
   [/^(places to stay|motels?)$/i, 'hotel'],
-  [/^((the )?police|cops|(nearest )?police ?(stations?|department|precinct|office))$/i, 'police'],
-  [/^(courts?|court ?houses?|law ?courts?)$/i, 'courthouse']
+  [/^((the )?police|cops|(nearest )?police ?(stations?|department|precinct|office))$/i, '[amenity=police]'],
+  [/^(courts?|court ?houses?|law ?courts?)$/i, '[amenity=courthouse]']
 ];
 const onTheMap = (wanted: string): string => MAP_WORDS.find(([said]) => said.test(wanted))?.[1] ?? wanted;
+
+/** The map answers with the important ones first. Asked for a small piece of town it knows the one around the corner too. */
+async function closest(params: Record<string, string>): Promise<FoundPlace[] | null> {
+  const few = await ask({ ...params, radius: '0.06' });
+  return few && few.length > 2 ? few : ((await ask({ ...params, radius: '0.3' })) ?? few);
+}
 
 export async function searchPlaces(query: string, near: GeoPlace = currentPlace()): Promise<Place[] | null> {
   const wanted = query.trim();
@@ -85,11 +91,30 @@ export async function searchPlaces(query: string, near: GeoPlace = currentPlace(
   const answer = await ask(around);
   // Nobody who looks for a police station means one on another continent.
   const anywhere = everyday ? answer?.filter((hit) => metresBetween(hit, near) < 150_000) : answer;
-  // For an everyday word the whole world has something; what is meant is around the corner.
-  const here = anywhere?.some((hit) => metresBetween(hit, near) < 40_000)
-    ? []
-    : await ask({ ...around, q: onTheMap(wanted), bounded: '1', radius: '0.3' });
-  const found = anywhere && [...(here ?? []), ...anywhere];
+  // For an everyday word the whole world has something; what is meant is around the corner, whatever it is called there.
+  const here =
+    !everyday && anywhere?.some((hit) => metresBetween(hit, near) < 40_000)
+      ? []
+      : await closest({ ...around, q: onTheMap(wanted), bounded: '1' });
+  // Asked for by what it is, the map gives nothing but the thing itself, and no building that is only named after it.
+  const exact = onTheMap(wanted).startsWith('[') && !!here?.length;
+  const all = anywhere && [...(here ?? []), ...(exact ? [] : anywhere)];
+  const found = all?.filter(({ id }, i) => all.findIndex((hit) => hit.id === id) === i);
+  if (everyday) found?.sort((a, b) => metresBetween(a, near) - metresBetween(b, near));
+  else if (found) {
+    const names = found.map(({ name }) => name);
+    // Whoever looks for a bank by its name wants its branches first and its cash machines after them, and of the
+    // branches the nearest. Of the towns far away the map's own order holds.
+    const order = (hit: FoundPlace): [atm: number, name: number, metres: number] => [
+      Number(hit.value === 'atm'),
+      names.indexOf(hit.name),
+      Math.min(metresBetween(hit, near), 60_000)
+    ];
+    found.sort((a, b) => {
+      const [left, right] = [order(a), order(b)];
+      return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+    });
+  }
   if (!found) return airport ? [airportPlace(airport, near)] : null;
   const places = await Promise.all(found.map((hit) => toPlace(hit, near)));
   return airport ? [airportPlace(airport, near), ...places] : places;

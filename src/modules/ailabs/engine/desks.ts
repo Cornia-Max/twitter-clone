@@ -51,6 +51,25 @@ const TEAMS: Team[] = [
   }
 ];
 
+/** What a tier really allows and how one gets the next: often what they ask for is there already. */
+function tierFacts(vendor: Vendor, accountId?: string): string {
+  const { tiers, consoleHost } = VENDORS[vendor];
+  const org = orgOfAccount(vendor, accountId);
+  const next = org && nextTier(org);
+  const now = org && (next ? tiers[tiers.indexOf(next) - 1] : tiers[tiers.length - 1]);
+  const allows = ({ name, requestsPerMinute, monthlyCents }: (typeof tiers)[number]): string =>
+    `${name}: ${requestsPerMinute.toLocaleString('en-US')} requests a minute, at most ${usd(monthlyCents)} of use a month`;
+  return [
+    'API use is paid with credits that the customer buys in the console under Billing, never by invoice. A tier costs nothing itself.',
+    now &&
+      `They have ${allows(now)}. If that covers what they need, say so with the figure; nothing has to be raised.`,
+    next &&
+      `The next one, ${allows(next)}, comes by itself once ${usd(next.fromCents)} of credits have been bought in total at https://${consoleHost}/settings/billing. Before that it is raised by hand only with a good reason.`
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 function facts({ product, vendor }: Team, account: SimAccount | null): string {
   const { host, name } = PRODUCTS[product];
   if (!account && !vendor) return `The writer has no ${name} account.`;
@@ -65,6 +84,7 @@ function facts({ product, vendor }: Team, account: SimAccount | null): string {
       : `The writer has no ${name} account.`,
     account?.restriction && `The account is ${account.restriction.kind}: ${account.restriction.reason}`,
     vendor && orgFacts(vendor, org ? currentAccount(org.service)?.id : undefined),
+    vendor && tierFacts(vendor, org ? currentAccount(org.service)?.id : undefined),
     incidents.length &&
       `Incidents of the last ten days: ${incidents.map(({ title, from, to }) => `${title} (${new Date(from).toUTCString()}, ${Math.round((to - from) / 60_000)} min)`).join('; ')}.`
   ]
@@ -80,7 +100,7 @@ function abilities({ product, vendor }: Team, account: SimAccount | null): Abili
     if (next)
       list.push({
         id: 'raise_tier',
-        what: `raise the usage tier of the API organisation from its current one to ${next.name} (${next.requestsPerMinute.toLocaleString('en-US')} requests a minute, ${usd(next.monthlyCents)} a month)`,
+        what: `raise the usage tier of the API organisation from its current one to ${next.name} (${next.requestsPerMinute.toLocaleString('en-US')} requests a minute, and at most ${usd(next.monthlyCents)} of use a month)`,
         run: () => {
           edit(org.id, (draft) => void (draft.raisedTo = next.id));
           return `The API organisation ${org.name} is on ${next.name} now.`;

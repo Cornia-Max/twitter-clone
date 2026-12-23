@@ -24,6 +24,8 @@ export interface PopoverProps {
   style?: CSSProperties;
   role?: 'menu' | 'listbox' | 'dialog';
   label?: string;
+  /** Slides up from the bottom edge instead of hanging from its anchor, as the apps on a phone do it. */
+  sheet?: boolean;
   /** False leaves focus where it is (autocomplete under a text field). */
   takeFocus?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -42,6 +44,7 @@ function PopoverPanel({
   style,
   role = 'dialog',
   label,
+  sheet,
   takeFocus = true,
   onKeyDown
 }: Omit<PopoverProps, 'open'>): React.JSX.Element {
@@ -53,6 +56,7 @@ function PopoverPanel({
   const update = useCallback(() => {
     if (!root.current || !panel.current || !anchor) return;
     if (anchor instanceof Element && !anchor.isConnected) return onClose();
+    if (sheet) return;
     const frame = root.current.getBoundingClientRect();
     // The phone may be drawn scaled down; positions inside it are in unscaled px.
     const scale = frame.width / root.current.offsetWidth || 1;
@@ -78,7 +82,7 @@ function PopoverPanel({
       gap
     });
     setPlace({ ...next, minWidth: matchWidth ? rect.width : undefined });
-  }, [anchor, side, align, gap, matchWidth, onClose]);
+  }, [anchor, side, align, gap, matchWidth, sheet, onClose]);
 
   useLayoutEffect(update, [update, children]);
   useEffect(() => {
@@ -87,11 +91,24 @@ function PopoverPanel({
     return () => observer.disconnect();
   }, [update]);
 
+  useEffect(() => {
+    if (!sheet || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    panel.current?.animate?.([{ transform: 'translateY(100%)' }, {}], {
+      duration: 240,
+      easing: 'cubic-bezier(0.2, 0, 0, 1)'
+    });
+    root.current?.animate?.([{ backgroundColor: 'transparent' }, {}], { duration: 140 });
+  }, [sheet]);
+
   return (
     <div
       ref={root}
       {...SEALED}
-      className={cn('absolute inset-0', takeFocus ? backdropClassName : 'pointer-events-none!')}
+      className={cn(
+        'absolute inset-0',
+        sheet && 'overflow-hidden',
+        takeFocus ? backdropClassName : 'pointer-events-none!'
+      )}
       onClick={(event) => {
         event.stopPropagation();
         if (event.target === event.currentTarget) onClose();
@@ -121,18 +138,23 @@ function PopoverPanel({
         aria-label={label}
         tabIndex={-1}
         className={cn(
-          'pointer-events-auto absolute w-max max-w-[calc(100%-16px)] overflow-y-auto outline-none',
+          'pointer-events-auto absolute overflow-y-auto outline-none',
+          sheet ? 'inset-x-0 bottom-0 max-h-[85%]' : 'w-max max-w-[calc(100%-16px)]',
           className
         )}
-        style={{
-          ...style,
-          left: place?.left ?? 0,
-          top: place?.top ?? 0,
-          maxHeight: place?.maxHeight,
-          minWidth: place?.minWidth ?? style?.minWidth,
-          // Not `visibility`: hidden elements cannot take the focus they get on mount.
-          opacity: place ? undefined : 0
-        }}
+        style={
+          sheet
+            ? style
+            : {
+                ...style,
+                left: place?.left ?? 0,
+                top: place?.top ?? 0,
+                maxHeight: place?.maxHeight,
+                minWidth: place?.minWidth ?? style?.minWidth,
+                // Not `visibility`: hidden elements cannot take the focus they get on mount.
+                opacity: place ? undefined : 0
+              }
+        }
       >
         {children}
       </div>

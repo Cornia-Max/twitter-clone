@@ -1,5 +1,6 @@
 import { findOfficials, FRONT_ROW, officialOf } from '@/world/governments';
 import { getPlayer } from '@/world/player';
+import { isMisspelt } from './spelling';
 import type { Actor } from '@/contracts/actors';
 import type { Official } from '@/world/governments';
 import type { Topic } from './types';
@@ -170,7 +171,9 @@ export function searchCatalogue(query: string, limit = 6): Listed[] {
           ? 2
           : wanted.length > 2 && (name.includes(wanted) || (name.length > 3 && wanted.includes(name)))
             ? 1
-            : 0;
+            : isMisspelt(query, entry.name) || isMisspelt(query, entry.handle)
+              ? 0.5
+              : 0;
     return { entry, score };
   })
     .filter(({ entry, score }) => score && !have.has(entry.handle))

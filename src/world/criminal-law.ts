@@ -292,6 +292,15 @@ export function criminalLaw(country: string = getPlayer()?.home.countryCode ?? '
   };
 }
 
+/** In whose name somebody is charged. In the United States each state has its own name for itself in court. */
+export function chargedBy({ prosecution }: CriminalLaw, country: string, region = ''): string {
+  if (country !== 'US' || region.length < 3) return prosecution.party;
+  if (/district of columbia|washington,? d/i.test(region)) return 'United States';
+  if (/^(california|colorado|illinois|michigan|new york)$/i.test(region))
+    return `The People of the State of ${region}`;
+  return `The ${/^(kentucky|massachusetts|pennsylvania|virginia)$/i.test(region) ? 'Commonwealth' : 'State'} of ${region}`;
+}
+
 type Presents = string | undefined;
 
 /** What the judge is called and how one speaks to them, by who sits there. */

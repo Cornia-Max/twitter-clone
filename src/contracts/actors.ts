@@ -130,6 +130,8 @@ export interface ConverseRequest {
   situation?: string;
   /** Force an answer (support chats, interviews, employees on shift). Default false: silence is a valid choice. */
   mustReply?: boolean;
+  /** They speak as the owners of the place, about the place itself: the record of the player as a customer stays shut. */
+  owners?: boolean;
   /** Reading and answering this is somebody's job there: silence is left for spam and lost patience. True for `askDesk`. */
   theirJob?: boolean;
   /** For matters that run over several letters: they weigh where it stands before they decide. Nobody gets to read it. */

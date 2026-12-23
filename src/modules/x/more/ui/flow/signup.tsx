@@ -246,8 +246,9 @@ export default function Signup({ path }: MoreScreenProps): React.JSX.Element {
             look='outline'
             className='w-full'
             onClick={() => {
+              // "For now" is not "never": the phone still says when somebody writes to the player, but no more.
               updateXSettings({
-                push: { likes: false, reposts: false, replies: false, follows: false, messages: false }
+                push: { likes: false, reposts: false, replies: true, follows: false, messages: true }
               });
               forward();
             }}

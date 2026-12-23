@@ -24,7 +24,14 @@ export function callersOf(visit: Visit, arrival: Arrival, first = 1): ScenePerso
         actorId,
         name: actor.name,
         role: how.role,
-        look: { seed: actorId, outfit: how.outfit, presents: how.presents, age: how.age },
+        look: {
+          seed: actorId,
+          outfit: how.outfit,
+          presents: how.presents,
+          age: how.age,
+          words: how.role,
+          country: visit.place.countryCode
+        },
         spotId: 'door',
         gesture: 'none',
         agenda: how.agenda,

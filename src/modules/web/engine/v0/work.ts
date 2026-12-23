@@ -13,6 +13,7 @@ import {
   wiring,
   wiringOf
 } from '@/world/connect';
+import { timeAgo } from '@/ui/format';
 import { currentAccount } from '@/world/accounts';
 import { putBackDomain } from '../point';
 import { web } from '../state';
@@ -28,6 +29,7 @@ import {
   followRepo,
   lookAt,
   projectOf,
+  restoreVersion,
   saveVersion,
   siteOfChat
 } from './project';
@@ -37,6 +39,7 @@ import { step } from './steps';
 import { complete, write } from './writing';
 import type { Sight } from '@/brain';
 import type { Id } from '@/contracts/common';
+import { FINISH } from './actions/types';
 import type { Done } from './actions/types';
 import type { Chat, Message, Offer, Outcome, Trouble } from './state';
 import type { Run } from './steps';
@@ -129,24 +132,21 @@ export async function refresh(chatId: Id): Promise<void> {
 
 const publishing = new Set<Id>();
 /** The Publish button: the same as v0 does it, without asking Claude. Resolves with what went wrong. */
-export async function publish(chatId: Id): Promise<string | null> {
+export async function publish(chatId: Id, message?: string): Promise<string | null> {
   const project = projectOf(chatId);
   if (!project || publishing.has(chatId)) return null;
   publishing.add(chatId);
   try {
     await followRepo(chatId);
     if (autoOf(chatId)) await connectAll(chatId);
-    const done = await actionNamed('publish')!.run(
-      {},
-      {
-        chatId,
-        project,
-        asked: '',
-        confirmed: true,
-        signal: new AbortController().signal,
-        tell: () => undefined
-      }
-    );
+    const done = await actionNamed('publish')!.run(message ? { message } : {}, {
+      chatId,
+      project,
+      asked: '',
+      confirmed: true,
+      signal: new AbortController().signal,
+      tell: () => undefined
+    });
     return done.ok ? null : done.say;
   } catch (error) {
     return error instanceof Error ? error.message : 'It could not be published.';
@@ -157,12 +157,21 @@ export async function publish(chatId: Id): Promise<string | null> {
 
 /* ---------------------------------------------------------- doing ------------------------------------------------- */
 
-const offer = (run: Run, one: Omit<Offer, 'id' | 'state'>): void =>
+/** Takes the button away wherever it stands: a newer answer has it, or Stripe has approved the account. */
+const closeFinish = (chatId: Id): void =>
+  patchChat(chatId, (c) => {
+    for (const { offers } of c.messages)
+      for (const one of offers ?? []) if (one.state === 'open' && one.label === FINISH) one.state = 'gone';
+  });
+
+const offer = (run: Run, one: Omit<Offer, 'id' | 'state'>): void => {
+  if (one.label === FINISH) closeFinish(run.chatId);
   patchMessage(run.chatId, run.messageId, (m) => {
     const list = (m.offers ??= []);
-    if (list.some(({ action, label }) => action === one.action && label === one.label)) return;
+    if (list.some((o) => o.state !== 'gone' && o.action === one.action && o.label === one.label)) return;
     list.push({ ...one, id: newId('offer'), state: 'open' });
   });
+};
 
 interface Acted {
   said: string;
@@ -224,7 +233,12 @@ async function act(run: Run & { chatId: Id }, { action, args }: Doing, confirmed
     offer(run, { action, ...done.offer, args: { ...args, ...done.offer.args } });
     return { ok: false, waits: true, said: `${action}: ${done.say}` };
   }
-  if (done.ok) tick.done(done.label, done.undo);
+  const before = chatOf(run.chatId)?.messages.find(({ id }) => id === run.messageId)?.steps;
+  if (done.quiet) tick.drop();
+  else if (done.ok) tick.done(done.label, done.undo);
+  // The same obstacle once more is no news.
+  else if (done.label && !done.undo && before?.some((s) => s.state === 'fail' && s.label === done.label))
+    tick.drop();
   else {
     tick.fail(done.label);
     if (done.undo) patchMessage(run.chatId, run.messageId, (m) => void (m.steps!.at(-1)!.undo = done.undo));
@@ -303,10 +317,11 @@ const troubleOf = (error: unknown): { kind: Trouble; text: string } =>
 const spent = (): number => usage.get().totalUsd;
 
 /** What really ran for an earlier answer. */
-function factsOf({ steps, trouble, offers, outcome }: Message): string {
+function factsOf({ at, steps, trouble, offers, outcome }: Message): string {
   const done = (steps ?? [])
     .filter(({ state, kind }) => state === 'done' && kind !== 'think' && kind !== 'file')
-    .map(({ label, undone }) => (undone ? `${label} (taken back by the person)` : label));
+    .map(({ label }) => label);
+  const undone = (steps ?? []).filter((step) => step.undone).map(({ label }) => label);
   const wrote = (steps ?? []).filter(({ state, kind }) => state === 'done' && kind === 'file').length;
   const open = (offers ?? []).filter(({ state }) => state === 'open').map(({ label }) => label);
   return [
@@ -315,7 +330,10 @@ function factsOf({ steps, trouble, offers, outcome }: Message): string {
       : 'For your last answer nothing ran: no file was written, nothing was published or changed.',
     trouble && `It was not finished: ${trouble.text}`,
     open.length && `Buttons the person did not tap: ${open.join('; ')}.`,
-    outcome && outcomeWords(outcome)
+    // What was tested then is no longer how it is.
+    undone.length
+      ? `Afterwards the person tapped "Undo". So this no longer holds, everything is again as it was before it: ${undone.join('; ')}. What your last answer says about it is out of date.`
+      : outcome && outcomeWords(outcome, `Tested ${timeAgo(at, { style: 'long' })}, not since,`)
   ]
     .filter(Boolean)
     .join('\n')
@@ -351,13 +369,15 @@ export interface Extra {
   where?: string;
   /** They tapped a button of an earlier answer instead of writing. */
   offers?: { action: string; args: Record<string, string> }[];
+  /** The version they want back. Nothing to think about: it costs no answer of Claude. */
+  back?: number;
 }
 
 export async function ask(
   chatId: Id,
   text: string,
   pictures: { name: string; path: string }[] = [],
-  { where, offers }: Extra = {}
+  { where, offers, back }: Extra = {}
 ): Promise<void> {
   const chat = chatOf(chatId);
   if (!chat || running.has(chatId)) return;
@@ -381,8 +401,10 @@ export async function ask(
     if (!c.messages.length && !c.projectId) c.title = text.slice(0, 60);
     for (const message of c.messages)
       for (const one of message.offers ?? [])
-        // What costs money stays on offer until they take it. Everything else belongs to the last answer.
-        if (one.state === 'open' && actionNamed(one.action)?.kind !== 'pay') one.state = 'gone';
+        // What costs money stays on offer until they take it, and so does the way to real payments. Everything else
+        // belongs to the last answer.
+        if (one.state === 'open' && actionNamed(one.action)?.kind !== 'pay' && one.label !== FINISH)
+          one.state = 'gone';
     c.messages.push(
       { id: newId('msg'), at: now, by: 'you', text, ...(pictures.length && { pictures }) },
       mine
@@ -419,7 +441,9 @@ export async function ask(
     await tidying.get(chatId);
     if (abort.signal.aborted) throw new BrainError('aborted', 'Canceled');
     await followRepo(chatId);
-    const idle = await work(run, text, history, await sightsOf(chatId, pictures), where, offers);
+    const idle = back
+      ? await bringBack(run, back)
+      : await work(run, text, history, await sightsOf(chatId, pictures), where, offers);
     const { broken } = chatOf(run.chatId) ?? {};
     finish((m) => {
       m.state = broken?.length && m.version ? 'failed' : 'done';
@@ -448,6 +472,32 @@ export async function ask(
     tidying.delete(run.chatId);
     tidy();
   }
+}
+
+/** Tests what visitors get and puts the results below the answer. */
+async function tryOut(run: Run & { chatId: Id }): Promise<Outcome | undefined> {
+  const tick = step(run, 'look', 'Testing the site');
+  const outcome = await testSite(run.chatId, tick.tell, run.signal);
+  const bad = outcome?.items.filter(({ ok }) => !ok) ?? [];
+  if (bad.length) tick.fail(`Tested the site: ${bad.map(({ name }) => name).join(', ')} not working yet`);
+  else tick.done('Tested the site');
+  if (outcome) patchMessage(run.chatId, run.messageId, (m) => void (m.outcome = outcome));
+  return outcome;
+}
+
+/** An earlier version comes back, also for visitors: with the switch off that waits for a tap. */
+async function bringBack(run: Run & { chatId: Id }, n: number): Promise<boolean> {
+  const tick = step(run, 'build', `Bringing back version ${n}`);
+  await restoreVersion(run.chatId, n);
+  tick.done(`The code is version ${n} again`);
+  if (!projectOf(run.chatId)?.productionId) return false;
+  const { changed } = await act(run, {
+    kind: 'do',
+    action: 'publish',
+    args: { message: `Back to version ${n}` }
+  });
+  if (changed) await tryOut(run);
+  return false;
 }
 
 /** Pages worth a look after a change. */
@@ -608,15 +658,8 @@ async function work(
       }
     }
     if (online) {
-      const tick = step(run, 'look', 'Testing the site');
-      outcome = await testSite(run.chatId, tick.tell, signal);
-      const bad = outcome?.items.filter(({ ok }) => !ok) ?? [];
-      if (bad.length) tick.fail(`Tested the site: ${bad.map(({ name }) => name).join(', ')} not working yet`);
-      else tick.done('Tested the site');
-      if (outcome) {
-        patchMessage(run.chatId, run.messageId, (m) => void (m.outcome = outcome));
-        said.push(outcomeWords(outcome));
-      }
+      outcome = await tryOut(run);
+      if (outcome) said.push(outcomeWords(outcome));
       // A shop that works in test mode earns nothing: the application goes out once, without being asked for.
       const { stripe } = wiringOf(projectOf(run.chatId)?.id ?? '').attached;
       const sells = outcome?.items.some(({ what, ok }) => what === 'payments' && ok);
@@ -628,7 +671,7 @@ async function work(
           // What only they can give may be there by now. Otherwise the way to it stays in reach, without another word.
           const site = await siteOfChat(run.chatId);
           const open = site && (await connectorOf('stripe')?.activate?.(site))?.open;
-          if (open) offer(run, { action: 'open', args: { url: open }, label: 'Finish at Stripe' });
+          if (open) offer(run, { action: 'open', args: { url: open }, label: FINISH });
         }
       }
     }
@@ -755,6 +798,10 @@ export function take(chatId: Id, messageId: Id, offerId: Id): Promise<void> {
   return ask(chatId, one.label, [], { offers: [{ action: one.action, args: one.args }] });
 }
 
+/** One tap on "Go back to this version". */
+export const goBack = (chatId: Id, n: number): Promise<void> =>
+  ask(chatId, `Go back to version ${n}.`, [], { back: n });
+
 /** The switch. On: what was only proposed so far is done now, except what costs money. */
 export function setDoAll(chatId: Id, on: boolean): void {
   const chat = chatOf(chatId);
@@ -839,11 +886,12 @@ export async function undo(chatId: Id, messageId: Id, stepId: Id): Promise<void>
 
 /** Stripe takes real payments from now on: the sites v0 looks after change from test to live by themselves. */
 export async function goLive(): Promise<void> {
+  for (const { id } of Object.values(v0.get().chats)) closeFinish(id);
   for (const { id, productionId } of Object.values(web.get().projects)) {
     const { auto, attached } = wiringOf(id);
     const chatId = auto && attached.stripe && !attached.stripe.byHand && productionId && chatForProject(id);
     if (!chatId || running.has(chatId) || chatOf(chatId)?.broken) continue;
-    if ((await connectAll(chatId)).length) await publish(chatId);
+    if ((await connectAll(chatId)).length) await publish(chatId, 'Real payments are on');
   }
 }
 

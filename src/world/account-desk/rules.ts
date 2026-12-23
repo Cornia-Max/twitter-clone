@@ -1,10 +1,13 @@
+import { clock, DAY } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
 import { currentCompany } from '../company';
 import { hurried } from '../pace';
 import { playerName } from '../player';
 import { fileOf, isApproved, isDecided } from './files';
 import { machinesOf } from './machines';
-import type { CustomerFile, Requirement } from '@/contracts/account-desk';
+import { asksForFunds, fundsOnFile } from './proof';
+import { usd } from '../money';
+import type { CustomerFile, CustomerInvoice, Requirement } from '@/contracts/account-desk';
 import type { Actor } from '@/contracts/actors';
 import type { Decision, Matter } from './work';
 
@@ -85,7 +88,39 @@ const MACHINES = /\b(gpus?|[abh][12]00s?|nodes?|clusters?)\b/i;
 const UNFINISHED =
   /\b(?:still|currently|now) (?:being )?(?:pric|work|calculat|prepar|check)(?:ed|ing)\b|\bnot (?:yet )?(?:finished|ready|priced)\b|\bno (?:total|price|quote) (?:is out |is there )?yet\b|\b(?:when|once|as soon as) (?:it|they|that|the \w+)(?: is| are|'s) (?:ready|priced|finished|done)\b/i;
 
+/** "Startup rate, below the list price": no figure, and nothing in the account costs less for it. */
+const VAGUE_PRICE = /\b(?:below|lower|reduced|discount\w*|cheaper|special|startup|preferred)\b/i;
+const PRICE = /\b(?:price|rate|plan|discount|fee|tariff)\b/i;
+
+const FIGURE = /\$\s?([\d,]+(?:\.\d+)?)\s?(k|m|million)?\b/gi;
+/** The largest sum somebody names, in cents. */
+const mostOf = (text: string): number =>
+  Math.max(
+    0,
+    ...[...text.matchAll(FIGURE)].map(
+      ([, digits, unit]) =>
+        Number(digits.replace(/,/g, '')) * 100 * (!unit ? 1 : unit.toLowerCase() === 'k' ? 1000 : 1_000_000)
+    )
+  );
+
 /** Everything in a decision that cannot stand, in words for one second look. */
+/** Somebody who sets down that a bill is paid must not write the same bill again by that. */
+const paidAlready = (
+  bill: Decision['invoices'][number],
+  decision: Decision,
+  file: CustomerFile | undefined
+): CustomerInvoice | undefined =>
+  file?.invoices.find(
+    ({ status, number, kind, amountCents, paidAt }) =>
+      status === 'paid' &&
+      (bill.text.includes(number) ||
+        (!decision.newMatter &&
+          kind === 'deposit' &&
+          bill.kind === 'deposit' &&
+          Math.abs(amountCents - bill.usd * 100) < 100 &&
+          clock.now() - (paidAt ?? 0) < 60 * DAY))
+  );
+
 export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote: boolean): string[] {
   const { product, actor, possible } = matter;
   const known = fileOf(actor.id);
@@ -104,6 +139,12 @@ export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote
   const needsYes = decision.changes.some(
     ({ abilityId }) => possible.find(({ id }) => id === abilityId)?.approvedOnly
   );
+  const funds = fundsOnFile(known);
+  const wantsFunds =
+    !!funds &&
+    (decision.ask.some(asksForFunds) ||
+      all.some(({ one, state }) => state === 'rejected' && asksForFunds(one))) &&
+    mostOf(`${decision.tell} ${decision.reason ?? ''}`) <= funds.cents;
   const again = known?.status === 'approved' && !decision.newMatter && REOPENS.has(decision.status);
   return [
     again &&
@@ -126,6 +167,20 @@ export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote
     wrote &&
       unsaid.length > 0 &&
       `checks says nothing about ${unsaid.map(({ one, n }) => `${n}. ${one.text}`).join('; ')}. Read all their messages again: whatever they have said about it is accepted.`,
+    decision.terms.some(
+      ({ label, value }) =>
+        PRICE.test(`${label} ${value}`) && VAGUE_PRICE.test(`${label} ${value}`) && !/\d/.test(value)
+    ) &&
+      `A lower price without a figure is none. Name the percentage or the price, in terms and in tell${possible.some(({ id }) => /plan_price|price_for_new_plan/.test(id)) ? ', and put it under changes, or it costs what it always did' : ''}; or grant none and say why.`,
+    ...decision.invoices.map((bill) => {
+      const paid = paidAlready(bill, decision, known);
+      return (
+        !!paid &&
+        `${paid.number} is paid already. Nobody is billed for it a second time: leave it out of invoices, and out of the letter as something to pay.`
+      );
+    }),
+    wantsFunds &&
+      `The bank letter on file shows ${usd(funds.cents)}. That covers this, so nobody is asked for another one and none is turned down: that point is accepted, or left out of ask, and you go on with what follows.`,
     decision.ask.some(ownForm) &&
       `"${decision.ask.find(ownForm)!.text}" is a paper of your own side: they do not have it and it was not sent, so it is nothing to ask for. Leave it out of ask. Your side sends it through DocuSign once what it needs is known, and tell says so.`,
     possible.some(({ id }) => id === 'move_due_date') &&
@@ -191,13 +246,58 @@ export function honest(decision: Decision, file: CustomerFile | undefined, seen:
   return { ...decision, checks, status: file && !decision.newMatter ? 'unchanged' : 'open', reason: null };
 }
 
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+
+/**
+ * Which line a check is about is told by the words of the line. A number alone is easily that of another list,
+ * and then the tax number is what stands there about the website.
+ */
+export function placed(decision: Decision, file: CustomerFile | undefined): Decision {
+  const list = everyLine(decision, file);
+  const placeOf = ({ n, line }: Decision['checks'][number]): number => {
+    const words = wordsOf(line ?? '');
+    if (!words.length) return n;
+    const shares = list.map(({ text }) => {
+      const own = wordsOf(text);
+      return (
+        own.filter((word) => words.includes(word)).length / Math.max(1, Math.min(own.length, words.length))
+      );
+    });
+    // Two lines can read alike: then the number decides.
+    const best = Math.max(0, ...shares);
+    if (shares[Math.round(n) - 1] === best && best >= 0.5) return n;
+    return best < 0.6 ? 0 : shares.indexOf(best) + 1;
+  };
+  return {
+    ...decision,
+    checks: decision.checks.map((one) => ({ ...one, n: placeOf(one) })).filter(({ n }) => n > 0)
+  };
+}
+
+/** The lines as whoever decided saw them: those of the record, then those asked for now. */
+const everyLine = (decision: Decision, file: CustomerFile | undefined): Point[] => [
+  ...(file?.requirements ?? []),
+  ...(file?.listedAt && !decision.newMatter ? [] : decision.ask)
+];
+
+const WISH =
+  /\b(?:free|discounts?|cheaper|(?:lower|higher|better|raised?|more|bigger)\b.*\b(?:price|rate|limit|tier|quota|plan|storage)|upgrade[ds]?|refund(?:ed)?|raised? (?:the |a |our |your )?\w+)\b/i;
+/** "Free months of Premium" is what they came for, not what your side needs from them: on the list it could never arrive. */
+export function withoutWishes(decision: Decision, said: string): Decision {
+  const spoken = new Set(wordsOf(said));
+  const wished = ({ kind, text }: Asked): boolean => {
+    if (!['money', 'answer'].includes(kind) || !WISH.test(text)) return false;
+    const words = wordsOf(text);
+    return words.length > 1 && words.filter((word) => spoken.has(word)).length / words.length >= 0.6;
+  };
+  const ask = decision.ask.filter((one) => !wished(one));
+  return ask.length === decision.ask.length ? decision : { ...decision, ask };
+}
+
 /** Whoever copied out what the customer said about a point cannot call it missing in the same breath. */
 export function heard(decision: Decision, file: CustomerFile | undefined, said: string): Decision {
   const spoken = same(said);
-  const list: Point[] = [
-    ...(file?.requirements ?? []),
-    ...(file?.listedAt && !decision.newMatter ? [] : decision.ask)
-  ];
+  const list = everyLine(decision, file);
   return {
     ...decision,
     checks: decision.checks.map((one) => {
@@ -256,7 +356,9 @@ export function within(decision: Decision, file: CustomerFile | undefined): Deci
       .map((one) => ({ ...one, n: placeOf(Math.round(one.n)) }))
       .filter(({ n, state }) => n > 0 && state !== 'missing'),
     terms: decision.terms.filter(({ label, value }) => label.trim() && value.trim()).slice(0, 6),
-    invoices: decision.invoices.filter(({ usd: amount }) => amount > 0 && amount < 1e9).slice(0, 2),
+    invoices: decision.invoices
+      .filter((one) => one.usd > 0 && one.usd < 1e9 && !paidAlready(one, decision, file))
+      .slice(0, 2),
     bookings: decision.bookings.filter(({ what }) => what.trim()).slice(0, 3),
     promises: decision.promises
       .filter(({ text }) => text.trim())
@@ -272,7 +374,7 @@ export const plainly = (decision: Decision, file: CustomerFile | undefined): str
   const { here, wrong, open } = standing(decision, file);
   return [
     ['unchanged', 'open'].includes(decision.status)
-      ? 'Nothing has been decided with this: no yes and no no.'
+      ? 'Nothing is decided yet, so say neither yes nor no.'
       : `Status: ${decision.status}${decision.reason ? `, ${decision.reason}` : ''}.`,
     here.length > 0 && `Arrived: ${here.join('; ')}.`,
     wrong.length > 0 && `Not accepted: ${wrong.join('; ')}.`,

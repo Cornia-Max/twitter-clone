@@ -24,7 +24,7 @@ import { lookAt, siteNamedIn } from './look';
 import { planChanges } from './plans';
 import { machineChanges } from './machines';
 import { owedChanges } from './owed';
-import { othersConfirm, readHanded } from './proof';
+import { fundsLine, othersConfirm, readHanded } from './proof';
 import {
   baseOf,
   faultsOf,
@@ -33,11 +33,13 @@ import {
   listOf,
   ownForm,
   plainLetter,
+  placed,
   plainly,
   renumbered,
   REOPENS,
   standing,
-  within
+  within,
+  withoutWishes
 } from './rules';
 import { findAccount, productOf } from './registry';
 import type { AccountDesk, CustomerFile, Requirement } from '@/contracts/account-desk';
@@ -51,6 +53,8 @@ const day = (at: Ms): string => inHomeTime(at, { month: 'short', day: 'numeric',
 /** What an app does about its own reservations without anybody. */
 const BY_ITSELF =
   /\b(hold|held|keep|kept|reserved?|reservation|hand(ed)? ?over|switch(ed)? (on|off)|deliver(ed|y)?|nodes?|cluster)\b/i;
+
+const OF_CONTRACT = /\b(?:contracts?|deposit|per gpu|reserv\w*|cluster)\b/i;
 
 /* ------------------------------------------------- what they have in front of them --------------------------------- */
 
@@ -91,6 +95,7 @@ export function describeFile(file: CustomerFile): string {
           )
           .join('\n')}`
       : 'Nothing was asked for yet.',
+    fundsLine(file),
     terms.length > 0 &&
       `Terms: ${terms.map(({ label, value, until }) => `${label}: ${value}${until ? ` until ${day(until)}` : ''}`).join('; ')}.`,
     invoices.length > 0 &&
@@ -107,7 +112,10 @@ export function describeFile(file: CustomerFile): string {
     promises.some(({ status }) => status === 'open') &&
       `Promised and still open: ${promises
         .filter(({ status }) => status === 'open')
-        .map(({ text, dueAt }) => `${text} (by ${day(dueAt)})`)
+        .map(
+          ({ text, dueAt }) =>
+            `${text} (you meant to by ${day(dueAt)}; that day is only yours until a mail to them names it)`
+        )
         .join('; ')}.`
   ]
     .filter(Boolean)
@@ -136,7 +144,7 @@ newMatter: true only when the matter of <record> was decided (approved, declined
 holder: company when the customer has a registered company in <applicant> and this is its business while <record> is kept for the person; person the other way round; otherwise unchanged.
 subject: what it is about now, as a title in 3 to 10 words ("384 H100 for six months from January"), or null to leave it. When they want it otherwise than it stands in <record> (fewer, more, another day), it is the new wish, not null. Never the subject line of a mail and never the name of one paper.
 contact: only when nobody is named yet and a real organisation would name somebody: an ordinary first name and a role. If a mail of your side in the conversation is signed with a first name, it is that one. Never a real person.
-ask: what the organisation needs before it can decide, everything at once, each the bare name of a thing in 2 to 7 words as on a checklist ("Certificate of incorporation"), without explanations, reasons or amounts; those belong into tell. Only when nothing was asked for yet, and only what such an organisation really asks of somebody like this for something of this size: 0 for a trifle, 3 to 7 for something big. If one of your side's earlier messages in the conversation already named what is needed, take exactly that list, complete and in its order. A shop, a landlord, a law firm and a cloud ask for different things. kind: paper (a document), website (their own site, which you open yourself), money (a payment that comes before you go on: a deposit, a prepayment, the price of the goods), answer (something they only have to say). A letter of theirs with the answer in it is enough for an answer. Never what lies with your own side (reports about the customer, their reference numbers, your logs, what you host): that is looked up, not asked for.
+ask: what the organisation needs from the customer before it can decide (never what the customer wants from you), everything at once, each the bare name of a thing in 2 to 7 words as on a checklist ("Certificate of incorporation"), without explanations, reasons or amounts; those belong into tell. Only when nothing was asked for yet, and only what such an organisation really asks of somebody like this for something of this size: 0 for a trifle, 3 to 7 for something big. If one of your side's earlier messages in the conversation already named what is needed, take exactly that list, complete and in its order. A shop, a landlord, a law firm and a cloud ask for different things. kind: paper (a document), website (their own site, which you open yourself), money (a payment that comes before you go on: a deposit, a prepayment, the price of the goods), answer (something they only have to say). A letter of theirs with the answer in it is enough for an answer. Never what lies with your own side (reports about the customer, their reference numbers, your logs, what you host): that is looked up, not asked for.
 checks: one entry for EVERY line of <record> that is not accepted yet and for every line of ask (numbered on after those of <record>). Go through the whole conversation, first message included, and look for it before you say anything about it. words: what the customer wrote about this point, copied out letter for letter from any of their messages, also when it is short, badly spelled or only half of it ("i sign, im the founder" for the name and title of who signs, since you know the name); null only when they never wrote a word about it. missing: it stands nowhere; accepted: it is there and shows what it should; received: it is there but cannot be judged from here, never something whose content you have just read and found enough; rejected: it is the wrong thing, empty, unreadable or contradicts something, with the reason in why. An answer the customer has given anywhere, in any words ("ceo alex rivera", "from january 5 for like 6 months"), is accepted, with it in why; asking for it a second time is the worst mistake at this desk. What never came is missing, never rejected. A file counts by what is in it, or by its name when its content is not shown. An attachment that is not there has not arrived, whatever the message says: a first question without attachments has no check for any paper. A website counts by <website>: a page that shows a real product or business is accepted, an empty template, a test page or nothing is rejected, and why says what you saw there. What is self-evident from <applicant> (a registered company) may be accepted without a paper.
 status: unchanged; open (something asked for is still missing); review (everything needed is there and somebody has to check it: reviewDays says how long that really takes there); approved; declined; frozen (the account is stopped for a reason); closed; open. reason: one sentence the customer may read, for approved, declined, frozen and closed.
 declined is for a customer you do not want or cannot serve, with the real reason. Something that has not come yet is never the reason: then the status is open and you wait. Nor is a payment for which they got no invoice.
@@ -176,6 +184,7 @@ const base = {
   checks: z.array(
     z.object({
       n: z.number(),
+      line: z.string().describe('the words of exactly that line of <record> or ask, copied'),
       words: z
         .string()
         .nullable()
@@ -212,7 +221,7 @@ const Letter = z.object({
 
 type Raw = z.infer<typeof Plain>;
 export type Decision = Omit<Raw, 'newMatter' | 'holder' | 'checks' | 'questions'> & {
-  checks: (Omit<Raw['checks'][number], 'words'> & { words?: string | null })[];
+  checks: (Omit<Raw['checks'][number], 'words' | 'line'> & { words?: string | null; line?: string })[];
   questions?: Raw['questions'];
   newMatter?: boolean;
   holder?: 'unchanged' | 'company' | 'person';
@@ -279,6 +288,8 @@ export interface Occasion {
   expected?: boolean;
 }
 
+const NO_SITE = 'They have named no website, and no site of theirs can be found.';
+
 /** Whatever was handed in as a paper of the player is described by whoever reads it; websites are opened here. */
 async function pageFor(
   actor: Actor,
@@ -290,7 +301,7 @@ async function pageFor(
     (!file?.listedAt && /\b(web ?site|our site|https?:\/\/|www\.|\.com\b|\.ai\b|\.app\b)/i.test(said));
   if (!wanted) return undefined;
   const host = siteNamedIn(said, [homeOf(actor) ?? '', 'spheron.network'].filter(Boolean));
-  if (!host) return 'They have named no website, and no site of theirs can be found.';
+  if (!host) return NO_SITE;
   const seen = await lookAt(host);
   return seen ? quoted(seen) : `Address: ${host}\nNothing answers there; the page does not open.`;
 }
@@ -405,6 +416,12 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
     }),
     ...(letter && { letter: Letter.nullable() })
   });
+  /** Nobody can turn down a website that nobody has shown them: it is still to come. */
+  const notThere = (one: (typeof Plain)['_output']['checks'][number]) =>
+    one.state === 'rejected' &&
+    (file?.requirements[Math.round(one.n) - 1]?.kind === 'website' || /\bweb ?site\b/i.test(one.line))
+      ? { ...one, state: 'missing' as const }
+      : one;
   const ask = async (complaint = ''): Promise<{ decision: Decision; refused: string[] }> => {
     const raw = (await brain.json({
       task: 'account.desk',
@@ -425,7 +442,20 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
       if (ability) refused.push(`${one.id}: ${allowed as string}`);
       return [];
     });
-    return { decision: heard({ ...raw, changes }, file, said), refused };
+    return {
+      decision: heard(
+        placed(
+          withoutWishes(
+            { ...raw, changes, ...(website === NO_SITE && { checks: raw.checks.map(notThere) }) },
+            said
+          ),
+          file
+        ),
+        file,
+        said
+      ),
+      refused
+    };
   };
   const seen = `${transcript.map(({ text }) => text).join('\n')}\n${happened ?? ''}`;
   const wrote = !!asked && asked.at >= (file?.decidedAt ?? 0);
@@ -442,6 +472,9 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
   // Twice the same: they do mean something new, and only forgot to say so.
   if (file?.status === 'approved' && !decision.newMatter && wrote && REOPENS.has(decision.status))
     decision = { ...decision, newMatter: true };
+  // A question that needs nothing from them opens nothing: whoever is approved stays so.
+  if (file?.status === 'approved' && decision.status === 'open' && !decision.ask.length)
+    decision = { ...decision, newMatter: false, status: 'unchanged', reason: null };
   // An app that writes its own contracts names the terms there, sends the deposit invoice and holds the machines itself.
   if (
     product?.instead?.includes('give_payment_details') &&
@@ -453,6 +486,9 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
     decision = {
       ...decision,
       bookings: [],
+      invoices: [],
+      // The app shows its contracts itself, always as they stand: a copy among the terms is wrong after the next one.
+      terms: decision.terms.filter(({ label }) => !OF_CONTRACT.test(label)),
       promises: decision.promises.filter(({ text }) => !BY_ITSELF.test(text))
     };
   decision = renumbered(decision, file);
@@ -519,7 +555,7 @@ export function toldFrom(decision: Decision, matter: Matter, file: CustomerFile 
       ? 'The call named above really happens, at that time: say so in a few words, and leave to the call what is better talked over.'
       : 'Nobody phones the player because of this answer. If they asked for a call, say plainly what comes first or why not.',
     place &&
-      `They see all of it at ${place.label}: ${place.url} (use exactly this address when you point there; papers can be handed in there or as a reply to a mail).`,
+      `They see all of it at ${place.label}: ${place.url} (use exactly this address when you point there; papers can be handed in there or by email; what you write here is only called a mail when it is one).`,
     '</customer_account>'
   ]
     .filter(Boolean)

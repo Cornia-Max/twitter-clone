@@ -1,4 +1,5 @@
-import { useXSearch } from '../../engine';
+import { useState } from 'react';
+import { useSpelledRight, useXSearch } from '../../engine';
 import { useNav } from '../core/nav';
 import { to } from '../core/routes';
 import { Empty, Loading, Trouble, XTabs } from '../parts/page';
@@ -23,8 +24,30 @@ const PARAMS: Record<XSearchTab, SearchTabParam | undefined> = {
   lists: 'list'
 };
 
-/** Posts and people for one query. */
+/** Posts and people for one query, or for the name somebody meant when they slipped on a letter. */
 export function SearchResults({ query, tab }: { query: string; tab: XSearchTab }): React.JSX.Element {
+  const meant = useSpelledRight(query);
+  const [literal, setLiteral] = useState('');
+  if (!meant || literal === query) return <Results query={query} tab={tab} />;
+  return (
+    <>
+      <p className='border-b border-(--x-line) px-4 py-3'>
+        Showing results for <b>{meant}</b>
+        <br />
+        <button
+          type='button'
+          className='text-[14px] text-(--x-accent) hover:underline'
+          onClick={() => setLiteral(query)}
+        >
+          Search instead for {query}
+        </button>
+      </p>
+      <Results query={meant} tab={tab} />
+    </>
+  );
+}
+
+function Results({ query, tab }: { query: string; tab: XSearchTab }): React.JSX.Element {
   const { ids, people, loading, trouble, retry } = useXSearch(query, tab);
   const { navigate } = useNav();
   const nothing = trouble ? (

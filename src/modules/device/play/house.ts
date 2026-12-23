@@ -59,14 +59,19 @@ async function change(actor: Actor, text: string): Promise<string> {
       list.find((one) => !!words && (plain(one.text).includes(words) || plain(one.name) === words)) ??
       (/worst|angriest|bad/i.test(wish.review ?? '')
         ? [...open].sort((a, b) => a.stars - b.stars)[0]
-        : !words || /last|latest|newest/i.test(wish.review ?? '')
+        : (!words && open.length === 1) || /last|latest|newest/i.test(wish.review ?? '')
           ? [...open].sort((a, b) => b.at - a.at)[0]
           : undefined);
     if (review) answerReview(app.id, review.id, wish.answer);
     lines.push({
       what: `answered the review of ${review?.name ?? 'somebody'}: "${wish.answer.slice(0, 160)}", ${linkOf(app)}`,
       ...(!review && {
-        error: list.length ? 'no such review is there' : 'the reviews cannot be read right now'
+        error: !list.length
+          ? 'the reviews cannot be read right now'
+          : `${words ? 'no such review is there' : 'it was not said which review'}. Open are ${open
+              .slice(0, 5)
+              .map(({ name, stars, text: said_ }) => `${name} (${stars} stars): "${said_.slice(0, 60)}"`)
+              .join(', ')}`
       })
     });
   }

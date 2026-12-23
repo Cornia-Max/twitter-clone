@@ -38,6 +38,9 @@ interface MenuProps extends MenuListProps {
   side?: Side;
   gap?: number;
   matchWidth?: boolean;
+  /** Slides up from the bottom edge, as on a phone. */
+  sheet?: boolean;
+  backdropClassName?: string;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -184,6 +187,8 @@ export function Menu({
   side = 'bottom',
   gap = 4,
   matchWidth,
+  sheet,
+  backdropClassName,
   className,
   itemClassName,
   dividerClassName,
@@ -261,6 +266,8 @@ export function Menu({
         align={align}
         gap={gap}
         matchWidth={matchWidth}
+        sheet={sheet}
+        backdropClassName={backdropClassName}
         role='menu'
         label={label}
         className={className ?? PANEL}

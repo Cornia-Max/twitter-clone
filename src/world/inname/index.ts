@@ -98,9 +98,24 @@ export function roleInMail({ accountId, from, to }: Pick<Email, 'accountId' | 'f
 
 /** The company a conversation with somebody runs for: the mailbox in which the two of them wrote last. */
 export function roleTowards(actorId: Id): Role | null {
+  const actor = getActor(actorId);
+  const own = actor?.handles.email?.toLowerCase();
+  const house =
+    actor?.kind === 'org' ? ((actor.website && hostOf(actor.website)) ?? own?.split('@').pop()) : undefined;
+  // What the player writes to them names their address and nobody behind it.
+  const theirs = ({ email }: EmailAddress): boolean => {
+    const address = email.toLowerCase();
+    const domain = address.split('@').pop() ?? '';
+    return address === own || (!!house && (domain === house || domain.endsWith(`.${house}`)));
+  };
   const last = mail
     .get()
-    .items.filter((m) => m.actorId === actorId && m.folder !== 'drafts' && m.folder !== 'spam')
+    .items.filter(
+      (m) =>
+        (m.actorId === actorId || (m.provenance === 'player' && m.to.some(theirs))) &&
+        m.folder !== 'drafts' &&
+        m.folder !== 'spam'
+    )
     .reduce<Email | undefined>((latest, m) => (latest && latest.at > m.at ? latest : m), undefined);
   return last ? roleInMail(last) : null;
 }

@@ -19,7 +19,7 @@ import {
   waysOf
 } from '@/world/pay';
 import { usd } from '@/world/money';
-import { atComputer, didLately, jobNow, WHAT_HANDS_DO } from '@/world/hands';
+import { atComputer, didLately, employerOf, jobNow, WHAT_HANDS_DO } from '@/world/hands';
 import { overlap } from '@/world/journal';
 import { withoutRole } from '@/world/player';
 import { knownBy, lookUp } from '@/world/lookup';
@@ -425,6 +425,14 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
             )
             .join('\n')}`
         : '',
+      ...free.flatMap((h) => {
+        const firm = employerOf(byHandle.get(h)!.id);
+        return firm
+          ? [
+              `${h} works for ${firm.name}, whose head is the player. What the player tells them to do on the accounts and pages of ${firm.name} is their job, and they do it at their computer.`
+            ]
+          : [];
+      }),
       `<next>${next}</next>`,
       request.cause ? `What makes them talk now: ${request.cause}` : 'React to the latest messages.',
       lastBy && lastBy !== myId()

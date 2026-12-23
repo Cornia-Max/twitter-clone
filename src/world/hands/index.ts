@@ -22,6 +22,7 @@ export {
   atComputer,
   callOff,
   didLately,
+  employerOf,
   hasHands,
   sitDown,
   WHAT_HANDS_DO,

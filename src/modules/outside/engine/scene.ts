@@ -14,7 +14,7 @@ import { powersOf } from '@/world/powers';
 import { MARK } from '@/world/fans/mark';
 import { actorOfPerson, keepPerson, personCard, playerSeen, strangerFrom } from './cast';
 import { atTheDoor, letWaitingIn } from './arrivals';
-import { invitePower, numberOf } from './contact';
+import { invitePower, byOrderOnly, numberOf } from './contact';
 import { directionOf } from './direction';
 import { metresBetween } from './geo';
 import { atTheRacks, hallAt, hallDeeds } from './halls';
@@ -452,7 +452,12 @@ export function offersIn(scene: Scene, room?: Room): Offer[] {
         run: () => ''
       }
     });
-  const personal = here.filter((person) => actorOfPerson(person)?.kind !== 'org').map(({ id }) => id);
+  const personal = here
+    .filter((person) => {
+      const actor = actorOfPerson(person);
+      return actor?.kind !== 'org' && !(actor && byOrderOnly(actor.id));
+    })
+    .map(({ id }) => id);
   if (personal.length)
     add({
       who: personal,

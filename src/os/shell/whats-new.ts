@@ -6,6 +6,7 @@ import {
   Gavel,
   GitBranch,
   Globe,
+  Handshake,
   HardDriveDownload,
   LayoutGrid,
   MessageCircleReply,
@@ -41,6 +42,94 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: WhatsNew[] = [
+  {
+    id: 'a-thousand-gpus',
+    at: '2026-12-23T11:24Z',
+    title: 'A thousand GPUs, from mail to login',
+    text: 'Ask Spheron for 1,000 GPUs or more in one mail. They look at your papers, send a contract, and your bank raises the transfer limit when you show it. On the first day every machine is ready for ssh.',
+    app: 'spheron',
+    open: { label: 'Write to them', app: 'gmail', path: '/' }
+  },
+  {
+    id: 'court-to-the-end',
+    at: '2026-12-23T11:23Z',
+    title: 'Court, to the very end',
+    text: 'Nobody calls while you stand before the judge, and a sentence counts from the moment it is spoken. Appeal by mail, keep your hours of community service, or miss them and see what happens.',
+    icon: Gavel,
+    open: { label: 'Look around town', app: 'outside', path: '/find?q=court' }
+  },
+  {
+    id: 'buy-any-company',
+    at: '2026-12-23T11:22Z',
+    title: 'Buy any company, your way',
+    text: 'Write an offer from your company mailbox, tell your staff to write it, or search the deal room by name. Your own board votes first, and what a bought company earns, pays out or sells for goes to the company that owns it.',
+    icon: Handshake,
+    open: { label: 'Open the deal room', url: 'https://fairbairnvale.com' }
+  },
+  {
+    id: 'rented-gpu-to-own-model',
+    at: '2026-12-23T11:21Z',
+    title: 'From a rented GPU to your own model',
+    text: 'Rent a machine, train a small model with real code, and it lands on Hugging Face by itself. Then talk to it on its page, in Termux or on your own endpoint. The whole way now works on a phone screen.',
+    app: 'spheron',
+    open: { label: 'Rent a GPU', app: 'spheron', path: '/deploy' }
+  },
+  {
+    id: 'v0-tests-the-site',
+    at: '2026-12-23T11:20Z',
+    title: 'v0 tests your site before it says done',
+    text: 'What visitors write into a form comes to you by mail, going back to an older version changes the site online too, and the code can move into a GitHub repository of yours.',
+    app: 'v0',
+    open: { label: 'Open v0', app: 'v0' }
+  },
+  {
+    id: 'bank-counter',
+    at: '2026-12-23T11:19Z',
+    title: 'Open an account at the counter',
+    text: 'Walk into a bank of your town with a photo ID and a bill, and walk out with an account and a card. Without the papers they send you home.',
+    app: 'outside',
+    open: { label: 'Find a bank', app: 'outside', path: '/find?q=bank' }
+  },
+  {
+    id: 'staff-keep-the-hour',
+    at: '2026-12-23T11:17Z',
+    title: 'Your team keeps the hour you name',
+    text: 'Order a post for tomorrow at nine and it goes out at nine. One request may name several places, a mail or a text to a colleague is enough, and the team of your own company does it too. What they changed comes with a link.',
+    app: 'admin',
+    open: { label: 'Open your console', app: 'admin' }
+  },
+  {
+    id: 'discord-events',
+    at: '2026-12-23T11:16Z',
+    title: 'Events on Discord',
+    text: 'Servers have events now, above the channels, with an Interested button. Create one yourself, or tell your team to.',
+    app: 'discord',
+    open: { label: 'Open Discord', app: 'discord' }
+  },
+  {
+    id: 'x-tells-the-phone',
+    at: '2026-12-23T11:16Z',
+    title: 'X rings through to your phone',
+    text: 'When somebody on X answers, follows or writes to you, your phone says so. Search finds a name with a typo in it, and an answer from somebody famous brings you followers.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/notifications' }
+  },
+  {
+    id: 'x-of-today-after-a-skip',
+    at: '2026-12-23T11:15Z',
+    title: 'Skip a week, and X is up to date',
+    text: 'After a skip your timeline starts with posts of the last hours, and numbers under a post never go back. Until the morning means the very next morning.',
+    app: 'settings',
+    open: { label: 'Skip ahead', app: 'settings', path: '/time' }
+  },
+  {
+    id: 'companies-with-the-right-books',
+    at: '2026-12-23T11:14Z',
+    title: 'Real companies, real money',
+    text: 'Who runs Nintendo or another company abroad now sees its money in dollars a month, worked out from what it really earns. Your badge says President, not Board. Books that were wrong are put right.',
+    app: 'company',
+    open: { label: 'Open Company', app: 'company' }
+  },
   {
     id: 'v0-builds-a-real-shop',
     at: '2026-12-23T09:14Z',

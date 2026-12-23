@@ -239,7 +239,7 @@ export function toggleReaction(
   });
 }
 
-export function togglePin(channelId: Id, id: Id): 'pinned' | 'unpinned' | 'full' {
+export function togglePin(channelId: Id, id: Id, byId: UserId = myId()): 'pinned' | 'unpinned' | 'full' {
   const message = messageOf(channelId, id);
   if (!message) return 'full';
   if (message.pinnedAt) {
@@ -248,7 +248,7 @@ export function togglePin(channelId: Id, id: Id): 'pinned' | 'unpinned' | 'full'
   }
   if (messagesIn(channelId).filter(({ pinnedAt }) => pinnedAt).length >= 250) return 'full';
   update(channelId, id, (m) => void (m.pinnedAt = clock.now()));
-  systemLine(channelId, 'pin', myId(), id);
+  systemLine(channelId, 'pin', byId, id);
   return 'pinned';
 }
 export const pinsIn = (channelId: Id): Message[] =>

@@ -1,4 +1,5 @@
 import { mirror } from '@/mirror';
+import { BRANDS, brandNamed } from '@/ui/brands';
 import { actorOfDomain, ownHost } from '@/world/desks';
 import { findOrg } from '@/world/orgs';
 import type { Actor } from '@/contracts/actors';
@@ -13,6 +14,9 @@ function homeOf(who: { name?: string; address?: string; actor?: Actor }): string
   const host = (address ?? actor?.handles.email)?.split('@').pop()?.toLowerCase();
   const known = [host, site, name, actor?.name].map((key) => (key ? findOrg(key) : undefined)).find(Boolean);
   if (known) return known.domain;
+  // The sender of a text message is often a word and nothing else.
+  const brand = !actor && name && brandNamed(name);
+  if (brand) return BRANDS[brand].domain;
   // An invented firm has no icon in the real web; asking for one would show a stranger's.
   if (!actor?.real) return undefined;
   return site ?? (host?.includes('.') && !SHARED.test(host) ? host : undefined);

@@ -20,6 +20,12 @@ export const useCompany = (): Company | null =>
   companies.use(({ items, currentId }) => ({ company: currentId ? (items[currentId] ?? null) : null }))
     .company;
 
+/** The company of the player's own behind an actor: its mind carries its id with 'co:' in front. */
+export function founded(actorId: Id): Company | undefined {
+  const company = companies.get().items[actorId.replace(/^co:/, '')];
+  return company?.status === 'dissolved' ? undefined : company;
+}
+
 /** Adds or replaces a company and tells the world. The first one becomes the current one. */
 export function saveCompany(
   company: Company,

@@ -5,6 +5,7 @@ import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { getActor } from '@/world/actors';
 import { agreements, declineAgreement, getAgreement, signAgreement } from '@/world/agreements';
 import { deliverEmail, dismissNotifications, notify, playerEmail } from '@/world/comms';
+import { companyAddress } from '@/world/inname';
 import { fileNameOf, pdfOf } from './document';
 import { logoUrl } from './logo';
 import { deals } from './state';
@@ -94,6 +95,8 @@ function send(
   const url = signingUrl(id);
   const heading = input.heading;
   deliverEmail({
+    // What concerns a company one runs comes to the mailbox one has there.
+    to: (agreement.companyId && companyAddress(agreement.companyId)) || undefined,
     from: { name: input.sender ? `${name} via Docusign` : 'Docusign NA3 System', email: DOCUSIGN },
     ...(input.sender && { actorId: agreement.counterpartyId }),
     subject: input.subject,

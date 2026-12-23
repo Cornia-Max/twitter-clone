@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { provide } from '@/kernel/services';
 import { connectMissing, siteOf } from '@/world/connect';
 import { startConnect } from './connect';
-import { signUp } from './account';
-import { dev } from './state';
+import { saveActivation, signUp, submitApplication } from './account';
+import { changeMerchant, dev, getMerchant } from './state';
 import type { HostingProject, NetService, WebService } from '@/contracts/web';
 
 const project = {
@@ -41,4 +41,36 @@ it('tells Stripe where to send events only when the site listens', async () => {
 
   await connectMissing(siteOf('p', 'minutely', new Map([checkout])));
   expect(dev.get().endpoints).toEqual({});
+});
+
+it('keeps the name of the shop when its owner sells as themselves', () => {
+  changeMerchant((m) => void (m.name = 'Tidemark Prints'));
+  const address = {
+    line1: '1 Pier Road',
+    line2: '',
+    city: 'Galveston',
+    state: 'TX',
+    zip: '77550',
+    country: 'US'
+  };
+  saveActivation({
+    businessType: 'individual',
+    legalName: 'Ann Lee',
+    phone: '4095550100',
+    industry: 'Art',
+    website: 'https://tidemark.test',
+    productDescription: 'Prints',
+    firstName: 'Ann',
+    lastName: 'Lee',
+    email: 'ann@example.com',
+    birthday: '1990-01-01',
+    ssnLast4: '0000',
+    address,
+    homeAddress: address,
+    statementDescriptor: 'TIDEMARK',
+    supportPhone: '4095550100',
+    bankAccountId: 'b'
+  });
+  submitApplication();
+  expect(getMerchant()).toMatchObject({ status: 'review', name: 'Tidemark Prints' });
 });

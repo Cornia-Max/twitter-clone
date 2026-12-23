@@ -4,6 +4,7 @@ import { useNow, MINUTE } from '@/kernel/clock';
 import { mirror, useMirror } from '@/mirror';
 import { computerZone } from '@/os/phone-zone';
 import { settings } from '@/world/settings';
+import { closest, folded, slips } from '@/mirror/spelling';
 import { cityForZone, findCities, placeDetail } from './cities';
 import { Button, FOCUS } from './controls';
 import type { GeoPlace } from '@/contracts/common';
@@ -64,13 +65,18 @@ function PlaceRow({
   );
 }
 
-/** Position from the device, or a city by name. Works without the network from a built-in list of large cities. */
+/**
+ * Position from the device, or a city by name. Works without the network from a built-in list of large cities.
+ * `auto`: asks the device by itself while nothing is chosen, and starts from the time zone until it answers.
+ */
 export function PlacePicker({
   value,
-  onPick
+  onPick,
+  auto
 }: {
   value: GeoPlace | null;
   onPick: (place: GeoPlace) => void;
+  auto?: boolean;
 }): React.JSX.Element {
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<{ query: string; places: GeoPlace[] } | null>(null);
@@ -91,6 +97,7 @@ export function PlacePicker({
   }, [wanted]);
 
   const choose = (place: GeoPlace): void => {
+    alone.current = false;
     onPick(place);
     setQuery('');
     setProblem(null);
@@ -107,8 +114,28 @@ export function PlacePicker({
     }
   };
 
+  // Once, on arrival. Whoever types or taps in the meantime has decided for themselves.
+  const alone = useRef(!!auto && !value);
+  useEffect(() => {
+    if (!alone.current) return;
+    if (guess) onPick(guess);
+    setLocating(true);
+    void locate()
+      .then((place) => alone.current && onPick(place))
+      // Not asked for, so nothing to complain about: the guess stays.
+      .catch(() => undefined)
+      .finally(() => setLocating(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const searching = wanted.length >= 2;
   const results = searching && found?.query === wanted ? found.places.slice(0, 6) : null;
+  const typed = folded(wanted.split(',')[0]);
+  const misspelled =
+    !!results?.length &&
+    results.every(({ city }) => slips(typed, folded(city)) > 0) &&
+    !results.some(({ city }) => folded(city).startsWith(typed)) &&
+    closest(typed, results, ({ city }) => city).length > 0;
   return (
     <div className='flex flex-col gap-4'>
       <Button look='tonal' busy={locating} onClick={() => void findMe()} className='w-full'>
@@ -130,7 +157,10 @@ export function PlacePicker({
           autoComplete='off'
           value={query}
           className='h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-(--m-sub) [&::-webkit-search-cancel-button]:hidden'
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            alone.current = false;
+            setQuery(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key !== 'Enter') return;
             // Enter picks the first match; only an empty field submits the page.
@@ -154,6 +184,11 @@ export function PlacePicker({
         results &&
         (results.length ? (
           <div className='flex flex-col gap-0.5'>
+            {misspelled && (
+              <p className='px-1 pb-2 text-[14px] leading-5 text-(--m-sub)'>
+                Nothing is called “{wanted}”. Did you mean:
+              </p>
+            )}
             {results.map((place) => (
               <PlaceRow key={`${place.lat},${place.lon}`} place={place} onPick={choose} />
             ))}
@@ -164,7 +199,14 @@ export function PlacePicker({
           </p>
         ))
       ) : value ? (
-        <PlaceCard place={value} />
+        <>
+          <PlaceCard place={value} />
+          {samePlace(value, guess) && !locating && (
+            <p className='px-1 text-[14px] leading-5 text-(--m-sub)'>
+              Guessed from your time zone. If you live somewhere else, search for it above.
+            </p>
+          )}
+        </>
       ) : (
         guess && (
           <div className='flex flex-col gap-0.5'>

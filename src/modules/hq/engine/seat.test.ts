@@ -7,14 +7,15 @@ import { controls, holdings, setHolding } from '@/world/holdings';
 import { journal } from '@/world/journal';
 import { money, openAccount } from '@/world/money';
 import { findOrg, orgActor } from '@/world/orgs';
-import { player } from '@/world/player';
+import { player, playerName } from '@/world/player';
 import { publicFacts } from '@/world/public-facts';
 import { activeSeat, forTheBoard, getSeat, seats } from '@/world/seats';
 import { cashOf } from './books';
 import { merge, putUpForSale, windDown } from './exit';
+import { countAgain, dismissDouble, join, lacksNumbers } from './opening';
 import { review, vote } from './board';
 import { payYourself, startSeat, stepDown, takeBack, takeSeat } from './seat';
-import { put, activePeople, getFirm, getThread, hq, runs, staff, talks, trust } from './state';
+import { put, activePeople, getFirm, getThread, hq, peopleOf, runs, staff, talks, trust } from './state';
 import { startHq } from './index';
 import type { MoneyAccount } from '@/contracts/money';
 
@@ -152,7 +153,7 @@ beforeEach(async () => {
       'hq.facts': () => facts,
       'seat.appoint': () => ({
         // Haiku once gave the name of the letter in place of the job.
-        title: 'Appointment of the Chief Executive',
+        job: 'Appointment of the Chief Executive',
         salaryUsd: 1_200_000,
         sharePercent: 0.48,
         members: [
@@ -203,7 +204,8 @@ beforeEach(async () => {
           someone('Lin Qiao', 'Managing director', 'Marketing', null),
           someone('Real Founder', 'CTO', 'Marketing', 1),
           someone('Bao Tian', 'Head of Finance', 'Finance', 1),
-          someone('Mei Sun', 'Trust & Safety lead', 'Trust & Safety', 1)
+          someone('Mei Sun', 'Trust & Safety lead', 'Trust & Safety', 1),
+          someone(playerName(), 'Chief Executive Officer', 'Marketing', null)
         ]
       })
     }
@@ -238,6 +240,35 @@ describe('a chair in a company that exists', () => {
     expect(activeSeat(DEEP)?.title).toBe('Chief Executive');
     expect(getFirm(DEEP)?.stage).toBe('ready');
     expect(getFirm(DEEP)?.signedInUntil).toBeGreaterThan(clock.now());
+  });
+
+  it('never hires the player a second time, and lets go who was', () => {
+    const names = (): string[] => peopleOf(getFirm(DEEP)!).map(({ id }) => getActor(id)!.name);
+    expect(names()).toContain('Lin Qiao');
+    expect(names()).not.toContain(playerName());
+    join(getFirm(DEEP)!, someone(playerName(), 'Chief Executive Officer', 'Marketing', null) as never);
+    expect(names()).toContain(playerName());
+    dismissDouble(DEEP);
+    expect(names()).toContain('Lin Qiao');
+    expect(names()).not.toContain(playerName());
+  });
+
+  it('opens books again that took a year in yen for a month in dollars', async () => {
+    expect(lacksNumbers(getFirm(DEEP)!)).toBe(false);
+    hq.set((s) => {
+      const firm = s.firms[DEEP];
+      firm.business!.revenueCents = 1.8e14;
+      firm.business!.cashCents = 1e14;
+      firm.about.unit = 'yen';
+    });
+    expect(lacksNumbers(getFirm(DEEP)!)).toBe(true);
+    await countAgain(getFirm(DEEP)!, clock.now());
+    const firm = getFirm(DEEP)!;
+    expect(firm.business!.revenueCents).toBe(10_000_000_00);
+    expect(firm.business!.cashCents).toBe(50_000_000_00);
+    expect(firm.about.unit).toBe('monthly users');
+    expect(lacksNumbers(firm)).toBe(false);
+    expect(journal.get().entries.at(-1)?.text).toMatch(/really takes in \$10(\.00)?M a month/);
   });
 
   it('puts decisions on the desk, and what nobody decides happens by itself', async () => {

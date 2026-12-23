@@ -36,6 +36,8 @@ export interface Need {
   text: string;
   /** Papers of the cabinet that answer it. */
   papers: string[];
+  /** They have an older one and want another: what lies in the cabinet since before does not do. */
+  anew?: boolean;
   /** Files of the player that answer it. */
   files: { volume: string; path: string }[];
   /** A document that has to be written for this. */
@@ -256,13 +258,15 @@ const cabinetFor = (company: Company | undefined): string =>
     ? kindsFor(company)
         .map((kind) => {
           const { title, state, asks } = lineOf(company, kind);
-          return `${kind.id}: ${title}. ${kind.why}${state === 'cannot' ? ' (not possible right now)' : ''}${kind.id === 'bank_letter' && !isOrganisation(company) && state !== 'cannot' && !bankOf(company) ? ' (to be had at once, in the name of the owner as long as the company has no account of its own; send it and say so)' : ''}${asks.length && kind.by === 'words' ? ' (needs details: use write instead)' : ''}`;
+          return `${kind.id}: ${title}. ${kind.why}${state === 'cannot' ? ' (not possible right now)' : ''}${kind.id === 'bank_letter' && !isOrganisation(company) && state !== 'cannot' && !bankOf(company) ? ' (to be had at once, in the name of the owner as long as the company has no account of its own; send it and say so)' : ''}${kind.id === 'bank_letter' && state !== 'cannot' ? ' (when they want a newer one it is this as well: a new one with the date of today is made when it is attached)' : ''}${asks.length && kind.by === 'words' ? ' (needs details: use write instead)' : ''}`;
         })
         .join('\n')
     : 'empty';
 
 const PROOF_OF_FUNDS =
   /\b(?:bank (?:letter|statement|reference|confirmation)|proof of funds|letter from (?:the|your|a) bank)\b/i;
+/** The same with the words before it, wherever the message names it. */
+const PROOFS_NAMED = /[^.;\n]{0,30}\b(?:bank (?:letter|statement|reference)|proof of funds|letter)\b/gi;
 /** Papers with one name everywhere: named in a mail and left without a paper by the reader, they are still that paper. */
 const BY_NAME: [RegExp, string][] = [
   [/\bW-?[89]\b|\btaxpayer (?:identification )?form\b/i, 'tax'],
@@ -276,6 +280,9 @@ const BY_NAME: [RegExp, string][] = [
   [/\b(?:operating agreement|bylaws)\b/i, 'agreement'],
   [/\bproof of (?:business )?address\b/i, 'address']
 ];
+/** "A new bank letter", "an updated bank statement", "a letter that is dated later". */
+const ANEW =
+  /\b(?:new|newer|newly|updated?|renewed|fresh|current|recent|another|later)\b[^.;\n]{0,24}\b(?:letter|statement|certificate|proof|confirmation|copy|version|one)\b/i;
 const byName = (text: string): string[] =>
   BY_NAME.flatMap(([name, id]) => (name.test(text) ? [id] : [])).slice(0, 1);
 /** Nothing was found that could be handed over or said for it. */
@@ -296,6 +303,23 @@ const bare = ({
 }): boolean => !papers.length && !files.length && !write && !outside && !fact && !question;
 const reading = new Map<Id, Promise<Asked | undefined>>();
 
+/** Only somebody else could issue it, and since then a paper of theirs has come by mail: the contract is signed now. */
+const cameSince = ({ at, needs }: Asked): boolean => {
+  const issuers = needs
+    .filter(({ outside, papers, files }) => outside && !papers.length && !files.length)
+    .map(({ outside }) => outside!.issuer.toLowerCase().match(/[\p{L}\p{N}]{3,}/u)?.[0]);
+  return (
+    issuers.some(Boolean) &&
+    mailedPapers().some(
+      (paper) =>
+        paper.at > at &&
+        issuers.some(
+          (issuer) => issuer && `${paper.path}${mailedBy(paper.path)}`.toLowerCase().includes(issuer)
+        )
+    )
+  );
+};
+
 /** What was missing when it was read is there now: a company, a website, an account. Then it is read again. */
 export function outgrown(asked: Asked): boolean {
   if (asked.done || asked.none) return false;
@@ -303,6 +327,16 @@ export function outgrown(asked: Asked): boolean {
   if (!company || company.status !== 'active') return false;
   return (
     !asked.companyId ||
+    cameSince(asked) ||
+    asked.needs.some(
+      ({ text, papers, files, lacks, outside }) =>
+        (lacks === 'bank' || !!outside) &&
+        !papers.length &&
+        !files.length &&
+        PROOF_OF_FUNDS.test(text) &&
+        !!kindOf('bank_letter', company) &&
+        lineOf(company, kindOf('bank_letter', company)!).state !== 'cannot'
+    ) ||
     asked.needs.some(
       (need) => bare(need) && !need.lacks && byName(need.text).some((id) => !!kindOf(id, company))
     ) ||
@@ -386,10 +420,18 @@ async function read(message: Message): Promise<Asked | undefined> {
   const letter = company && kindOf('bank_letter', company);
   const letterReady = !!company && !!letter && lineOf(company, letter).state !== 'cannot';
   let late = false;
-  const needs = answer.needs.slice(0, 14).flatMap((said): Need[] => {
+  const needs = answer.needs.slice(0, 14).flatMap((needed): Need[] => {
+    // A paper called by its title instead of its name in the list is none that can be made.
+    const said = { ...needed, papers: needed.papers.filter((id) => !company || !!kindOf(id, company)) };
     let one = said;
-    // Proof of funds never waits for an account of the company: the bank writes it for the owner too.
-    if (letterReady && said.lacks === 'bank' && !said.papers.length && PROOF_OF_FUNDS.test(said.text)) {
+    // Proof of funds never waits for an account of the company, nor for a visit to the bank: it is printed at once.
+    if (
+      letterReady &&
+      !said.papers.length &&
+      !said.files.length &&
+      (said.lacks === 'bank' || said.outside) &&
+      PROOF_OF_FUNDS.test(said.text)
+    ) {
       one = { ...said, papers: ['bank_letter'], lacks: 'nothing', fact: null, question: null };
       late = true;
     }
@@ -399,12 +441,19 @@ async function read(message: Message): Promise<Asked | undefined> {
     const need: Need = {
       text: one.text.trim(),
       papers,
+      anew:
+        ANEW.test(one.text) ||
+        (papers.includes('bank_letter') &&
+          (message.text.match(PROOFS_NAMED) ?? []).some((named) => ANEW.test(named))) ||
+        undefined,
       files: chosen,
       write:
         company && one.write?.title.trim()
           ? { title: one.write.title.trim().slice(0, 90), brief: one.write.brief.trim() }
           : undefined,
-      outside: company && one.outside?.title.trim() ? one.outside : undefined,
+      // What lies here already nobody has to fetch from whoever issued it.
+      outside:
+        company && one.outside?.title.trim() && !papers.length && !chosen.length ? one.outside : undefined,
       fact: one.fact?.trim().replace(KEYS, '') || undefined,
       lacks:
         (one.lacks === 'bank' && !banked) ||
@@ -501,7 +550,12 @@ export function piecesOf(asked: Asked, need: Need): Piece[] {
     for (const id of need.papers) {
       const kind = kindOf(id, company);
       if (!kind) continue;
-      const line = lineOf(company, kind);
+      const there = lineOf(company, kind);
+      const old =
+        need.anew && there.state === 'ready' && kind.by !== 'register' && there.paper!.at < asked.at;
+      const line = old
+        ? { ...there, state: kind.by === 'issuer' ? ('order' as const) : ('make' as const) }
+        : there;
       pieces.push({
         id: `paper:${id}`,
         title: line.title,

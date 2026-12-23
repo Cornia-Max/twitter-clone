@@ -176,21 +176,52 @@ export function parseStatusUrl(url: string | undefined): { handle: string; id: I
   return match && { handle: match[1], id: match[2] };
 }
 
+/** The ids of X count the milliseconds since the end of 2010. Undefined for anything else. */
+export const writtenOnX = (id: Id): Ms | undefined =>
+  /^\d{16,20}$/.test(id) ? Number(BigInt(id) >> 22n) + 1_288_834_974_657 : undefined;
+
+/** Up to this age a post nobody here has seen yet is what is on X right now. */
+const CURRENT = 2 * DAY;
+/**
+ * The date of a real post in this world. After a skip X is not a week old: what is seen for the first time is as old as
+ * it really is. Unless something is known that came after it (by the same author, an answer, a quote): then it was here
+ * before that, and is as far from it as it really was.
+ */
+function dateOf(source: MirrorXPost, known: StoredPost | undefined): Ms {
+  if (known) return known.createdAt;
+  const written = writtenOnX(source.id);
+  const ahead = clock.ahead();
+  if (!written || ahead < MINUTE || Date.now() - written > CURRENT) return source.createdAt;
+  const { byAuthor, children, quotes } = postIndex();
+  const { byId } = posts.get();
+  const after = [byAuthor.get(realAccountId(source.handle)), children.get(source.id), quotes.get(source.id)]
+    .flatMap((ids) => ids ?? [])
+    .flatMap((id) => {
+      const at = writtenOnX(id);
+      return at && at > written && byId[id]?.provenance === 'mirrored' ? [byId[id].createdAt - at] : [];
+    });
+  return Math.max(source.createdAt, written + Math.min(ahead, ...after));
+}
+
 /** A real post, copied unaltered. Reading it again only refreshes what X itself changes. */
 export function realPost(source: MirrorXPost): StoredPost {
   const known = storedPost(source.id);
   const quoteId = source.quote?.id ?? parseStatusUrl(source.quoteUrl)?.id;
   const { card } = source;
   const entry = !!source.repostOfId;
+  const now = clock.now();
+  const createdAt = dateOf(source, known);
+  // What has been on the screen: between two readings the numbers went on, and they never go back from there.
+  const before = known && movedOn(known.metrics, known.createdAt, known.mirroredAt, now);
   // Sources cache for different lengths of time: a lower number is an older reading, not a real drop.
-  const latest = (value: number | undefined, before = 0): number => Math.max(value ?? 0, before);
+  const latest = (value: number | undefined, shown = 0): number => Math.max(value ?? 0, shown);
   // The picture of a link preview also arrives as media; X shows it once, inside the card.
   const media = source.media.filter(({ url }) => !card || url !== card.imageUrl);
   return {
     id: source.id,
     authorId: realAccountId(source.handle),
     text: entry ? '' : source.text,
-    createdAt: source.createdAt,
+    createdAt,
     media: entry
       ? []
       : media.map((item, i): MediaItem => ({ ...item, id: `${source.id}_${i}`, provenance: 'mirrored' })),
@@ -210,16 +241,16 @@ export function realPost(source: MirrorXPost): StoredPost {
     card: card ? { ...card, title: card.title || known?.card?.title || '' } : known?.card,
     poll: source.poll && {
       ...source.poll,
-      endsAt: source.poll.endsAt ?? source.createdAt + DAY,
+      endsAt: source.poll.endsAt ?? createdAt + DAY,
       playerVote: known?.poll?.playerVote
     },
     metrics: {
-      likes: latest(source.likes, known?.metrics.likes),
-      reposts: latest(source.reposts, known?.metrics.reposts),
-      replies: latest(source.replies, known?.metrics.replies),
-      quotes: latest(source.quotes, known?.metrics.quotes),
-      bookmarks: latest(source.bookmarks, known?.metrics.bookmarks),
-      views: latest(source.views, known?.metrics.views)
+      likes: latest(source.likes, before?.likes),
+      reposts: latest(source.reposts, before?.reposts),
+      replies: latest(source.replies, before?.replies),
+      quotes: latest(source.quotes, before?.quotes),
+      bookmarks: latest(source.bookmarks, before?.bookmarks),
+      views: latest(source.views, before?.views)
     },
     communityNote: source.communityNote
       ? { text: source.communityNote, helpful: 0, notHelpful: 0, status: 'shown' }
@@ -230,7 +261,7 @@ export function realPost(source: MirrorXPost): StoredPost {
     whoCanReply: 'everyone',
     status: known?.status ?? 'live',
     topic: topicOf(`${source.text} ${card?.title ?? ''} ${source.article?.title ?? ''}`),
-    mirroredAt: clock.now()
+    mirroredAt: now
   };
 }
 

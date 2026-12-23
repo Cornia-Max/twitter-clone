@@ -7,6 +7,7 @@ import { Spinner } from '@/ui/spinner';
 import { brainAvailable } from '@/brain';
 import { secrets } from '@/world/settings';
 import {
+  isMine,
   storedPost,
   useMe,
   usePostingBlock,
@@ -74,22 +75,22 @@ function ReplyBox({ post }: { post: XPost }): React.JSX.Element | null {
 function Related({ post }: { post: XPost }): React.JSX.Element | null {
   const { ids } = useTimeline('foryou');
   const topic = storedPost(post.id)?.topic;
-  const related = useMemo(
-    () =>
-      ids
-        .filter((id) => {
-          const other = storedPost(id);
-          return (
-            other &&
-            !other.repostOfId &&
-            id !== post.id &&
-            other.rootId !== post.rootId &&
-            (!topic || other.topic === topic)
-          );
-        })
-        .slice(0, 8),
-    [ids, post.id, post.rootId, topic]
-  );
+  const related = useMemo(() => {
+    // From across X: what the reader or the author of this one wrote is on their profile.
+    const others = ids.filter((id) => {
+      const other = storedPost(id);
+      return (
+        other &&
+        !other.repostOfId &&
+        other.rootId !== post.rootId &&
+        other.authorId !== post.authorId &&
+        !isMine(other.authorId)
+      );
+    });
+    const alike = others.filter((id) => storedPost(id)?.topic === topic);
+    // Little is written about a puppy; then it is what else goes around.
+    return [...new Set([...(topic ? alike : []), ...others])].slice(0, 8);
+  }, [ids, post.authorId, post.rootId, topic]);
   if (!related.length) return null;
   return (
     <section>

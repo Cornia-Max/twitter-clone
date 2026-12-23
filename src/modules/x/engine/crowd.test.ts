@@ -4,7 +4,7 @@ import { pendingTasks } from '@/kernel/scheduler';
 import { notifications } from '@/world/comms';
 import { keepSight } from '@/world/pictures/look';
 import { accountById, accountOfActor, me } from './accounts';
-import { alike, facing, momentOf, readWith, select, settle } from './crowd';
+import { alike, choicesIn, facing, momentOf, readWith, select, settle } from './crowd';
 import { allPeople } from './population';
 import { patchPost, putPosts, repliesTo, storedPost, viewPost, writtenPost } from './posts';
 import { block, createPost, deletePost, hideReply, setWhoCanReply } from './publish';
@@ -12,6 +12,7 @@ import { notificationsFor, threadOf } from './selectors';
 import { accounts, posts, xNotifications } from './state';
 import { closeTestWorld, handlesIn, openTestWorld, pass, verdict, world } from './test-world';
 import { showMore } from './threads';
+import { audienceOfPost } from './audience';
 import { planCrowd, writeCrowd } from './waves';
 import type { Said } from './crowd';
 import type { StoredPost } from './types';
@@ -170,6 +171,48 @@ describe('under a post of the player', () => {
     expect(notifications.get().items.find(({ title }) => title.endsWith('replied to you'))?.body).toBe('GIF');
   });
 
+  it('whoever only showed a GIF the last time is asked for words', async () => {
+    const author = accountOfActor(allPeople()[3]);
+    const first = mine('I baked a pie');
+    const gif = {
+      id: 'g',
+      kind: 'gif' as const,
+      provenance: 'fictional' as const,
+      url: 'https://media.example/clap.mp4',
+      width: 200,
+      height: 200
+    };
+    putPosts([writtenPost({ author, text: '', at: clock.now() - 1, replyTo: first, media: [gif] })]);
+    const { lines } = await audienceOfPost(first, me()!, { count: 200 });
+    const asked = lines.split('\n').filter((line) => line.includes('words this time'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain(`@${author.handle}:`);
+  });
+
+  it('bunches that are due at the same moment know of each other', async () => {
+    world.answer = async ({ task, prompt }) => {
+      if (task !== 'x.crowd') return verdict();
+      const people = handlesIn(prompt);
+      await Promise.resolve();
+      return {
+        points: [],
+        newcomers: [],
+        comments: people.map((by, i) => ({ ...comment(by, i), kind: 'reply', feeling: 0 }))
+      };
+    };
+    const post = mine('my grandma sells apple pie for 4 dollars');
+    const order = { count: 8, at: clock.now(), over: HOUR };
+    await Promise.all([
+      writeCrowd(post.id, order),
+      writeCrowd(post.id, order),
+      writeCrowd(post.id, { ...order, lane: 'live' })
+    ]);
+    clock.advance(2 * DAY);
+    const authors = repliesTo(post.id).map(({ authorId }) => authorId);
+    expect(authors.length).toBeGreaterThan(8);
+    expect(new Set(authors).size).toBe(authors.length);
+  });
+
   it('a crowd is written in bunches, and the rest when somebody scrolls there', async () => {
     const post = mine('prices double tomorrow');
     planCrowd(post, { expected: 300, written: 8, views: 90_000, start: clock.now(), tau: 3 * HOUR });
@@ -311,4 +354,18 @@ describe('under a post of the player', () => {
     await pass(HOUR);
     expect(() => threadOf(storedPost(post.id)!)).not.toThrow();
   });
+});
+
+it('puts only the answers into a poll, not the question in front of them', () => {
+  expect(choicesIn('is 100 pushups after no sleep real? | real | not real | depends on the form')).toEqual([
+    'real',
+    'not real',
+    'depends on the form'
+  ]);
+  expect(choicesIn('yes / no')).toEqual(['yes', 'no']);
+  expect(choicesIn('really? / no way')).toEqual(['really?', 'no way']);
+  expect(choicesIn('team cereal at four in the morning / team sleep')).toEqual([
+    'team cereal at four in',
+    'team sleep'
+  ]);
 });

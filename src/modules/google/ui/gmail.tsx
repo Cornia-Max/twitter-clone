@@ -26,7 +26,6 @@ import {
 import { useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { getApp, isInstalled, onBack, openApp, openUrl } from '@/os/api';
-import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Dialog } from '@/ui/dialog';
 import { useSize } from '@/ui/gestures';
@@ -44,6 +43,7 @@ import { Nav } from './nav';
 import { AdvancedSearch, FilterChips, rememberSearch, SearchPage, Suggestions } from './search';
 import { SettingsPages } from './settings';
 import {
+  AccountFace,
   boxOf,
   closeSnack,
   HOVER,
@@ -127,13 +127,15 @@ function AccountPanel({
     <div className={cn('font-google', INK)}>
       <div className='relative px-4 pt-4 pb-5 text-center'>
         <p className='truncate px-10 text-[14px] font-medium'>{account.email}</p>
-        {role && <p className={cn('truncate px-10 text-[12px] leading-4', QUIET)}>Managed by {role.domain}</p>}
+        {role && (
+          <p className={cn('truncate px-10 text-[12px] leading-4', QUIET)}>Managed by {role.domain}</p>
+        )}
         <span className='absolute top-2 right-2'>
           <IconButton label='Close' onClick={close}>
             <X size={20} />
           </IconButton>
         </span>
-        <Avatar name={account.displayName} src={account.avatarUrl} size={72} className='mx-auto mt-5' />
+        <AccountFace account={account} size={72} className='mx-auto mt-5' />
         <p className='mt-3 text-[22px]'>Hi, {account.displayName.split(' ')[0]}!</p>
         <button
           type='button'
@@ -163,7 +165,7 @@ function AccountPanel({
               else switchAccount(other.id);
             }}
           >
-            <Avatar name={other.displayName} src={other.avatarUrl} size={32} />
+            <AccountFace account={other} size={32} />
             <span className='min-w-0'>
               <span className='block truncate font-medium'>{other.displayName}</span>
               <span className={cn('block truncate text-[12px]', QUIET)}>{other.email}</span>
@@ -538,7 +540,7 @@ function SignedIn({
       onClick={(event) => setWho(event.currentTarget)}
       className={cn('shrink-0 rounded-full p-1', HOVER)}
     >
-      <Avatar name={account.displayName} src={account.avatarUrl} size={32} />
+      <AccountFace account={account} size={32} />
     </button>
   );
   const settings = (

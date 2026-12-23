@@ -452,7 +452,7 @@ function enlist(one: Case, unit: Unit, who: Drawn | undefined, index: number): R
     avatarUrl: undefined,
     handles: { phone: simulatedPhoneNumber(seed) },
     headline: `${rank}, ${org}`,
-    occupation: `${rank}, ${org}, service number ${badge}`,
+    occupation: `${rank}, ${org}, ${one.country === 'US' ? 'badge' : 'service'} number ${badge}`,
     location: one.place.city,
     voice: who?.temper.trim().slice(0, 200) || 'short, factual, used to people who are upset',
     age: { young: r.int(22, 31), middle: r.int(32, 47), older: r.int(48, 59) }[who?.age ?? 'middle'],
@@ -504,7 +504,7 @@ const others = (one: Case, unit: Unit): string | false => {
 
 export const situationOf = (one: Case, unit: Unit): string =>
   [
-    `${unit.name} of ${forceAt(unit.force, one.country, one.place).name}, ${unit.crew.map(({ rank, name, badge }) => `${rank} ${name} (service number ${badge})`).join(' and ')}. Whoever is asked gives name and number exactly like that. They were sent because of an emergency call from ${playerName()}'s phone. Told by the control room: ${unit.why}`,
+    `${unit.name} of ${forceAt(unit.force, one.country, one.place).name}, ${unit.crew.map(({ rank, name, badge }) => `${rank} ${name} (${one.country === 'US' ? 'badge' : 'service'} number ${badge})`).join(' and ')}. Whoever is asked gives name and number exactly like that. They were sent because of an emergency call from ${playerName()}'s phone. Told by the control room: ${unit.why}`,
     one.what && `Reported on the phone: ${one.what}`,
     one.lines.length > 0 &&
       `The end of that call: ${one.lines

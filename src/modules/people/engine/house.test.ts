@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clock } from '@/kernel/clock';
+import { rememberActor } from '@/world/actors';
+import { saveCompany } from '@/world/company';
 import { setHolding } from '@/world/holdings';
 import { orgActor, ORGS } from '@/world/orgs';
 import { enact, perform } from '@/world/deeds';
 import { recall } from '@/world/journal';
 import { closeTestWorld, openTestWorld, world } from '@/modules/x/engine/test-world';
 import { startHouse, whichPosts } from './house';
-import { layJobs, pageOf, pages, takeOff } from './pages';
-import { posts } from './state';
+import { savePage } from './network';
+import { layJobs, orgAt, pageOf, pages, takeOff } from './pages';
+import { PAGE, posts } from './state';
+import type { Company } from '@/contracts/company';
 import type { Unsubscribe } from '@/contracts/common';
-import type { Post } from './types';
+import type { CompanyPage, Post } from './types';
 
 const org = ORGS.find(({ domain }) => domain === 'anthropic.com')!;
 let firm = '';
@@ -121,4 +125,21 @@ it('does not remember as done what did not work', async () => {
   expect(recall({ actorId: firm, about: 'penguins', limit: 12, at: clock.now() }).join()).not.toContain(
     'is gone'
   );
+});
+
+it('finds the page of a company under every address people write', () => {
+  for (const slug of ['anthropic', 'anthropicresearch', 'AnthropicAI', 'anthropic.com'])
+    expect(orgAt(slug)?.domain).toBe('anthropic.com');
+  expect(orgAt('no-such-company-at-all')).toBeUndefined();
+});
+
+it('posts on the page of a company the player founded', async () => {
+  saveCompany({ id: 'c1', name: 'Harbourline', status: 'active' } as Company);
+  rememberActor({ ...orgActor(org), id: 'co:c1', name: 'Harbourline', real: false, simulatable: true });
+  const own = (): ReturnType<typeof perform> =>
+    perform('co:c1', 'li_post', { text: 'pin: no\n\nThe harbour map is out.' }, clock.now(), true);
+  expect(await own()).toHaveProperty('refused');
+  savePage({ name: 'Harbourline', slug: 'harbourline', tagline: '', about: '' } as unknown as CompanyPage);
+  expect(await own()).toHaveProperty('done');
+  expect(live()).toMatchObject([{ authorId: PAGE, text: 'The harbour map is out.' }]);
 });

@@ -71,7 +71,7 @@ export function Recents({
 
   // Calls with the same number after each other are one row.
   const rows: LogEntry[][] = [];
-  for (const entry of log) {
+  for (const entry of log.toSorted((a, b) => b.at - a.at)) {
     const last = rows.at(-1);
     if (
       last &&

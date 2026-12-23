@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { Camera, ExternalLink, Pencil } from 'lucide-react';
 import { mirror, useMirror } from '@/mirror';
@@ -11,9 +11,9 @@ import { actors, useActor } from '@/world/actors';
 import { useMovedTo } from '@/world/offices';
 import { useCompany, useEmployees } from '@/world/company';
 import { useHoldings } from '@/world/holdings';
-import { orgOf } from '@/world/orgs';
+import { orgActor, orgOf } from '@/world/orgs';
 import { followersGrow, pageFollowers, savePage, toggleFollow } from '../../engine/network';
-import { changePage, leadsPage, pages, postOpening, putBack } from '../../engine/pages';
+import { changePage, leadsPage, orgAt, pages, postOpening, putBack } from '../../engine/pages';
 import { hiring, isEmployed, linkedin, PAGE, posts } from '../../engine/state';
 import { Composer } from './composer';
 import { Rail } from './feed';
@@ -80,15 +80,26 @@ type Tab = (typeof TABS)[number]['id'];
 export function CompanyScreen({ slug, tab }: { slug: string; tab?: string }): React.JSX.Element {
   const { navigate } = useNav();
   const page = linkedin.use((s) => s.page);
+  const org = orgAt(slug);
   const id = actors.use(
     (s) =>
       Object.values(s.byId).find(
-        (a) => a.kind === 'org' && (a.id === slug || a.handles.x?.toLowerCase() === slug.toLowerCase())
+        (a) =>
+          a.kind === 'org' &&
+          (a.id === slug ||
+            a.handles.x?.toLowerCase() === slug.toLowerCase() ||
+            (!!org && a.handles.email === org.domain))
       )?.id
   );
+  // Nobody here has dealt with it yet: from now on it is known like any other.
+  const unknown = !id && !!org && slug !== page?.slug;
+  useEffect(() => {
+    if (unknown) orgActor(org);
+  }, [unknown, org]);
   const start = TABS.some((t) => t.id === tab) ? (tab as Tab) : 'home';
   if (page && (slug === page.slug || !slug)) return <OwnPage page={page} start={start} />;
   if (id) return <OrgPage id={id} start={start} />;
+  if (unknown) return <Bones rows={3} />;
   return (
     <Empty title='This page doesn’t exist' text='Companies appear here once they have a LinkedIn Page.'>
       <Button look='line' onClick={() => navigate('/company/setup/new')}>

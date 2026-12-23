@@ -2,10 +2,12 @@ import { brainAvailable, BrainError } from '@/brain';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { onTask } from '@/kernel/scheduler';
+import { clockWaits } from '@/kernel/time';
 import { getActor } from '@/world/actors';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { counselFor } from './cast';
+import { onDesk } from './clerk';
 import { termsOf } from './courts';
 import {
   change,
@@ -617,11 +619,19 @@ async function enforceOrder(file: LegalCase, d: Deadline, at: Ms): Promise<void>
 
 export function startCourse(): Unsubscribe[] {
   return [
-    onTask('law.step', (job, task) => runStep(job, task.at)),
+    onTask('law.step', (job, task) => {
+      const work = runStep(job, task.at);
+      // Whether somebody stays in prison depends on it: the days wait for it, also when they pass in seconds.
+      const file = caseOf(job.caseId);
+      const matters = !!file && isCriminal(file) && ['appeal', 'decide'].includes(job.step);
+      return matters ? clockWaits(work) : work;
+    }),
     onTask('law.due', async ({ caseId, deadlineId }, task) => {
       const file = caseOf(caseId);
       const d = file?.deadlines.find(({ id }) => id === deadlineId);
       if (!file || !d || d.metAt || d.missedAt || file.stage === 'closed') return;
+      if (d.side === file.playerIs && d.kind !== 'payment' && onDesk(file.courtId))
+        return postpone(caseId, deadlineId, task.at + 6 * HOUR);
       if (shieldOf(file) === 'stayed') return postpone(caseId, deadlineId, task.at + STAY);
       await passed(file, d, task.at);
     })

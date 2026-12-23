@@ -7,7 +7,15 @@ import { money, usd } from '@/world/money';
 import { describeSource, PayWith } from '@/ui/pay-with';
 import { longDay } from '../kit/status';
 import { payLook } from '../domains/buy';
-import { changeMethod, downgrade, invoicesIn, upgrade, usePeriodUsage, usePlan } from '../engine/plan';
+import {
+  changeMethod,
+  downgrade,
+  invoicesIn,
+  proPrice,
+  upgrade,
+  usePeriodUsage,
+  usePlan
+} from '../engine/plan';
 import { SERVICE, vercel } from '../engine/state';
 import { overageCents, PRO_PRICE } from '../engine/usage';
 import { Button, TextLink } from '../kit/controls';
@@ -30,10 +38,10 @@ function Upgrade({ open, onClose }: { open: boolean; onClose: () => void }): Rea
       title={used ? 'Upgrade to Pro' : 'Start your Pro Trial'}
       text={
         used
-          ? `${usd(PRO_PRICE)} per month with $20 of included usage credit. You are charged now.`
-          : `14 days free, then ${usd(PRO_PRICE)} per month with $20 of included usage credit. Downgrade before the trial ends and nothing is charged.`
+          ? `${usd(proPrice())} per month with $20 of included usage credit. You are charged now.`
+          : `14 days free, then ${usd(proPrice())} per month with $20 of included usage credit. Downgrade before the trial ends and nothing is charged.`
       }
-      action={used ? `Pay ${usd(PRO_PRICE)}` : 'Start Trial'}
+      action={used ? `Pay ${usd(proPrice())}` : 'Start Trial'}
       disabled={!source}
       onAction={() => {
         if (!source) return;
@@ -95,6 +103,7 @@ export function BillingSettings(): React.JSX.Element {
     setMethod(onFile);
     setDialog('method');
   };
+  const pro = subscription?.amountCents ?? proPrice();
   const trial = subscription?.trialUntil && subscription.trialUntil > now;
   const over = plan === 'pro' ? overageCents(used) : 0;
   return (
@@ -118,7 +127,7 @@ export function BillingSettings(): React.JSX.Element {
               <h2 className='text-xl font-semibold tracking-[-0.02em]'>{p.name}</h2>
               {plan === p.id && <Pill tone='blue'>{trial ? 'Trial' : 'Current Plan'}</Pill>}
             </div>
-            <p className='mt-1 text-(--muted)'>{p.price}</p>
+            <p className='mt-1 text-(--muted)'>{p.id === 'pro' ? `${usd(pro)} / month` : p.price}</p>
             <ul className='mt-4 mb-6 flex-1 space-y-2'>
               {p.lines.map((line) => (
                 <li key={line} className='flex gap-2'>
@@ -132,7 +141,7 @@ export function BillingSettings(): React.JSX.Element {
                   ? 'For personal, non-commercial projects.'
                   : trial
                     ? `Your trial ends on ${longDay(subscription.trialUntil!)}.`
-                    : `Next invoice on ${longDay(to)}: ${usd(PRO_PRICE + over)}.`}
+                    : `Next invoice on ${longDay(to)}: ${usd(pro + over)}.`}
               </p>
             ) : p.id === 'pro' ? (
               <Button onClick={() => setDialog('upgrade')}>Upgrade</Button>

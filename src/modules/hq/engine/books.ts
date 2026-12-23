@@ -2,7 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp } from '@/kernel/rng';
 import { activeEmployees, companies } from '@/world/company';
-import { holdings } from '@/world/holdings';
+import { belongingTo, holdings } from '@/world/holdings';
 import { money, usd } from '@/world/money';
 import { cashAt, cashSeries, levelsAt, rebase, runwayMonths, statement } from './business';
 import { edit, getFirm, hq } from './state';
@@ -241,6 +241,58 @@ export function numbersLine(firm: Firm): string {
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+export interface GroupPart {
+  firm: Firm;
+  share: number;
+  revenueCents: Cents;
+  resultCents: Cents;
+  cashCents: Cents;
+}
+/** What the companies that belong to this one earn and have, each by its own books. */
+export function groupOf(firm: Firm): { parts: GroupPart[]; total: Omit<GroupPart, 'firm' | 'share'> } | null {
+  const parts = belongingTo(firm.id).flatMap(({ companyId, parent }): GroupPart[] => {
+    const one = getFirm(companyId);
+    const levels = one && !one.endedAt ? levelsNow(one) : null;
+    return one && levels
+      ? [
+          {
+            firm: one,
+            share: parent!.share,
+            revenueCents: levels.revenue,
+            resultCents: levels.profit,
+            cashCents: cashOf(one) ?? 0
+          }
+        ]
+      : [];
+  });
+  const own = levelsNow(firm);
+  if (!parts.length || !own) return null;
+  const sum = (key: 'revenueCents' | 'resultCents' | 'cashCents'): Cents =>
+    parts.reduce((all, one) => all + one[key], 0);
+  return {
+    parts,
+    total: {
+      revenueCents: own.revenue + sum('revenueCents'),
+      resultCents: own.profit + sum('resultCents'),
+      cashCents: (cashOf(firm) ?? 0) + sum('cashCents')
+    }
+  };
+}
+
+/** The same for people inside, in one line. */
+export function groupLine(firm: Firm): string {
+  const group = groupOf(firm);
+  if (!group) return '';
+  return `It owns ${group.parts
+    .map(
+      ({ firm: one, share, revenueCents, resultCents, cashCents }) =>
+        `${one.name} (${Math.round(share * 100)}%: revenue ${round(revenueCents)} a month, result ${round(resultCents)}, cash ${round(cashCents)})`
+    )
+    .join(
+      ', '
+    )}. All together: revenue ${round(group.total.revenueCents)} a month, result ${round(group.total.resultCents)}, cash ${round(group.total.cashCents)}.`;
 }
 
 /** Re-renders whoever shows numbers of a company when its books or its bank accounts change. */

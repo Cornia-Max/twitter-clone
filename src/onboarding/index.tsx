@@ -55,7 +55,7 @@ export default function Onboarding({ onDone }: { onDone: () => void }): React.JS
   };
   return (
     <div
-      className='h-full bg-(--m-bg) font-google text-(--m-text) selection:bg-(--m-accent) selection:text-(--m-on-accent)'
+      className='h-full [container-type:size] bg-(--m-bg) font-google text-(--m-text) selection:bg-(--m-accent) selection:text-(--m-on-accent)'
       style={vars}
     >
       {step === 'welcome' && <Welcome {...move} />}

@@ -17,8 +17,8 @@ import { publishHeadline } from '@/world/headlines';
 import { controls, holdingOf, setHolding } from '@/world/holdings';
 import { record } from '@/world/journal';
 import { credit, usd } from '@/world/money';
-import { playerName } from '@/world/player';
-import { factsAbout } from '@/world/public-facts';
+import { byTheirNameIn, playerName } from '@/world/player';
+import { factsAbout, knownFacts, numbersText } from '@/world/public-facts';
 import { activeSeat, editSeat, forTheBoard, getSeat, seats } from '@/world/seats';
 import { hostOf } from '@/world/employers';
 import { book, cashOf } from './books';
@@ -68,7 +68,7 @@ export function takeSeat(companyId: Id): Done {
       companyId,
       name: actor.name,
       domain,
-      title: 'Chief Executive Officer',
+      title: USUAL,
       since: at,
       status: 'active',
       salaryCents: 0,
@@ -92,7 +92,7 @@ export function takeSeat(companyId: Id): Done {
     costCents: had?.costCents ?? 0,
     since: had?.since ?? at,
     control: true,
-    seat: { title: 'Chief Executive Officer', since: at }
+    seat: { title: USUAL, since: at }
   });
   // The work phone comes ready: what the staff send links to is on it.
   for (const app of ['admin', 'slack', 'docusign'])
@@ -116,15 +116,15 @@ const APPOINT = `The board of an organisation that really exists has just put a 
 members: five people who sit on this board. They are invented: never the name, or a name close to it, of a real person. They fit the organisation: who really has a say in one like this (founders' camp, investors, a parent company, a foundation, the staff, members of a club, the state), its country, its trade. Each has an own interest that will collide with the others' and one day with the new head's. city: where such a person lives, mostly near the offices of the organisation; where the new head lives has nothing to do with it.
 trust: 0 to 100, how far each backs this appointment today. Not everybody voted for it.
 view: what each honestly thinks of the choice, in their own words, one sentence.
-title: what the top job is called at this organisation, only the job as it stands on the door: "Chief Executive Officer", "President". Not the name of the letter or of the decision.
+job: what the new head is called at this organisation, only the job of that one person as it stands on the badge: "Chief Executive Officer", "President", "Director General". It is the job of whoever was at the top until today, not the board, the meeting, the letter or the decision.
 salaryUsd: what the head of an organisation of this kind, size and country is really paid in a year. A corner shop pays a corner shop's wage.
 sharePercent: part of the whole promised over four years, as usual for its size: hundredths of a percent at a giant, several percent at a start-up, 0 for clubs, public bodies, foundations and subsidiaries without shares of their own.
 goals: three things the board will measure them by, concrete and checkable for this organisation, with a date. Never about training a model or measuring one.
-letter: what the chair writes to them today, under 170 words, in the chair's own voice: why them, what the board expects, what nobody will tell them otherwise, what is in the contract. No bracketed gaps, no placeholder.
+letter: what the chair writes to them today, under 170 words, in the chair's own voice: why them, what the board expects, what nobody will tell them otherwise, what is in the contract. Set like a letter: the greeting on a line of its own, then short paragraphs with an empty line between them, at the end the name of the chair on a line of its own. No bracketed gaps, no placeholder.
 reason: how the board explains the change in public, two factual sentences without a word against whoever leaves.`;
 
 const Board = z.object({
-  title: z.string(),
+  job: z.string().describe('on the badge of the new head'),
   salaryUsd: z.number(),
   sharePercent: z.number(),
   members: z
@@ -157,12 +157,32 @@ export function sizeOf({ facts }: Known): number {
 
 /** 'Appointment of the Chief Executive Officer' is the name of the letter, not of the job. */
 const NOT_A_JOB = /^\s*(?:appointment|election|office|position|post|role)\s+(?:of|as)\s+(?:the\s+)?/i;
+/** Who appoints, and when: 'Board of Nintendo, first session with the new head'. A 'Chair of the Board' is somebody. */
+const NOBODY =
+  /^\s*(?:the\s+)?(?:new\s+)?(?:board|council|committee|meeting|session|letter|contract|head)(?:\s+(?:of|for|meeting|session|letter|member)\b.*)?\s*$/i;
+const USUAL = 'Chief Executive Officer';
 
-/** Badges printed with the name of the letter, before anybody looked at it. */
+/** Only what stands on the badge: without the company, the day and the occasion. The first of them that names a job. */
+export function jobTitle(company: string, ...said: (string | undefined)[]): string {
+  for (const one of said) {
+    const job = (one ?? '')
+      .split(/[,(]/)[0]
+      .replace(NOT_A_JOB, '')
+      .replace(
+        new RegExp(`\\s+(?:of|at)\\s+(?:the\\s+)?${company.replace(/[^\p{L}\p{N}\s]/gu, '.')}\\s*$`, 'iu'),
+        ''
+      )
+      .trim();
+    if (job && !NOBODY.test(job) && job.length <= 60) return job;
+  }
+  return USUAL;
+}
+
+/** Badges printed with something else than the job, before anybody looked at it. */
 function reprintBadges(): void {
-  for (const { companyId, title } of Object.values(seats.get().byId)) {
-    if (!NOT_A_JOB.test(title)) continue;
-    const job = title.replace(NOT_A_JOB, '');
+  for (const { companyId, name, title } of Object.values(seats.get().byId)) {
+    if (!NOT_A_JOB.test(title) && !NOBODY.test(title)) continue;
+    const job = jobTitle(name, title, knownFacts(companyId)?.facts.head?.title);
     editSeat(companyId, (s) => void (s.title = job));
     const holding = holdingOf(companyId);
     if (holding?.seat) setHolding({ ...holding, seat: { ...holding.seat, title: job } });
@@ -177,26 +197,24 @@ async function appoint(companyId: Id, at: Ms): Promise<void> {
   // Read after the seat was taken, the file about the company names the new one already.
   const former = facts.head?.name.trim() === playerName() ? null : facts.head;
   const real = [...facts.people, ...(facts.head ? [facts.head.name] : [])];
-  const answer = await brain.json({
-    task: 'seat.appoint',
-    lane: 'react',
-    effort: 'medium',
-    system: APPOINT,
-    maxTokens: 4000,
-    prompt: [
-      worldBrief({ news: 3 }),
-      `<organisation>\n${actor.name}${actor.website ? ` (${hostOf(actor.website)})` : ''}: ${facts.description}\nSector: ${facts.sector}. Offices: ${facts.offices.join('; ') || 'unknown'}. Investors: ${facts.investors.join(', ') || 'unknown'}.\n${facts.numbers.map((n) => `${n.of}: ${n.value}`).join(', ')} (money in US dollars a month)\nAt the top until today: ${former ? `${former.name}, ${former.title}` : 'unknown'}\n</organisation>`,
-      `<real_people_never_to_be_used>\n${real.join(', ') || 'none known'}\n</real_people_never_to_be_used>`,
-      `The new one at the top, from today: ${playerName()}. This world has known them so far as the person in the brief.`
-    ].join('\n'),
-    schema: Board
-  });
+  const answer = byTheirNameIn(
+    await brain.json({
+      task: 'seat.appoint',
+      lane: 'react',
+      effort: 'medium',
+      system: APPOINT,
+      maxTokens: 4000,
+      prompt: [
+        worldBrief({ news: 3 }),
+        `<organisation>\n${actor.name}${actor.website ? ` (${hostOf(actor.website)})` : ''}: ${facts.description}\nSector: ${facts.sector}. Offices: ${facts.offices.join('; ') || 'unknown'}. Investors: ${facts.investors.join(', ') || 'unknown'}.\n${numbersText(facts)}\nAt the top until today: ${former ? `${former.name}, ${former.title}` : 'unknown'}\n</organisation>`,
+        `<real_people_never_to_be_used>\n${real.join(', ') || 'none known'}\n</real_people_never_to_be_used>`,
+        `The new one at the top, from today: ${playerName()}. This world has known them so far as the person in the brief.`
+      ].join('\n'),
+      schema: Board
+    })
+  );
   if (!activeSeat(companyId)) return;
-  // Only what stands on the door: 'Chief Executive Officer', without the company and the day.
-  const title =
-    answer.title.split(/[,(]/)[0].replace(` of ${actor.name}`, '').replace(NOT_A_JOB, '').trim() ||
-    facts.head?.title ||
-    'Chief Executive Officer';
+  const title = jobTitle(actor.name, answer.job, facts.head?.title);
   const board = answer.members
     .filter(({ name }) => name.trim() && !isTooClose(name, real))
     .slice(0, 7)

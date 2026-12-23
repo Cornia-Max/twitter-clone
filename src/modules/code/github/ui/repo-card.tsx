@@ -1,6 +1,6 @@
 import { compact } from './count';
 import { languageColor, languageShares } from '../data/languages';
-import { loadTree, viewApi, viewOwn, withSizes } from '../data/source';
+import { loadRepo, loadTree, viewApi, viewOwn, withSizes } from '../data/source';
 import { getApi } from '../data/client';
 import { findRepo } from '../engine/state';
 import { A } from './context';
@@ -26,7 +26,10 @@ export async function rowsByName(names: string[]): Promise<RepoRow[]> {
       const own = findRepo(name);
       if (own) return rowOfOwn(own);
       const { data } = await getApi<ApiRepo>(`/repos/${name}`);
-      return data ? rowOfApiRepo(data) : null;
+      if (data) return rowOfApiRepo(data);
+      // The hourly allowance is used up: what is known about it without asking GitHub.
+      const known = await loadRepo(name);
+      return known.state === 'ok' ? { view: known.data } : null;
     })
   );
   return rows.filter((row) => row !== null);

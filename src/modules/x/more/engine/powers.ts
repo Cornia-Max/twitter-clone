@@ -35,6 +35,12 @@ const words =
     (text?.trim().length ?? 0) >= min ? true : 'say it in words';
 const line = (post: StoredPost): string => postLine(post, { limit: 160 }).replace(/\s+/g, ' ');
 
+/** Under this very post or quoting it, words that are not out yet included. */
+const answered = (post: StoredPost, accountId: Id): boolean =>
+  postsBy(accountId, Infinity).some(
+    ({ replyToId, quoteId, status }) => status === 'live' && (replyToId === post.id || quoteId === post.id)
+  );
+
 /** The player account people mean: the one in use, else the first. */
 const target = (): Id | undefined => myId() ?? playerAccounts()[0]?.id;
 
@@ -100,7 +106,8 @@ export function xPowers(actor: Actor): Power[] {
           const [, number, quote, said] = /^(?:(\d{4,5})\s*:\s*)?(quote:\s*)?(.*)$/is.exec(text.trim())!;
           const named = number ? theirs.find((p) => numberOf(p) === Number(number)) : undefined;
           const post = named ?? pick(amount);
-          if (!post) return '';
+          // Whoever has already had their say under it, or is about to, does not start again from the beginning.
+          if (!post || answered(post, account.id)) return '';
           const answer = postAs({
             actorId: rememberActor(actor).id,
             text: number && !named ? `${number}: ${said}` : said,
@@ -192,7 +199,7 @@ export function xPowers(actor: Actor): Power[] {
       id: 'message_on_x',
       toPlayer: true,
       when: 'alone',
-      what: 'write the player a private message on X. text: exactly what you send.',
+      what: `write ${player.name} (@${player.handle}, ${player.companyId ? 'the account of their company' : 'a private person, no shop and no brand'}) a private message on X. It reaches nobody else: what you want from a restaurant, a company or a friend is nothing for them. text: exactly what you send.`,
       weight: 0.15,
       allow: words(2),
       run: ({ text = '' }, moment) => {

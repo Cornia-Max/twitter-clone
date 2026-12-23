@@ -9,7 +9,7 @@ import { publishHeadline } from '@/world/headlines';
 import { accountById, actorOfAccount, findAccount, meet, playerLine } from './accounts';
 import { CATALOGUE } from './catalogue';
 import { onClaudeTask } from './claude-task';
-import { collectVotes } from './consequences';
+import { collectVotes, welcome } from './consequences';
 import { withinReach } from './impact';
 import { addWave, finalMetrics } from './metrics';
 import { makePiece, seePictures, withPictures } from './pictures';
@@ -214,12 +214,32 @@ function publish(
   if (parent) return reply.id;
   // Their followers now see the player's post too.
   const views = Math.round(real.followers * chaos.float(0.0015, 0.008));
-  const wave = { at: when, tau: 3 * HOUR, views, likes: Math.round(views * chaos.float(0.004, 0.015)) };
+  const likes = Math.round(views * chaos.float(0.004, 0.015));
+  const wave = {
+    at: when,
+    tau: 3 * HOUR,
+    views,
+    likes,
+    reposts: Math.round(likes * chaos.float(0.05, 0.14)),
+    quotes: Math.round(likes * chaos.float(0.005, 0.03)),
+    bookmarks: Math.round(likes * chaos.float(0.02, 0.09))
+  };
   patchPost(post.id, (p) => {
     addWave(p, wave, clock.now());
     collectVotes(p, wave);
   });
   addPulse({ at: when, weight: pulseWeight(views), mood: 0.2 });
+  // Hardly one in two thousand stays, and out of a crowd like that it still is a crowd.
+  const staying = Math.round(views * chaos.float(0.0002, 0.0007));
+  if (staying)
+    welcome(post.authorId, {
+      count: staying,
+      joining: [],
+      text: post.text,
+      at: when,
+      tau: wave.tau,
+      postId: post.id
+    });
   if (views < 1500) return reply.id;
   const because = `@${real.handle} (${real.name}) just ${quote ? 'quoted' : 'answered'} it with "${text.slice(0, 200)}", and their followers pour in: many talk about that, take sides, or want a piece of the attention.`;
   for (const [count, wait] of views > 40_000

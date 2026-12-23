@@ -41,6 +41,18 @@ const missing = (req: Requirement, versions: string[]): Fatal =>
     1,
     false
   );
+/** PyPI has these built for other machines only, and no source either: on Android pip finds nothing. */
+const NEVER_ON_ANDROID =
+  /^(torch|torchvision|torchaudio|torchcodec|triton|tensorflow|jaxlib|onnxruntime(-gpu)?|bitsandbytes|xformers|cupy-cuda\d+x|nvidia-[\w-]+|cuda-[\w-]+)$/;
+const FROM_TERMUX = /^(torch|torchvision|torchaudio|torchcodec|onnxruntime)$/;
+const notForAndroid = (req: Requirement): Fatal => {
+  const name = normalizeDist(req.name);
+  return new Fatal(
+    `${missing(req, []).message}${FROM_TERMUX.test(name) ? `\n[mirrorworld] PyPI has no ${name} for Android. Termux brings its own: pkg install python-${name}` : ''}`,
+    1,
+    false
+  );
+};
 const unreachable = (req: Requirement): Fatal =>
   new Fatal(
     `WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError('Failed to establish a new connection: [Errno -3] Temporary failure in name resolution')': /simple/${normalizeDist(req.name)}/\nERROR: Could not find a version that satisfies the requirement ${req.name}${req.spec} (from versions: none)\nERROR: No matching distribution found for ${req.name}${req.spec}`,
@@ -105,6 +117,7 @@ export async function resolve(
   };
 
   const fitting = async (name: string, wishes: Wish[]): Promise<string[]> => {
+    if (p.host.kind === 'phone' && NEVER_ON_ANDROID.test(name)) throw notForAndroid(wishes[0].req);
     const known = await versionsOf(p, name);
     if (known === 'offline') throw unreachable(wishes[0].req);
     if (!known) throw missing(wishes[0].req, []);

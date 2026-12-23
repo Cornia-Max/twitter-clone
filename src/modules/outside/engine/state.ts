@@ -138,6 +138,9 @@ export const pastAt = (placeId: Id, now: Ms = clock.now()): PastScene[] =>
 export const looks = createSlice('outsideLooks', () => ({
   presents: 'neutral' as Look['presents'],
   outfit: 'casual' as 'casual' | 'smart' | 'suit',
+  /** Until they choose, the figure is drawn from their own seed. */
+  skin: null as number | null,
+  hair: null as string | null,
   /** Words instead of pictures. */
   textOnly: false
 }));

@@ -46,7 +46,7 @@ export function CommitsPage({ repo, path }: { repo: RepoView; path?: string }): 
       )}
       {loading ? (
         <Waiting rows={6} />
-      ) : failed ? (
+      ) : failed && !versions.length ? (
         <Offline reload={reload} what='this history' />
       ) : !versions.length ? (
         <Empty>No commits</Empty>
@@ -94,6 +94,14 @@ export function CommitsPage({ repo, path }: { repo: RepoView; path?: string }): 
           ))}
         </div>
       )}
+      {failed && !!versions.length && (
+        <p className='mt-4 text-sm text-gray-500'>
+          The older history cannot be loaded right now.{' '}
+          <button type='button' onClick={reload} className={link}>
+            Try again
+          </button>
+        </p>
+      )}
     </section>
   );
 }
@@ -116,7 +124,7 @@ export function CommitPage({ repo, sha }: { repo: RepoView; sha: string }): Reac
   const version = versions[at];
   const parent = versions[at + 1];
   if (loading) return <Waiting rows={6} className={cn(wrap, 'flex-1 pt-10')} />;
-  if (failed) return <Offline reload={reload} what='this commit' />;
+  if (failed && !version) return <Offline reload={reload} what='this commit' />;
   if (repo.record && !version) return <NotFound text='404: no commit with this hash' />;
   return (
     <section className={cn(wrap, 'flex-1 pt-6 pb-16')}>

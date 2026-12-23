@@ -11,14 +11,14 @@ import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { standing } from '@/world/holdings';
 import { isTooClose, mailName } from '@/world/inname/mailbox';
-import { playerName } from '@/world/player';
-import { factsAbout, NUMBERS, publicFacts } from '@/world/public-facts';
+import { byTheirNameIn, playerName } from '@/world/player';
+import { factsAbout, isTooMuch, NUMBERS, publicFacts } from '@/world/public-facts';
 import { activeSeat } from '@/world/seats';
 import { getBrand, BRANDS } from '@/ui/brands';
 import { changeHeads, numbersLine } from './books';
 import { mailFrom, tell } from './tell';
 import { edit, employeeOf, getFirm, holdingFor, peopleOf, runs, staff, TRUST_TEAM } from './state';
-import type { Figure } from '@/contracts/hq';
+import type { Business, Figure } from '@/contracts/hq';
 import type { Id, Ms } from '@/contracts/common';
 import type { Facts, NumberKey, Source } from '@/world/public-facts';
 import type { Firm, Person } from './state';
@@ -264,6 +264,24 @@ export function join(firm: Firm, who: Cast, managerId?: Id, at: Ms = clock.now()
   return person;
 }
 
+/** The one at the top is the player. Now and then the list of invented people names them as well. */
+const isPlayer = (name = ''): boolean =>
+  name.trim().toLowerCase() === playerName().toLowerCase() || isTooClose(name, [playerName()]);
+
+/** Worlds that were opened with the player twice: whoever carries their name was never hired. */
+export function dismissDouble(firmId: Id): void {
+  const doubles = Object.values(staff.get().byId).filter(
+    (p) => p.firmId === firmId && p.id.startsWith('hq:') && isPlayer(getActor(p.id)?.name)
+  );
+  if (!doubles.length) return;
+  staff.set((s) => {
+    for (const { id, managerId } of doubles) {
+      for (const other of Object.values(s.byId)) if (other.managerId === id) other.managerId = managerId;
+      delete s.byId[id];
+    }
+  });
+}
+
 export async function castStaff(firm: Firm, at: Ms): Promise<void> {
   const real = firm.avoid;
   const heads = Math.round(firm.business?.headcount ?? 1);
@@ -299,34 +317,39 @@ export async function castStaff(firm: Firm, at: Ms): Promise<void> {
       )
       .describe(`${count} to ${count}, the top one first`)
   });
-  const { people } = await brain.json({
-    task: 'hq.staff',
-    lane: 'react',
-    system: CAST,
-    maxTokens: 9000,
-    prompt: [
-      worldBrief({ news: 3 }),
-      `<company>\n${firm.name}${firm.domain ? ` (${firm.domain})` : ''}: ${firm.about.description}\nOffices: ${firm.about.offices.join('; ') || 'unknown'}. ${numbersLine(firm)}\nDepartments: ${firm.departments.map((d) => `${d.name} (${d.count})`).join(', ')}\n${holdingFor(firm)?.business?.problems.join('\n') ?? ''}\n</company>`,
-      real.length > 0 &&
-        `<real_people_never_to_be_used>\n${real.join(', ')}\n</real_people_never_to_be_used>`,
-      seated
-        ? `${standing(firm.id)} Nobody was bought or sold: only the chief changed. The first one in the list is the second in command, not the chief: that is ${playerName()}.`
-        : `${playerName()} took it over ${new Date(firm.since).toLocaleDateString('en-US', { dateStyle: 'medium' })}.`,
-      `Invent ${count} people. ${seated ? 'Everybody who leads a department is among them, whoever speaks for safety, legal, press, finance and staff first.' : 'With fewer than fifteen on the payroll that is everybody.'}`
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    schema: Answer
-  });
+  const { people } = byTheirNameIn(
+    await brain.json({
+      task: 'hq.staff',
+      lane: 'react',
+      system: CAST,
+      maxTokens: 9000,
+      prompt: [
+        worldBrief({ news: 3 }),
+        `<company>\n${firm.name}${firm.domain ? ` (${firm.domain})` : ''}: ${firm.about.description}\nOffices: ${firm.about.offices.join('; ') || 'unknown'}. ${numbersLine(firm)}\nDepartments: ${firm.departments.map((d) => `${d.name} (${d.count})`).join(', ')}\n${holdingFor(firm)?.business?.problems.join('\n') ?? ''}\n</company>`,
+        real.length > 0 &&
+          `<real_people_never_to_be_used>\n${real.join(', ')}\n</real_people_never_to_be_used>`,
+        seated
+          ? `${standing(firm.id)} Nobody was bought or sold: only the chief changed. The chief is ${playerName()}, who is not in the list. The first one in it is the second in command.`
+          : `${playerName()} took it over ${new Date(firm.since).toLocaleDateString('en-US', { dateStyle: 'medium' })}.`,
+        `Invent ${count} people. ${seated ? 'Everybody who leads a department is among them, whoever speaks for safety, legal, press, finance and staff first.' : 'With fewer than fifteen on the payroll that is everybody.'}`
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      schema: Answer
+    })
+  );
   const ids: (Id | undefined)[] = [];
   const taken = new Set(peopleOf(firm).map(({ id }) => id));
+  const top = people.findIndex(({ name }) => isPlayer(name));
   for (const [i, who] of people.slice(0, count).entries()) {
-    if (!who.name.trim() || isTooClose(who.name, real)) {
+    if (!who.name.trim() || i === top || isTooClose(who.name, real)) {
       ids.push(undefined);
       continue;
     }
     const above = who.boss !== null && who.boss > 0 && who.boss <= i ? ids[who.boss - 1] : undefined;
-    const person = join(firm, who, i ? (above ?? ids.find(Boolean)) : undefined, at);
+    // Whoever was put under the player reports to the player, and that is nobody in the list.
+    const direct = !i || (top >= 0 && who.boss === top + 1);
+    const person = join(firm, who, direct ? undefined : (above ?? ids.find(Boolean)), at);
     ids.push(taken.has(person.id) ? undefined : person.id);
     if (who.firstMove?.what.trim())
       schedule(
@@ -337,7 +360,10 @@ export async function castStaff(firm: Firm, at: Ms): Promise<void> {
   }
 }
 
-/** Opened when nobody asked twice for missing numbers: a well-known company with an empty account from the first day. */
+/**
+ * Books that were opened on numbers nobody could live by: a well-known company with an empty account from the first day,
+ * or with a year in yen read as a month in dollars.
+ */
 export const lacksNumbers = (firm: Firm): boolean =>
   !!firm.business &&
   firm.stage === 'ready' &&
@@ -345,7 +371,11 @@ export const lacksNumbers = (firm: Firm): boolean =>
   firm.seedCashCents === undefined &&
   !holdingFor(firm)?.business &&
   !!getActor(firm.id)?.real &&
+  (hasNothing(firm) || hasTooMuch(firm.business));
+const hasNothing = (firm: Firm): boolean =>
   firm.figures.some(({ label, value }) => label === LABEL.cash && value === usd(0, { compact: true }));
+const hasTooMuch = ({ revenueCents, headcount }: Business): boolean =>
+  isTooMuch(revenueCents / 100, headcount);
 
 const BROKE = /^(Pay did not arrive|Bills are not paid|Everybody was paid after all)$/;
 
@@ -354,9 +384,10 @@ export async function countAgain(firm: Firm, at: Ms): Promise<void> {
   if (!actor || !lacksNumbers(firm)) return;
   publicFacts.set((s) => void delete s.byId[firm.id]);
   const { facts, sources } = await factsAbout(actor, 'react');
-  const { business, figures } = settleFacts(firm, facts, sources, at);
+  const { business, figures, about } = settleFacts(firm, facts, sources, at);
   if (!business || !figures) return;
   const before = firm.departments.reduce((sum, { count }) => sum + count, 0) || 1;
+  const poor = hasNothing(firm);
   edit(firm.id, (f) => {
     f.business = {
       ...business,
@@ -364,12 +395,17 @@ export async function countAgain(firm: Firm, at: Ms): Promise<void> {
       mood: Math.max(f.business?.mood ?? 0, business.mood)
     };
     f.figures = figures;
+    if (about) f.about.unit = about.unit;
+    // Months closed in the wrong money compare with nothing that comes.
+    if (!poor) f.months = [];
     f.effects = f.effects.filter(({ why }) => !BROKE.test(why));
     for (const d of f.departments) d.count = Math.max(1, Math.round((d.count / before) * business.headcount));
     delete f.brokeSince;
   });
   record({
-    text: `The opening books of ${firm.name} had been wrong: the company never ran out of money. It has ${usd(business.cashCents, { compact: true })}, and everybody was paid on time.`,
+    text: poor
+      ? `The opening books of ${firm.name} had been wrong: the company never ran out of money. It has ${usd(business.cashCents, { compact: true })}, and everybody was paid on time.`
+      : `Finance found a mistake in the opening books of ${firm.name}: amounts had been read in the wrong currency or for the wrong time. It really takes in ${usd(business.revenueCents, { compact: true })} a month and has ${usd(business.cashCents, { compact: true })}.`,
     who: [firm.id, ...peopleOf(firm).map(({ id }) => id)],
     weight: 0.6,
     mine: true,

@@ -5,7 +5,14 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
-import { benchOf, criminalLaw, lawText, prosecutorTitle, timeToAppeal } from '@/world/criminal-law';
+import {
+  benchOf,
+  chargedBy,
+  criminalLaw,
+  lawText,
+  prosecutorTitle,
+  timeToAppeal
+} from '@/world/criminal-law';
 import { usd } from '@/world/money';
 import { localName } from '@/world/local-names';
 import { fullName } from '@/world/personas';
@@ -49,6 +56,8 @@ function criminalCourt(): Court {
       host: 'parishcourt.gov.jm',
       registry: 'corporateareacriminal@parishcourt.gov.jm'
     }),
+    // Another desk of the same courthouse.
+    ...(home.countryCode === 'US' && { registry: civil.registry.replace(/^civil@/, 'criminal@') }),
     answerDays: 0,
     payDays: 28,
     appealDays: appeal.days,
@@ -59,8 +68,13 @@ function criminalCourt(): Court {
   };
 }
 
-const deskOf = (court: Pick<Court, 'id'>, caseId: Id): string =>
-  `prosecutor:${court.id}:${rng(`prosecutor:${caseId}`).int(1, 3)}`;
+/** Nobody meets a prosecutor who is called exactly like a lawyer they could have hired. */
+function deskOf(court: Pick<Court, 'id' | 'country'>, caseId: Id): string {
+  const first = rng(`prosecutor:${caseId}`).int(1, 3);
+  const lawyers = Object.values(law.get().lawyers).map(({ name }) => name);
+  const seeds = [0, 3, 6].map((more) => `prosecutor:${court.id}:${first + more}`);
+  return seeds.find((seed) => !lawyers.includes(localName(seed, court.country)?.name ?? '')) ?? seeds[0];
+}
 
 /** How the two are called and spoken to depends on who they are in some languages. */
 function rolesIn(file: LegalCase): {
@@ -122,6 +136,7 @@ export function prosecute(input: NewCase): LegalCase {
   }
   const home = homeOf();
   const rules = criminalLaw(home.countryCode);
+  const party = chargedBy(rules, home.countryCode, home.region);
   const court = criminalCourt();
   const id = newId('case');
   const file: LegalCase = {
@@ -132,13 +147,10 @@ export function prosecute(input: NewCase): LegalCase {
     host: court.host,
     track: 'ordinary',
     kind: 'criminal',
-    title:
-      home.countryCode === 'DE'
-        ? `Strafsache gegen ${playerName()}`
-        : `${rules.prosecution.party} v. ${playerName()}`,
+    title: home.countryCode === 'DE' ? `Strafsache gegen ${playerName()}` : `${party} v. ${playerName()}`,
     plaintiff: {
       actorId: input.actorId,
-      name: rules.prosecution.party,
+      name: party,
       counsel: prosecutor(court, id)
     },
     defendant: { name: playerName() },
@@ -209,6 +221,10 @@ const putIn = (id: Id, papers: { title: string; text: string }[], at: Ms): void 
     if (!known.has(title)) enter(id, { at, by: 'plaintiff', kind: 'documents', title, text }, null);
 };
 
+/** Nobody is sent home a second time: a case that has sat once is decided the next time. */
+const satBefore = (file: LegalCase): boolean =>
+  file.entries.some(({ kind, title }) => kind === 'minutes' && title.endsWith('held'));
+
 export function trialText(file: LegalCase): string {
   const roles = rolesIn(file);
   const old = hanging(file, clock.now());
@@ -231,15 +247,16 @@ export function trialDirection(file: LegalCase, visit: Visit, so: SceneSoFar): D
   progress.set(visit.id, so);
   if (file.judgment)
     return {
-      text: 'The decision has been given. The judge asks whether it was understood, says until when one can appeal, and calls the next matter. The scene ends (over).'
+      text: 'The decision has been given. The judge asks whether it was understood, says until when one can appeal, and calls the next matter. Work for the community or probation starts with an appointment that comes by mail within a few days, with place and time; the judge says that when it is asked. The scene ends (over).'
     };
   if (visit.at && file.hearingAt !== visit.at)
     return {
-      text: 'The matter was adjourned to another day. The judge names it and calls the next matter. The scene ends (over).'
+      text: 'The matter was adjourned to another day. The judge names it, says that the accused is free until then, on their own word, and calls the next matter. The scene ends (over).'
     };
   const { turns } = so;
   const rules = criminalLaw(courtOf(file).country);
   const mine = defence(file.id);
+  const again = satBefore(file);
   const stage =
     turns < 2
       ? 'The clerk or the judge calls the matter; the judge asks the accused for their name, the charge is read in one sentence, the judge asks how they plead.'
@@ -251,24 +268,27 @@ export function trialDirection(file: LegalCase, visit: Visit, so: SceneSoFar): D
             ? 'Closing words: prosecution, then defence, then the judge asks the accused whether they want to say something last. Then the judge decides.'
             : 'Everything has been said. The judge decides NOW and says why.';
   return {
-    text: `THE HEARING, exchange ${turns + 1} of about ten. ${stage} After a guilty plea there is no need for witnesses: the prosecution reads out what happened, with the player's own words; the defence says what speaks for the accused; the judge asks the accused themselves why they did it and what is different now, and does not let a rehearsed sorry pass; then the sentence. Somebody speaks in every beat; only one at a time.
+    text: `THE HEARING, exchange ${turns + 1} of about ten. ${stage}${wasHeard(so) ? '' : ' It is too early for a finding or a sentence: the judge asks the next question instead.'} After a guilty plea there is no need for witnesses: the prosecution reads out what happened, with the player's own words; the defence says what speaks for the accused; the judge asks the accused themselves why they did it and what is different now, and does not let a rehearsed sorry pass; then the sentence. Somebody speaks in every beat; only one at a time.
 - The judge leads: gives and takes the word, stops speeches, repeats a question that was dodged ("That was not my question"), rules on every objection at once with one word and at most one reason, and does not forget an insult or an interruption (a line that breaks off with a dash was cut off by the player). Contempt costs money, and only for shouting, insults or defying an order after a clear warning; somebody who speaks out of turn without knowing the rules is told how it goes, not fined.
-- It is the player's day in court: whoever politely wants to ask or say something gets the word at the next moment, also with a lawyer. A question to a witness is put by the judge or by counsel right away and the witness answers it. A plea that does not fit what the player says is cleared up with one question and changed on the spot, not in another week.
-- They do not know whether the accused is a man or a woman: "the accused" or the whole name, never Mr, Ms, sir or madam.
-- What counts is the record: only what was said here or stands in a paper. The player's own earlier words, on the calls and at the station, are quoted against them.
+- It is the player's day in court: whoever politely wants to ask or say something gets the word at the next moment, also with a lawyer. A question to a witness is put by the judge or by counsel right away and the witness answers it. The accused may change the plea themselves at any moment, over the head of their lawyer: the judge asks once whether they mean it, enters it and goes straight on to the sentence.
+- Everybody says "${playerName()}", the whole name, to the accused and "the accused" about them; Mr, Ms, sir and madam are for the lawyers.
+- What counts is the record: only what was said here or stands in a paper. The papers in the file are all there is: no recording, video, report or further witness is still to come, so nobody asks for one or waits for one. The player's own earlier words, on the calls and at the station, are quoted against them.
 - Nobody in the room is on the player's side out of kindness, and the judge is not against them either: doubt has to be a real one, a good point changes minds, a lie that a paper disproves makes everything worse.
 ${
   mine
-    ? `- The player's lawyer: ${mine.how} They speak FOR the player without being asked: plead, object, question the witness, argue. When they tell their client something nobody else may hear, "do" is "whispers to you" and "say" the whispered words, at most 20: what to say or better not to say now. They do that at the beginning and whenever the client is about to hurt themselves, as well as they are able to see it. If the client contradicts what they told the lawyer, the lawyer is angry, in a whisper.`
+    ? `- The player's lawyer: ${mine.how} There is only this one: another one of theirs who is still in the room has been replaced and leaves now (leaves). They speak FOR the player without being asked: plead, object, question the witness, argue. When they tell their client something nobody else may hear, "do" is "whispers to you" and "say" the whispered words, at most 20: what to say or better not to say now. They do that at the beginning and whenever the client is about to hurt themselves, as well as they are able to see it. If the client contradicts what they told the lawyer, the lawyer is angry, in a whisper.`
     : `- The player has no lawyer. At the beginning the judge says so and asks whether they want ${rules.aid.title.toLowerCase()} (assign_duty_counsel) or speak for themselves.`
 }
 - A finding or a sentence only counts through its ability, used in the same moment in which the judge says it, with the same result and number. If one has been spoken already without it, use it now. The decision is spoken by the judge: finding, the one or two reasons that decided it, the sentence, the right to appeal to the ${rules.appeal.court} within ${timeToAppeal(rules)}.`,
-    ...(turns >= 2 && {
-      now: `The hearing has been running for ${turns} exchanges. The matter has been called, the name taken, the charge read and the plea asked for: none of that is done a second time. Go on from the last line above.`
+    ...((turns >= 2 || again) && {
+      now: `${again ? 'This case was adjourned once and ends today: there is no other day, and no report is waited for. What a report would say, the judge asks the accused here, in one question. ' : ''}${turns < 2 ? '' : `The hearing has been running for ${turns} exchanges. The matter has been called, the name taken, the charge read and the plea asked for: none of that is done a second time. Go on from the last line above.`}`
     }),
     stay: `You are the accused. You can leave when the court is done with you.`
   };
 }
+
+/** Nobody is sentenced in the first minute. */
+const wasHeard = (so?: SceneSoFar): boolean => !so || (so.said >= 2 && so.turns >= 2) || so.turns >= 7;
 
 const RESULTS = {
   dismissed: 'The charge is dismissed: not enough to answer, a mistake of the police, or withdrawn.',
@@ -368,27 +388,22 @@ export function trialOutcomes(file: LegalCase, visit: Visit, contempt: Ability[]
   if (file.judgment) return [];
   const bounds = limits(file);
   const rules = criminalLaw(courtOf(file).country);
-  /** Nobody is sentenced in the first minute. */
-  const heard = (): true | string => {
-    const so = progress.get(visit.id);
-    return !so || (so.said >= 3 && so.turns >= 4) || so.turns >= 8
-      ? true
-      : 'the accused has not been heard yet: no finding and no sentence in this moment, the judge asks the next question instead';
-  };
-  const results = (Object.keys(RESULTS) as Result[]).map((result): Ability => {
-    const [least, most] = bounds[result];
-    return {
-      id: `decide_${result}`,
-      what: `The judge decides${rules.jury.startsWith('None') ? '' : ' (with whoever decides there)'}: ${RESULTS[result]}${result === 'fine' ? ` At most ${Math.round(most)}.` : ''} text: the reasons as they go into the record, 40 to 110 words.`,
-      allow: ({ amount = 0, text }) => {
-        if ((text?.trim().length ?? 0) < 30) return 'a decision needs reasons';
-        if (most && (amount < least || amount > most)) return `between ${least} and ${Math.round(most)}`;
-        const open = undecided(file);
-        return open !== true ? open : result === 'dismissed' ? true : heard();
-      },
-      run: ({ amount = 0, text = '' }) => decided(file, result, amount, text, clock.now())
-    };
-  });
+  const results = (Object.keys(RESULTS) as Result[])
+    // A sentence that is spoken and then does not count is worse than one question more: until then it is not on offer.
+    .filter((result) => result === 'dismissed' || wasHeard(progress.get(visit.id)))
+    .map((result): Ability => {
+      const [least, most] = bounds[result];
+      return {
+        id: `decide_${result}`,
+        what: `The judge decides${rules.jury.startsWith('None') ? '' : ' (with whoever decides there)'}: ${RESULTS[result]}${result === 'fine' ? ` At most ${Math.round(most)}.` : ''} text: the reasons as they go into the record, 40 to 110 words.`,
+        allow: ({ amount = 0, text }) => {
+          if ((text?.trim().length ?? 0) < 30) return 'a decision needs reasons';
+          if (most && (amount < least || amount > most)) return `between ${least} and ${Math.round(most)}`;
+          return undecided(file);
+        },
+        run: ({ amount = 0, text = '' }) => decided(file, result, amount, text, clock.now())
+      };
+    });
   const counsel: Ability[] = defence(file.id)
     ? []
     : [
@@ -414,14 +429,19 @@ export function trialOutcomes(file: LegalCase, visit: Visit, contempt: Ability[]
     ...counsel,
     {
       id: 'adjourn',
-      what: 'The judge stops for today and sets another day, only when it cannot go on at all: a witness or a paper that decides the case is missing, or a lawyer who came this minute. Not for taking instructions, that takes a minute in the room. amount: days from now, 3 to 45. text: the reason.',
+      what: 'The judge stops for today and sets another day, only when it cannot go on at all: a witness or a paper that decides the case is missing, or a lawyer who came this minute. Not for taking instructions, that takes a minute in the room. The accused goes home until then, also when they were brought from a cell. amount: days from now, 3 to 45. text: the reason.',
       allow: ({ amount = 0 }) =>
-        file.entries.some(({ kind, title }) => kind === 'minutes' && title.endsWith('held'))
+        satBefore(file)
           ? 'it was adjourned once already and has to be decided today'
-          : amount < 3 || amount > 45
-            ? 'between 3 and 45 days'
-            : undecided(file),
+          : (progress.get(visit.id)?.turns ?? 0) >= 7
+            ? 'everybody has been heard: the judge decides today, on what is there'
+            : amount < 3 || amount > 45
+              ? 'between 3 and 45 days'
+              : undecided(file),
       run: ({ amount = 14, text = '' }) => {
+        // Whoever was brought here from a cell walks out by the front door.
+        if (file.bail?.startsWith('kept in custody'))
+          change(file.id, (draft) => void (draft.bail = 'free until the new date, on their own word'));
         setHearing(file.id, clock.now() + amount * DAY, clock.now(), text);
         return `The hearing in ${file.title} was adjourned.`;
       }

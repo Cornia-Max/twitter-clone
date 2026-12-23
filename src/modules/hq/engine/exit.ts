@@ -36,7 +36,9 @@ import {
   holdingFor,
   hq,
   logged,
-  playersPart,
+  ownerName,
+  ownersPart,
+  parentFor,
   runs,
   staff,
   talks
@@ -179,7 +181,7 @@ async function findBuyers(firm: Firm, at: Ms): Promise<void> {
     // An offer far from any sense is a slip of the pen.
     const cents = Math.round(clamp(b.offerUsd * 100, worth * 0.05, worth * 3));
     const id = newId('bid');
-    const offered = `I offered ${usd(cents)} for all of ${firm.name}, a company of ${playerName()}, paid at closing. I wrote: "${oneLine(b.words)}"`;
+    const offered = `I offered ${usd(cents)} for all of ${firm.name}, a company of ${ownerName(firm)}, paid at closing. I wrote: "${oneLine(b.words)}"`;
     if (buyer) noteAbout(buyer.id, offered);
     else
       rememberActor({
@@ -316,8 +318,11 @@ export function acceptBid(firmId: Id, bidId: Id): Agreement | null {
   if (!firm || !bid || bid.status !== 'open' || !runs(firmId) || bid.until < clock.now()) return null;
   if (bid.agreementId && getAgreement(bid.agreementId)?.status === 'offered')
     return getAgreement(bid.agreementId) ?? null;
-  const part = playersPart(firm);
+  const part = ownersPart(firm);
+  const parent = parentFor(firm);
   const cents = Math.round(bid.cents * part);
+  // Without a part of it there is nothing to sell.
+  if (cents <= 0) return null;
   const agreement = offerAgreement({
     kind: 'acquisition',
     title: `Purchase of ${firm.name}`,
@@ -325,13 +330,14 @@ export function acceptBid(firmId: Id, bidId: Id): Agreement | null {
     counterpartyName: bid.name,
     owner: 'hq',
     ref: `${firmId}|${bidId}`,
+    companyId: parent?.companyId,
     valueCents: cents,
     expiresAt: bid.until,
     text: [
       `# Purchase agreement`,
-      `between **${playerName()}** (the Seller) and **${bid.name}** (the Buyer).`,
+      `between **${ownerName(firm)}** (the Seller)${parent ? `, represented by ${playerName()},` : ''} and **${bid.name}** (the Buyer).`,
       `## 1. What is sold\nThe Seller sells all of their shares in ${firm.name}${firm.domain ? ` (${firm.domain})` : ''}, ${(part * 100).toFixed(part === 1 ? 0 : 1)}% of the company, with everything that belongs to them.`,
-      `## 2. Price\n${usd(cents)} in cash, paid at closing to the Seller's bank account. The price for the whole company is ${usd(bid.cents)}.`,
+      `## 2. Price\n${usd(cents)} in cash, paid at closing ${parent ? `into the books of ${parent.name}` : "to the Seller's bank account"}. The price for the whole company is ${usd(bid.cents)}.`,
       `## 3. Closing\nClosing takes place about ten days after signature. Until then the Seller runs the company as usual and takes no money out of it.`,
       `## 4. After closing\nAll rights of the Seller in the company end, including access to its systems, accounts and premises.`
     ].join('\n\n'),
@@ -413,8 +419,9 @@ export function closeSale(firmId: Id, bidId: Id, at: Ms): boolean {
   );
   endFirm(firmId, `Sold to ${bid.name}`, at);
   setHolding({ ...holding, share: 0, control: false, parent: undefined });
+  const seller = owner?.name ?? playerName();
   record({
-    text: `${playerName()} sold ${firm.name} to ${bid.name} for ${usd(cents)}.`,
+    text: `${owner ? `${owner.name}, led by ${playerName()},` : playerName()} sold ${firm.name} to ${bid.name} for ${usd(cents)}.`,
     who: [firmId, ...(bid.actorId ? [bid.actorId] : []), ...activePeople(firm).map(({ id }) => id)],
     public: true,
     weight: 0.6,
@@ -422,8 +429,8 @@ export function closeSale(firmId: Id, bidId: Id, at: Ms): boolean {
     at
   });
   publishHeadline({
-    title: `${bid.name} buys ${firm.name} from ${playerName()}`,
-    facts: `${bid.name} paid ${usd(bid.cents)} for ${firm.name}. ${firm.about.description} ${playerName()} no longer has a part in it.`,
+    title: `${bid.name} buys ${firm.name} from ${seller}`,
+    facts: `${bid.name} paid ${usd(bid.cents)} for ${firm.name}. ${firm.about.description} ${seller} no longer has a part in it.`,
     kind: 'other',
     about: 'player',
     actorId: firmId,
@@ -444,10 +451,15 @@ export function merge(fromId: Id, intoId: Id): { ok: true } | { ok: false; messa
     return { ok: false, message: 'Both companies have to be yours.' };
   if (activeSeat(fromId) || activeSeat(intoId))
     return { ok: false, message: 'You run one of them for its owners. A merger is theirs to decide.' };
-  if (Math.abs(a.share - b.share) > 0.0001)
+  if (parentFor(from)?.companyId !== parentFor(into)?.companyId)
     return {
       ok: false,
-      message: `You own ${(a.share * 100).toFixed(1)}% of ${from.name} and ${(b.share * 100).toFixed(1)}% of ${into.name}. The other shareholders would have to agree on an exchange of shares first.`
+      message: `${from.name} belongs to ${ownerName(from)} and ${into.name} to ${ownerName(into)}. One of them has to buy the other first.`
+    };
+  if (Math.abs(ownersPart(from) - ownersPart(into)) > 0.0001)
+    return {
+      ok: false,
+      message: `${parentFor(from) ? `${ownerName(from)} owns` : 'You own'} ${(ownersPart(from) * 100).toFixed(1)}% of ${from.name} and ${(ownersPart(into) * 100).toFixed(1)}% of ${into.name}. The other shareholders would have to agree on an exchange of shares first.`
     };
   const now = clock.now();
   const joined = combine(from, into, now);
@@ -468,11 +480,11 @@ export function merge(fromId: Id, intoId: Id): { ok: true } | { ok: false; messa
   affect(intoId, { on: 'mood', by: -0.07, rampDays: 10, fadeDays: 120, why: `The merger with ${from.name}` });
   affect(intoId, { on: 'costs', by: 0.04, rampDays: 20, fadeDays: 90, why: `Joining ${from.name}` });
   setHolding({ ...b, costCents: b.costCents + a.costCents });
-  setHolding({ ...a, share: 0, control: false });
+  setHolding({ ...a, share: 0, control: false, parent: undefined });
   announce(
     into,
     `${from.name} becomes part of ${into.name}`,
-    `${playerName()}, who owns both, merged ${from.name} into ${into.name}. ${Math.round(from.business.headcount)} people move over.`,
+    `${playerName()}, who ${parentFor(into) ? `runs both for ${ownerName(into)}` : 'owns both'}, merged ${from.name} into ${into.name}. ${Math.round(from.business.headcount)} people move over.`,
     fromId
   );
   return { ok: true };
@@ -602,6 +614,7 @@ export async function spinOff(
     name: answer.name.trim(),
     domain: domain || undefined,
     share: holding.share,
+    ...(holding.parent && { parent: holding.parent }),
     costCents: Math.round(holding.costCents * revenue),
     since: now,
     control: true,
@@ -750,7 +763,7 @@ export function lightsOut(firmId: Id, at: Ms): void {
   endFirm(firmId, 'Shut down', at);
   setHolding({ ...holding, share: 0, control: false, parent: undefined });
   record({
-    text: `${firm.name} closed for good. ${mine ? `${playerName()} got ${usd(mine)} out of what was left.` : 'Nothing was left for the owners.'}`,
+    text: `${firm.name} closed for good. ${mine ? `${playerName()} got ${usd(mine)} out of what was left.` : parent && left ? `${parent.name} got ${usd(Math.round(left * parent.share))} out of what was left.` : 'Nothing was left for the owners.'}`,
     who: [firmId],
     public: true,
     weight: 0.6,

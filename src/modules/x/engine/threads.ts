@@ -244,7 +244,7 @@ ${existing.map((r, i) => `${i + 1}. ${postLine(r, { limit: 200 })}`).join('\n')}
 </already_said>
 ${madeText(made)}
 <people>
-${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !takesPart })}${actor.real ? '' : `${fame ? stanceLine(actor, fame, 0, post.id) : ''}${inPassing(chaos)}`}`).join('\n')}
+${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !takesPart, about: post.text })}${actor.real ? '' : `${fame ? stanceLine(actor, fame, 0, post.id) : ''}${inPassing(chaos)}`}`).join('\n')}
 </people>
 <situation>
 Your first comment has number ${existing.length + 1}. ${wishes(wanted, past || round || !chaos.chance(0.5) ? 0 : 1)} ${fame && !above.length ? fansAmong(wanted, cast, fame) : ''} ${facing(post, quotes)}

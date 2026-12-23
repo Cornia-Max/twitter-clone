@@ -6,7 +6,7 @@ import { usd } from '@/world/money';
 import { player, playerName } from '@/world/player';
 import { getAgreement } from '@/world/agreements';
 import { connectsPayments } from './books';
-import { buyerName, buyerPerson, buyerRole, purse } from './buyer';
+import { boardAgreed, buyerName, buyerPerson, buyerRole, purse } from './buyer';
 import { floorCents } from './rules';
 import { listings } from './listings';
 import { ownedBefore, percent, refusedBefore } from './state';
@@ -65,6 +65,10 @@ export function situationOf(p: Pursuit): string {
     role && `${roleLine(role)} ${p.buyer!.name} would own ${p.name} and pays from its own books.`,
     `${buyerPerson(p)} wants to buy ${percent(p.share)} of ${p.name}${ownedBefore(p) ? ` and owns ${percent(ownedBefore(p))} already` : ''}.`,
     STAGE[p.stage],
+    (p.stage === 'opening' || p.stage === 'talks') &&
+      `${buyerName(p)} buys and ${p.name} is what is bought: the seller asks a price and gives access to the books, the buyer bids and pays. There is no term sheet or draft that either side has to send: as soon as the owners settle on a price with the buyer, the lawyers of the deal room write the letter of intent and both get it to sign.`,
+    p.owes &&
+      `The seller's side has promised to bring this by ${day(p.owes.by)}: "${p.owes.text}" Until it is there the buyer has nothing to answer, and their silence means nothing.`,
     refused?.ended && `The last attempt ended on ${day(refused.ended.at)}: ${refused.ended.reason}`,
     listing
       ? `This is a small business that the person answering founded and put on sale. ${listing.founder.role}. Listing: ${listing.description} They ask ${usd(listing.askCents)}, claim ${usd(listing.revenueCents)} revenue and ${usd(listing.profitCents)} profit in twelve months, ${listing.customers} customers. Reason to sell: ${listing.reason}
@@ -81,6 +85,10 @@ The buyer ${listing.access === 'granted' ? `sees the name, the website and the m
     p.askCents && `They asked for ${usd(p.askCents)}.`,
     p.agreedCents && `Agreed price: ${usd(p.agreedCents)}.`,
     funds,
+    p.board &&
+      p.board.status !== 'waiting' &&
+      boardAgreed(p, p.board.cents) &&
+      `The buyer's own board has resolved on ${usd(p.board.cents)} for it. The resolution is in the deal room, signed and seen by both sides; nobody has to ask for it again.`,
     nda &&
       `The confidentiality agreement was sent on ${day(nda.offeredAt)}, ${nda.status === 'signed' ? 'and the buyer has signed it' : nda.status === 'declined' ? 'and the buyer refused to sign it' : 'and is not signed yet'}.`,
     p.funds === 'shown' &&

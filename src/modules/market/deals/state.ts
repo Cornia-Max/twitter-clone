@@ -20,6 +20,8 @@ export interface Line {
   text: string;
   /** Came or went by mail as well. */
   mail?: boolean;
+  /** Files that came with it, and what whoever opens them reads there. */
+  files?: { names: string[]; read: string };
 }
 
 export interface Finding {
@@ -98,6 +100,27 @@ export interface Pursuit {
   /** What was agreed beside the price, and when it falls due. */
   terms?: { text: string; dueAt?: Ms }[];
   /** Tender offers: dollars per share, and how it ended. */
+  /** What the buyer's own board said to a price, before anything was signed. */
+  board?: {
+    cents: Cents;
+    askedAt: Ms;
+    dueAt: Ms;
+    status: 'waiting' | 'approved' | 'conditions' | 'rejected';
+    /** Up to here its yes holds. */
+    limitCents?: Cents;
+    statement?: string;
+    finance?: string;
+    legal?: string;
+    decidedAt?: Ms;
+  };
+  /** A public offer that waits for that board. */
+  planned?: { perShare: number; share: number };
+  /** What the seller has said they will bring, and by when. */
+  owes?: { text: string; by: Ms };
+  /** The mails of the player it began with: answers come in the same conversation. */
+  thread?: { id: Id; subject: string; to: string };
+  /** A founder who sells without a marketplace: they write by mail, and the adviser keeps the room. */
+  direct?: boolean;
   tender?: { perShare: number; endsAt: Ms; board?: 'for' | 'against'; statement?: string; tendered?: number };
   /** The world knows. */
   known?: boolean;
@@ -113,7 +136,9 @@ export const deals = createSlice(
   () => ({
     items: {} as Record<Id, Pursuit>,
     /** For which of their companies the player is looking for something to buy. Null: for themselves. */
-    buyer: null as Id | null
+    buyer: null as Id | null,
+    /** They have said it themselves; until then it follows from who they are signed in as. */
+    decided: false
   }),
   {
     compact: (s) => ({
@@ -129,8 +154,14 @@ export const deals = createSlice(
 );
 
 /** Chosen once, then true for every company the player looks at, until they choose again. */
-export const lookFor = (companyId: Id | null): void => deals.set((s) => void (s.buyer = companyId));
+export const lookFor = (companyId: Id | null): void =>
+  deals.set((s) => {
+    s.buyer = companyId;
+    s.decided = true;
+  });
 
+/** It runs on the marketplace, with its messages and its pages. */
+export const onMarket = (p: Pick<Pursuit, 'listingId' | 'direct'>): boolean => !!p.listingId && !p.direct;
 export const isRunning = ({ stage }: Pursuit): boolean => stage !== 'owned' && stage !== 'over';
 export const getPursuit = (id: Id | undefined): Pursuit | undefined =>
   id ? deals.get().items[id] : undefined;
@@ -165,19 +196,25 @@ export function startPursuit(input: {
   name?: string;
   /** The company the player buys for. */
   buyerId?: Id;
+  thread?: Pursuit['thread'];
+  direct?: boolean;
   at?: Ms;
 }): Pursuit {
   const { companyId, share, stage = 'opening', bidCents, listingId, at = clock.now() } = input;
   const running = pursuitOf(companyId);
+  const buyer = roleIn(input.buyerId);
   if (running)
     return change(running.id, (p) => {
-      if (p.stage === 'opening' || p.stage === 'talks') p.share = share;
+      if (p.stage === 'opening' || p.stage === 'talks') {
+        p.share = share;
+        // Now they write in the name of a company: from here on that one buys.
+        if (buyer && !p.agreedCents) p.buyer = { companyId: buyer.companyId, name: buyer.name };
+      }
       if (bidCents) p.bidCents = bidCents;
     });
   const actor = listedActor(companyId);
   const org = actor && orgOf(actor);
   const worth = knownWorth(companyId);
-  const buyer = roleIn(input.buyerId);
   const pursuit: Pursuit = {
     id: newId('deal'),
     companyId,
@@ -186,6 +223,8 @@ export function startPursuit(input: {
     domain: org?.domain ?? actor?.website?.replace(/^https?:\/\/(www\.)?/, '').split('/')[0],
     ticker: actor && tickerOf(actor),
     listingId,
+    ...(input.thread && { thread: input.thread }),
+    ...(input.direct && { direct: true }),
     share,
     stage,
     bidCents,
@@ -231,8 +270,8 @@ export function factsOf(p: Pursuit): DealFacts {
 }
 
 export const DEAL_ROOM = 'fairbairnvale.com';
-export const urlOf = (p: Pick<Pursuit, 'id' | 'listingId'>): string =>
-  p.listingId ? `https://app.acquire.com/deals/${p.id}` : `https://${DEAL_ROOM}/deals/${p.id}`;
+export const urlOf = (p: Pick<Pursuit, 'id' | 'listingId' | 'direct'>): string =>
+  onMarket(p) ? `https://app.acquire.com/deals/${p.id}` : `https://${DEAL_ROOM}/deals/${p.id}`;
 
 export const viewOf = (p: Pursuit): PursuitView => ({
   id: p.id,

@@ -107,6 +107,8 @@ export const osUi = createSlice(
       id: Id;
       render: (close: (value?: unknown) => void) => ReactNode;
       resolve: (value?: unknown) => void;
+      /** The address of a web page that fills the screen instead of a sheet. */
+      page?: string;
     }[]
   }),
   { persist: false }
@@ -251,6 +253,15 @@ export function onBack(handler: () => boolean): () => void {
   return () => void backHandlers.splice(backHandlers.indexOf(entry), 1);
 }
 
+let pageBack: (() => boolean) | null = null;
+/** For the web page on top of everything: true when there was a page before this one. */
+export function onPageBack(handler: () => boolean): () => void {
+  pageBack = handler;
+  return () => {
+    if (pageBack === handler) pageBack = null;
+  };
+}
+
 /** What Back does while the phone is being set up, when no app is open yet. */
 export function onSetupBack(handler: () => void): () => void {
   setupBack = handler;
@@ -279,7 +290,7 @@ export function systemBack(): void {
   const ui = osUi.get();
   if (ui.powerMenu) return osUi.set((s) => void (s.powerMenu = false));
   const sheet = ui.sheets.at(-1);
-  if (sheet) return closeSheet(sheet.id);
+  if (sheet) return void ((sheet.page && pageBack?.()) || closeSheet(sheet.id));
   if (ui.shade) return osUi.set((s) => void (s.shade = false));
   if (ui.unlocking) return osUi.set((s) => void (s.unlocking = null));
   if (setupBack) return setupBack();
@@ -308,6 +319,12 @@ export function openUrl(url: string, options: { newTab?: boolean; preferApp?: bo
     const { appId, notInApp } = findSite(host)?.site ?? {};
     if (appId && isInstalled(appId) && !notInApp?.test(pathname)) return openApp(appId, pathname + search);
   }
+  // Chrome would open under whatever lies on top of the phone, and nothing seems to happen.
+  if (setupBack || (osUi.get().sheets.length && !findSite(new URL(full).host)))
+    return osUi.set(
+      (s) =>
+        void s.sheets.push({ id: newId('sheet'), page: full, render: () => null, resolve: () => undefined })
+    );
   bus.emit('os.openUrl', { url: full, newTab: options.newTab ?? true });
   openApp('chrome', undefined, 'link');
 }

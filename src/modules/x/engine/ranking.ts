@@ -21,6 +21,8 @@ export interface Candidate {
   /** 0..100, how well the author knows the player. */
   familiarity: number;
   boosted?: boolean;
+  /** The one matter it is about, when that is something of the player's: their company, their own name. */
+  matter?: string;
 }
 
 type Voices = Pick<Candidate, 'authorId' | 'repostedBy' | 'quoted'>;
@@ -39,11 +41,16 @@ export function scoreOf(c: Candidate, now: Ms): number {
 
 /** Real voices and the people of this world alternate at roughly this rate when both have something to say. */
 const INVENTED_SHARE = 0.4;
+/** An ordinary person nobody follows is seen once on a page, not three times. */
+const PAGE = 24;
+/** Of ten posts in a row so many may be about the same matter, however many people talk about it. */
+const SAME_MATTER = 3;
 
 /**
- * Orders posts for reading: best first, never two in a row by one author, nobody more than twice within ten posts, and
- * a steady mix of mirrored posts and people of this world. Reposting counts as speaking. When too few people have said
- * something the list is short: nobody gets to fill a timeline alone.
+ * Orders posts for reading: best first, never two in a row by one author, nobody more than twice within ten posts, an
+ * ordinary person once on a page, no matter of the player's in more than three of ten, and a steady mix of mirrored
+ * posts and people of this world. Reposting counts as speaking. When too few people have said something the list is
+ * short: nobody gets to fill a timeline alone.
  */
 export function rankFeed(
   candidates: Candidate[],
@@ -56,11 +63,16 @@ export function rankFeed(
   const invented = scored.filter(({ c }) => c.provenance !== 'mirrored').sort(byScore);
 
   /** Who spoke in each of the last posts. */
-  const recent = [...(options.previous ?? [])].slice(-9);
+  const recent = [...(options.previous ?? [])].slice(-PAGE);
+  const matters: (string | undefined)[] = [];
+  const isSmall = (c: Candidate): boolean => c.provenance === 'fictional' && !c.followed;
+  const varied = (c: Candidate): boolean =>
+    !(isSmall(c) && recent.some((voices) => voices.includes(c.authorId))) &&
+    !(c.matter && matters.slice(-9).filter((one) => one === c.matter).length >= SAME_MATTER);
   const fits = (id: Id, most: number): boolean =>
-    !recent.at(-1)?.includes(id) && recent.filter((voices) => voices.includes(id)).length < most;
+    !recent.at(-1)?.includes(id) && recent.slice(-9).filter((voices) => voices.includes(id)).length < most;
   const takeFrom = (queue: typeof scored, most: number): Candidate | undefined => {
-    const index = queue.findIndex(({ c }) => voicesOf(c).every((id) => fits(id, most)));
+    const index = queue.findIndex(({ c }) => varied(c) && voicesOf(c).every((id) => fits(id, most)));
     return index < 0 ? undefined : queue.splice(index, 1)[0].c;
   };
 
@@ -75,7 +87,8 @@ export function rankFeed(
     if (next.provenance !== 'mirrored') credit = Math.max(0, credit - 1);
     out.push(next.id);
     recent.push(voicesOf(next));
-    if (recent.length > 9) recent.shift();
+    matters.push(next.matter);
+    if (recent.length > PAGE) recent.shift();
   }
   return out;
 }

@@ -6,9 +6,11 @@ import { rng } from '@/kernel/rng';
 import { getActor } from '../actors';
 import { inHomeTime } from '../brief';
 import { mail } from '../comms';
+import { currentCompany } from '../company';
 import { inDispute } from '../dispute';
 import { usd } from '../money';
 import { inTalks, talkWith, TOGETHER } from '../partners';
+import { playerName } from '../player';
 import { grantPowers } from '../powers';
 import { isPress } from '../press-house';
 import { hurried } from '../pace';
@@ -17,7 +19,8 @@ import { changeFile, customers, fileOf, isApproved } from './files';
 import { watchMachines } from './handover';
 import { workWith } from './hook';
 import { playerSites } from './look';
-import { hasOwnPapers } from './registry';
+import { findAccount, hasOwnPapers, productOf } from './registry';
+import { keepPrices } from './plans';
 import { ownForm } from './rules';
 import { checkFiles } from '../papers/read';
 import { matchPayment, paysItself, settle, tellDesk, writeTo } from './settle';
@@ -303,13 +306,35 @@ function siteSeen(host: string, how: string): void {
 
 const POWER = 'customer_account';
 
+/** By themselves they only turn to somebody who is with them: an account there, a mail from them, something agreed. */
+function withThem(actor: Actor): boolean {
+  const file = fileOf(actor.id);
+  if (
+    file &&
+    (isApproved(file) ||
+      file.terms.length + file.invoices.length + file.bookings.length > 0 ||
+      file.log.some(({ by }) => by === 'player'))
+  )
+    return true;
+  const product = productOf(actor);
+  const company = currentCompany();
+  const names = [company?.name, company?.domain, playerName()].filter((x): x is string => !!x);
+  if (product && findAccount(product, names)) return true;
+  const { items } = mail.get();
+  const threads = new Set(
+    items.filter(({ actorId }) => actorId === actor.id).map(({ threadId }) => threadId)
+  );
+  return items.some(({ provenance, threadId }) => provenance === 'player' && threads.has(threadId));
+}
+
 function deskPowers(actor: Actor): Power[] {
   if (!isOffice(actor) || endsInContract(actor)) return [];
   const file = fileOf(actor.id);
   const record = file
     ? ` The record now: ${describeFile(file).replace(/\s+/g, ' ').slice(0, 900)}`
     : ' There is no record yet.';
-  return (['talk', 'alone'] as const).map((when) => ({
+  const occasions = withThem(actor) ? (['talk', 'alone'] as const) : (['talk'] as const);
+  return occasions.map((when) => ({
     id: when === 'talk' ? POWER : `${POWER}_alone`,
     when,
     what: `change what your organisation keeps about the player as a customer or applicant, and what holds for them in the product: approve or decline them, a limit, a price, credit, an invoice, a booking, a notice, what is still needed.${record} Only for what you really decided or settled${when === 'alone' ? ', and only with a real reason: they grew, launched, stopped paying or misuse it' : ''}. text: what is to be changed, with every number and the reason.`,
@@ -360,6 +385,7 @@ export function startAccountDesk(): Unsubscribe {
   const stops: Unsubscribe[] = [
     workWith(work),
     ...watchMachines(),
+    keepPrices(),
     grantPowers('account-desk', deskPowers),
     onTask('account.apply', ({ actorId, decision }, { at }) =>
       settle(actorId, decision, Math.min(clock.now(), Math.max(at, clock.now() - HOUR)))

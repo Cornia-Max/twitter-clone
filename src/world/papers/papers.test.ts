@@ -4,6 +4,8 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
+import { createAccount } from '@/world/accounts';
+import { deliverEmail } from '@/world/comms';
 import { companies } from '@/world/company';
 import { money } from '@/world/money';
 import { player } from '@/world/player';
@@ -327,4 +329,70 @@ it('knows a paper by its name when the reader saw only a line of text', async ()
 it('lets nobody send the tax form back because it is not the printed one', async () => {
   const tax = asSent(await makePaper('co', { kind: 'tax' }));
   expect(await checkFiles([tax])).toContain('The tax office accepts it as the form itself');
+});
+
+it('reads a request again once the contract somebody asked for has come by mail', async () => {
+  await createAccount({ service: 'google', displayName: 'Alex', email: 'alex@gmail.com' });
+  const outside = { title: 'Contract for the computers', issuer: 'Spheron' };
+  const need = {
+    ...answer.needs[0],
+    text: 'Contract with Spheron',
+    papers: [],
+    files: [],
+    write: null,
+    outside
+  };
+  claude.answers = { 'papers.read': { ...answer, needs: [need] } };
+  const bank = { ...message, id: 'm8', text: 'Please send the Spheron contract.' };
+  expect((await readRequest(bank))?.needs[0].files).toEqual([]);
+  claude.answers = { 'papers.read': { ...answer, needs: [{ ...need, files: [1], outside: null }] } };
+  expect((await readRequest(bank))?.needs[0].files).toEqual([]);
+  deliverEmail({
+    from: { name: 'Spheron via Docusign', email: 'dse@docusign.net' },
+    subject: 'Completed: Spheron reserved cluster',
+    text: 'All parties have completed the envelope.',
+    attachments: [
+      { id: 'att', name: 'Spheron cluster.pdf', mime: 'application/pdf', sizeBytes: 9, url: 'data:,x' }
+    ],
+    at: clock.now() + 1000
+  });
+  expect((await readRequest(bank))?.needs[0].files[0].path).toContain('Spheron cluster.pdf');
+});
+
+it('has the bank write another letter when they want a newer one', async () => {
+  const first = await orderPaper(
+    'co',
+    { kind: 'bank_letter', title: 'Bank letter', issuer: 'Chase', brief: '', costCents: 0, waits: 0 },
+    null
+  );
+  expect(first.ok).toBe(true);
+  clock.advance(DAY);
+  claude.answers['papers.read'] = {
+    asks: true,
+    who: 'Spheron',
+    needs: [
+      {
+        text: 'New bank letter for 1,536 GPUs',
+        // Called by its title, and sent for at the bank: still the letter that is printed at once.
+        papers: ['Bank letter and proof of funds, newer'],
+        files: [],
+        write: null,
+        outside: { title: 'Bank letter', issuer: 'Chase' },
+        fact: null,
+        lacks: 'bank',
+        question: null
+      }
+    ],
+    warning: null,
+    sign: null,
+    reply: 'Here it is. Alex Rivera'
+  };
+  const asked = (await readRequest({
+    id: 'newer',
+    app: 'gmail',
+    path: '/thread/newer',
+    from: { name: 'Spheron', address: 'sales@spheron.network' },
+    text: 'We need a new bank letter covering deposit and first month, about $8.43M.'
+  } as Message))!;
+  expect(piecesOf(asked, asked.needs[0])[0].state).toBe('order');
 });

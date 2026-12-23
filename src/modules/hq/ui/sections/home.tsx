@@ -14,6 +14,7 @@ import { nameOf, talks, unread } from '../../engine/state';
 import { freshDesk } from '../../engine/desk';
 import { AutopilotBar } from './autopilot';
 import { Desk, Diary, Teams } from './desk';
+import { Group } from './group';
 import { AskFor, RequestRow } from './requests';
 import { Ways } from './ways';
 import { Badge, Block, Button, Empty, INK, LINE, MARKS, Page, QUIET, Row, useConsole } from '../kit';
@@ -202,6 +203,7 @@ export function Home(): React.JSX.Element {
             <AskFor />
           </Block>
           <Teams />
+          <Group />
           <Block
             title='Cash'
             aside={

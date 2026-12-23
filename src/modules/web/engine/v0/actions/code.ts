@@ -1,11 +1,13 @@
 import { tryService } from '@/kernel/services';
 import { web } from '../../state';
 import { importPublic, ownRepos, readRepoUrl } from '../../../ui/vercel/engine/sources';
-import { deployNow, linkRepo } from '../../../ui/vercel/engine/git';
+import { deployNow, linkRepo, saveToGitHub } from '../../../ui/vercel/engine/git';
 import { siteUrl } from '../../probe';
 import { openPage } from '../look';
 import { orStop, stopped } from './types';
 import { whyFailed } from './site';
+import { currentAccount } from '@/world/accounts';
+import { githubAsk } from '../../../ui/vercel/nav';
 import type { HostingProject } from '@/contracts/web';
 import type { Action } from './types';
 
@@ -49,6 +51,38 @@ const workOn: Action = {
             }.`
           }
     );
+  }
+};
+
+const save: Action = {
+  name: 'save-to-github',
+  args: 'name="tidewell" visibility="private"',
+  about:
+    'puts the code of this project into a new GitHub repository of theirs, private unless they want it public. Only when they ask for it. From then on publishing commits there, and their own pushes are built.',
+  kind: 'do',
+  icon: 'code',
+  begin: () => 'Putting the code on GitHub',
+  button: () => 'Put the code on GitHub',
+  async run({ name, visibility }, { project }) {
+    if (!project) return { ok: false, say: 'There is no code yet.' };
+    if (!currentAccount('github'))
+      return {
+        ok: false,
+        say: 'They are not signed in to GitHub. They see a button that leads there.',
+        label: 'No GitHub account yet',
+        open: { url: githubAsk('vercel', `/new`, true), label: 'Continue with GitHub' }
+      };
+    const made = await saveToGitHub(project.id, {
+      name: name?.trim() || undefined,
+      open: visibility === 'public'
+    });
+    return 'error' in made
+      ? { ok: false, say: made.error, label: made.error }
+      : {
+          ok: true,
+          say: `The code is in https://github.com/${made.fullName}. Every push is built and published.`,
+          label: `Code saved to ${made.fullName}`
+        };
   }
 };
 
@@ -119,4 +153,4 @@ const bring: Action = {
   }
 };
 
-export const codeActions = [workOn, bring];
+export const codeActions = [workOn, bring, save];

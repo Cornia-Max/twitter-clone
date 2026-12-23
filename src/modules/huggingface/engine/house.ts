@@ -7,7 +7,22 @@ import { getActor } from '@/world/actors';
 import { controls, holdings } from '@/world/holdings';
 import { orgOf } from '@/world/orgs';
 import { draw } from '@/world/pictures';
-import { asWritten, fields, newest, no, OFF, ON, pick, plain, report, rework } from '@/world/orders';
+import { updateAccount } from '@/world/accounts';
+import { founded } from '@/world/company';
+import {
+  asWritten,
+  blocks,
+  fields,
+  missing,
+  no,
+  OFF,
+  ON,
+  pick,
+  plain,
+  report,
+  rework,
+  whichTalks
+} from '@/world/orders';
 import { grantPowers, NOT_DONE } from '@/world/powers';
 import { plural } from '@/ui/format';
 import { getHub, getReal, peekReal } from '../data/client';
@@ -16,7 +31,7 @@ import { decide } from './account';
 import { adopt, patchOf } from './adopt';
 import { changeAt, changed, changeOf, nameNow } from './changes';
 import { merge } from './community';
-import { namespacesOf } from './me';
+import { asPerson, me, myOrgs, namespacesOf } from './me';
 import { usernameProblem } from './names';
 import { askBack, changeOrg, realKey, realName, textNow } from './real';
 import {
@@ -40,7 +55,7 @@ import type { Line } from '@/world/orders';
 import type { Power } from '@/world/powers';
 import type { ApiDiscussionPage, Collection, Overview } from '../data/api';
 import type { OrgChange } from './changes';
-import type { OrgRole, Person, RepoKey } from './types';
+import type { HubOrg, OrgRole, Person, RepoKey } from './types';
 
 /*
  * The account of a company the player runs on Hugging Face, in the hands of the people who work there: what its head can
@@ -170,6 +185,8 @@ interface House {
   /** Where new things go. */
   space: string;
   person: Person;
+  /** The account of the player themselves, which their own company uses. */
+  own?: boolean;
 }
 
 /** What this company really wrote and is, for whoever writes for it. */
@@ -179,8 +196,9 @@ const about = ({ actor, space }: House): string => {
 };
 
 async function found(house: House, text: string, gone = false): Promise<Item[] | string> {
-  const answered = await load(house.spaces, true);
+  const answered = house.own || (await load(house.spaces, true));
   const all = itemsOf(house.spaces).filter(({ deletedAt }) => (gone ? deletedAt : !deletedAt));
+  if (house.own && !all.length && !gone) return `${house.space} has no repository there yet`;
   const list = choose(all, text);
   // What was not read is not missing.
   if (typeof list === 'string' && !answered && !gone)
@@ -195,6 +213,13 @@ async function one(house: House, text: string): Promise<Item | string> {
     ? list[0]
     : `that fits several: ${list.slice(0, 8).map(label).join(', ')}. Which one?`;
 }
+
+/** Names in the order that nothing there has. */
+const absent = (house: House, text: string): Line[] =>
+  missing(itemsOf(house.spaces), text).map((name) => ({
+    what: name,
+    error: 'no repository there is called that'
+  }));
 
 /** The README of the Space called README is what stands on top of the page of an organisation. */
 const NOTE = /<!-- note -->[\s\S]*?<!-- \/note -->\n*/;
@@ -211,7 +236,7 @@ async function putNote(house: House, note: string | null): Promise<string | null
       id,
       type: 'space',
       space: { sdk: 'static', emoji: '📚', colorFrom: 'gray', colorTo: 'gray' },
-      by: { provenance: 'simulated', actorId: house.actor.id, person: house.person }
+      ...byHouse(house)
     });
     if (!made.ok) return made.error;
   }
@@ -235,6 +260,10 @@ async function putNote(house: House, note: string | null): Promise<string | null
   });
   return done.ok ? null : done.error;
 }
+
+/** In whose name something new is opened. */
+const byHouse = ({ own, actor, person }: House): Pick<Parameters<typeof createRepo>[0], 'by'> =>
+  own ? {} : { by: { provenance: 'simulated', actorId: actor.id, person } };
 
 /** The same said in a sentence: "manual approval gating on EconomicIndex", "take the gate off hh-rlhf again". */
 export function inWords(text: string): Partial<Record<'visibility' | 'gated' | 'discussions', string>> {
@@ -310,8 +339,31 @@ const PROFILE = [
   'remove'
 ] as const;
 
+/** The page of the player's own account or organisation, which no real one lies under. */
+function dressOwn(space: string, { fullName, avatarUrl, bio, website, x, github }: OrgChange): void {
+  const org = hub.get().orgs[space.toLowerCase()];
+  const account = me();
+  if (!org && account)
+    updateAccount(account.id, {
+      ...(fullName && { displayName: fullName }),
+      ...(avatarUrl && { avatarUrl })
+    });
+  hub.set((s) => {
+    const mine = s.orgs[space.toLowerCase()];
+    if (mine && fullName) mine.fullName = fullName;
+    if (mine && avatarUrl) mine.avatarUrl = avatarUrl;
+    s.profile[space.toLowerCase()] = {
+      ...s.profile[space.toLowerCase()],
+      ...(bio !== undefined && { bio }),
+      ...(website !== undefined && { website }),
+      ...(x !== undefined && { x }),
+      ...(github !== undefined && { github })
+    };
+  });
+}
+
 async function profile(house: House, text: string): Promise<string> {
-  const wish = fields(text, PROFILE);
+  const wish = fields(text, PROFILE, ['bio', 'note', 'member']);
   const lines: Line[] = [];
   const patch: OrgChange = {};
   if (wish.name) patch.fullName = wish.name.slice(0, 80);
@@ -332,7 +384,8 @@ async function profile(house: House, text: string): Promise<string> {
     (field) => ({ fullName: 'name', avatarUrl: 'picture' })[field] ?? field
   );
   if (what.length) {
-    changeOrg(house.space, patch);
+    if (house.own) dressOwn(house.space, patch);
+    else changeOrg(house.space, patch);
     lines.push({ what: `changed ${what.join(', ')} of its page` });
   }
   if (wish.note) {
@@ -391,6 +444,23 @@ async function profile(house: House, text: string): Promise<string> {
   return done.startsWith(NOT_DONE) ? done : `${done} ${HUB}/${house.space}`;
 }
 
+/** "dataset name: claude-help-questions", "a new model called quiet-hours", "Anthropic/quiet-hours". */
+export function nameOf(said: string): { type: RepoType; name: string } {
+  const type = (/\b(model|dataset|space)\b/i.exec(said)?.[1].toLowerCase() ?? 'model') as RepoType;
+  const quoted = /["“'`]([\w./ -]+)["”'`]/.exec(said)?.[1];
+  const called = /\b(?:named|called|name)\b\W*([\w./-]+)/i.exec(said)?.[1];
+  const rest = said
+    .replace(/^\W*(?:(?:an?|the|new|publish|create|open)\s+)*/i, '')
+    .replace(/^(?:model|dataset|data set|space)\b\W*/i, '')
+    .replace(/^name\b\W*/i, '');
+  const name = (quoted ?? called ?? rest)
+    .split('/')
+    .at(-1)!
+    .replace(/[^\w.-]+/g, ' ')
+    .trim();
+  return { type, name: name.replace(/\s+/g, '-').slice(0, 96) };
+}
+
 const Published = z.object({
   title: z.string().describe('commit message, under 60 characters'),
   card: z.string().describe('README.md, complete, with its YAML header'),
@@ -401,16 +471,14 @@ const Published = z.object({
 });
 
 async function publish(house: House, text: string): Promise<string> {
-  const wish = fields(text, ['about', 'private', 'gated']);
+  const wish = fields(text, ['type', 'name', 'about', 'private', 'gated'], ['about']);
   const [first, ...more] = wish.head.split('\n');
-  const [, kind = 'model', called = ''] =
-    /^\W*(?:an?\s+)?(model|dataset|space)?\W*([\w./ -]+)/i.exec(first) ?? [];
-  const type = kind.toLowerCase() as RepoType;
-  const name = called.trim().split('/').at(-1)!.trim().replace(/\s+/g, '-');
-  if (!name) return no('it has no name');
+  const { type, name } = nameOf([wish.type, wish.name].filter(Boolean).join(' ') || first);
+  if (!name) return no('it was not said what it is called');
   const id = `${house.space}/${name}`;
   const there =
-    findRepo(type, id) ?? (!changeOf(type, id)?.deletedAt && (await getHub(`/api/${type}s/${id}`)).data);
+    findRepo(type, id) ??
+    (!changeOf(type, id)?.deletedAt && !house.own && (await getHub(`/api/${type}s/${id}`)).data);
   if (there) return no(`${urlOf(type, id)} exists already. Its card can be changed instead`);
   const made = await asWritten(() =>
     brain.json({
@@ -437,7 +505,7 @@ async function publish(house: House, text: string): Promise<string> {
     ...(type === 'space' && {
       space: { sdk: 'static' as const, emoji: '🤗', colorFrom: 'gray', colorTo: 'gray' }
     }),
-    by: { provenance: 'simulated', actorId: house.actor.id, person: house.person }
+    ...byHouse(house)
   });
   if (!repo.ok) return no(repo.error);
   const done = await commit(repo.repo.key, {
@@ -459,7 +527,7 @@ async function publish(house: House, text: string): Promise<string> {
 
 /** Lets somebody of the house write or rewrite a file, and commits it. */
 async function rewrite(house: House, text: string): Promise<string> {
-  const wish = fields(text, ['file', 'delete']);
+  const wish = fields(text, ['file', 'delete'], []);
   const [first, ...more] = wish.head.split('\n');
   const target = await one(house, first);
   if (typeof target === 'string') return no(target);
@@ -473,8 +541,8 @@ async function rewrite(house: House, text: string): Promise<string> {
       ? `${house.actor.name} deleted ${wish.delete} from ${label(target)} on Hugging Face. ${linkOf(target)}/tree/main`
       : no(done.error);
   }
-  const [path = 'README.md', ...inside] = (wish.file ?? 'README.md').split('\n');
-  const order = [...more, ...inside].join('\n').trim() || first;
+  const path = wish.file || 'README.md';
+  const order = more.join('\n').trim() || first;
   const made = await rework({
     task: 'huggingface.house',
     system: WRITER,
@@ -526,26 +594,41 @@ async function takeBack(house: House, text: string): Promise<string> {
 const Said = z.object({ text: z.string().describe('the comment, Markdown, short') });
 
 async function conversations(house: House, text: string): Promise<string> {
-  const wish = fields(text, ['do', 'answer', 'hide']);
+  const wish = fields(text, ['which', 'do', 'answer', 'hide'], ['answer']);
   const { head } = wish;
   const target = await one(
     house,
-    head.replace(/#\d+/g, '').replace(/\b(newest|latest|last|open)\b.*$/i, '') || head
+    head
+      .replace(/["“][^"”]*["”]/g, '')
+      .replace(/#\d+/g, '')
+      .replace(/\b(?:the )?(newest|latest|last|open)\b.*$/i, '')
+      .trim() || head
   );
   if (typeof target === 'string') return no(target);
-  const page = await getHub<ApiDiscussionPage>(`/api/${target.type}s/${target.id}/discussions`);
   const own = Object.values(threads.get().byId).filter(({ key }) => key === target.key);
+  const page = house.own
+    ? null
+    : await getHub<ApiDiscussionPage>(`/api/${target.type}s/${target.id}/discussions`);
+  const again = /reopen/i.test(wish.do ?? '');
   const open = [
     ...own
-      .filter(({ status }) => status === 'open')
-      .map(({ num, createdAt, pull }) => ({ num, at: createdAt, pull })),
-    ...(page.data?.discussions ?? [])
-      .filter(({ status }) => status === 'open')
-      .map(({ num, createdAt, isPullRequest }) => ({ num, at: time(createdAt), pull: isPullRequest }))
-  ].sort((a, b) => b.at - a.at);
-  const named = [...head.matchAll(/#(\d+)/g)].map(([, num]) => Number(num));
-  const nums = named.length ? named : open.slice(0, Math.min(10, newest(head) ?? 1)).map(({ num }) => num);
-  if (!nums.length) return no(`there is no open discussion on ${linkOf(target)}`);
+      .filter(({ status }) => again || status === 'open')
+      .map(({ num, title, createdAt }) => ({ num, title, at: createdAt })),
+    ...(page?.data?.discussions ?? [])
+      .filter(({ status, num }) => (again || status === 'open') && !own.some((one_) => one_.num === num))
+      .map(({ num, title, createdAt }) => ({ num, title, at: time(createdAt) }))
+  ].sort((x, y) => y.at - x.at);
+  const name = new RegExp(
+    `(?:[\\w-]+/)?${target.id.split('/')[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+    'gi'
+  );
+  const nums = whichTalks(open, (wish.which ?? head).replace(name, ' '));
+  if (typeof nums === 'string')
+    return no(
+      !open.length && page && page.data === null
+        ? `Hugging Face does not say right now which discussions are open on ${linkOf(target)}`
+        : nums
+    );
   const act = wish.do?.toLowerCase() ?? '';
   const lines: Line[] = [];
   for (const num of nums) {
@@ -624,8 +707,12 @@ const slugOf = (title: string): string =>
     .slice(0, 60) || 'untitled';
 
 async function collection(house: House, text: string): Promise<string> {
-  const wish = fields(text, ['about', 'add', 'remove', 'delete']);
-  const [title] = wish.head.split('\n');
+  const wish = fields(text, ['title', 'about', 'add', 'remove', 'delete'], ['about', 'add', 'remove']);
+  const title = (wish.title ?? wish.head)
+    .split('\n')[0]
+    .replace(/^\W*(?:(?:new|the|our|a)\s+)*collection\b\W*(?:(?:called|named|title)\b\W*)?/i, '')
+    .replace(/^["“']|["”']$/g, '')
+    .trim();
   if (!title) return no('the collection has no title');
   const { data } = await getHub<Collection[]>(
     `/api/collections?owner=${house.space}&limit=40&sort=lastModified`
@@ -636,12 +723,25 @@ async function collection(house: House, text: string): Promise<string> {
     changed.set((s) => void (s.collections[known.slug] = null));
     return `${house.actor.name} deleted its collection "${known.title}" on Hugging Face. ${HUB}/${house.space}`;
   }
+  // Every sentence would be a title otherwise, and an empty collection would stand on the page for nothing.
+  if (!known && !wish.add)
+    return no(
+      `there is no collection called "${title.slice(0, 60)}"${
+        data?.length
+          ? `. There are ${data
+              .map((entry) => `"${entry.title}"`)
+              .slice(0, 8)
+              .join(', ')}`
+          : ''
+      }. A new one needs "add:" with the repositories that go in`
+    );
   const add = wish.add ? await found(house, wish.add) : [];
   if (typeof add === 'string') return no(add);
   const out = wish.remove ? await found(house, wish.remove) : [];
   if (typeof out === 'string') return no(out);
   // A list of the Hub carries only the first few of a collection.
   const whole = known && ((await getHub<Collection>(`/api/collections/${known.slug}`)).data ?? known);
+  const lost = absent(house, `${wish.add ?? ''}\n${wish.remove ?? ''}`);
   const slug = known?.slug ?? `${house.space}/${slugOf(title)}-${clock.now().toString(16)}`;
   const items = [
     ...(whole?.items ?? []).filter(
@@ -670,29 +770,50 @@ async function collection(house: House, text: string): Promise<string> {
         items
       })
   );
-  return `${house.actor.name} ${known ? 'changed' : 'made'} the collection "${whole?.title ?? title}" on Hugging Face with ${plural(items.length, 'entry', 'entries')}. ${HUB}/collections/${slug}`;
+  return `${house.actor.name} ${known ? 'changed' : 'made'} the collection "${whole?.title ?? title}" on Hugging Face with ${plural(items.length, 'entry', 'entries')}. ${HUB}/collections/${slug}${lost.length ? ` Did not work: ${lost.map(({ what, error }) => `${what} (${error})`).join('; ')}.` : ''}`;
 }
 
 const Article = z.object({ title: z.string(), text: z.string().describe('Markdown without the title') });
 
 async function article(house: House, text: string): Promise<string> {
-  const wish = fields(text, ['delete', 'change']);
-  const old = (title: string): (typeof list)[number] | undefined =>
-    list.find((entry) => plain(entry.title).includes(plain(title)) || entry.slug === title);
+  const wish = fields(text, ['title', 'delete', 'change', 'text'], ['text']);
   const list = changed
     .get()
     .articles.filter(({ owner }) => owner.toLowerCase() === house.space.toLowerCase());
+  const old = (title: string): (typeof list)[number] | undefined => {
+    const wanted = plain(title);
+    return (
+      list.find((entry) => plain(entry.title) === wanted || entry.slug === title.trim()) ??
+      list.find((entry) => plain(entry.title).includes(wanted) || wanted.includes(plain(entry.title))) ??
+      (/\b(?:last|latest|newest)\b/i.test(title) || list.length === 1 ? list[0] : undefined)
+    );
+  };
+  const none = (title: string): string =>
+    no(
+      `there is no article called "${title.slice(0, 60)}"${
+        list.length
+          ? `. There are ${list
+              .slice(0, 6)
+              .map((entry) => `"${entry.title}"`)
+              .join(', ')}`
+          : ''
+      }`
+    );
   if (wish.delete) {
     const gone = old(wish.delete);
-    if (!gone) return no(`there is no article called "${wish.delete}"`);
+    if (!gone) return none(wish.delete);
     changed.set(
       (s) =>
         void (s.articles = s.articles.filter(({ slug, owner }) => slug !== gone.slug || owner !== gone.owner))
     );
-    return `${house.actor.name} deleted its article "${gone.title}" on Hugging Face.`;
+    return `${house.actor.name} deleted its article "${gone.title}" on Hugging Face. ${HUB}/${house.space}`;
   }
-  const before = wish.change ? old(wish.change.split('\n')[0]) : undefined;
-  if (wish.change && !before) return no(`there is no article called "${wish.change.split('\n')[0]}"`);
+  const before = wish.change ? old(wish.change) : undefined;
+  if (wish.change && !before) return none(wish.change);
+  const order = [wish.title && `The title is: ${wish.title}`, wish.head, wish.text]
+    .filter(Boolean)
+    .join('\n');
+  if (!order) return no('it was not said what the article says');
   const made = await asWritten(() =>
     brain.json({
       task: 'huggingface.house',
@@ -700,7 +821,7 @@ async function article(house: House, text: string): Promise<string> {
       system: WRITER,
       schema: Article,
       maxTokens: 3500,
-      prompt: `${about(house)}\n${before ? `<article title="${before.title}">\n${before.text}\n</article>\n` : ''}<order>\n${text}\n</order>\n${before ? 'Change the article as ordered.' : 'Write the article for the blog of the organisation on Hugging Face. When the order already gives the words, use them.'}`
+      prompt: `${about(house)}\n${before ? `<article title="${before.title}">\n${before.text}\n</article>\n` : ''}<order>\n${order}\n</order>\n${before ? 'Change the article as ordered. It keeps its title unless the order gives another one.' : 'Write the article for the blog of the organisation on Hugging Face. When the order already gives the words, use them.'}`
     })
   );
   if (typeof made === 'string') return no(made);
@@ -741,20 +862,39 @@ function shown(items: Item[]): Item[] {
   ];
 }
 
+const isOf = ({ id, name }: Actor, org: HubOrg): boolean =>
+  id === `co:${org.companyId ?? ''}` ||
+  plain(org.fullName) === plain(name) ||
+  plain(org.name) === plain(name);
+
 export function housePowers(actor: Actor): Power[] {
-  if (!controls(actor.id)) return [];
-  const spaces = namespacesOf(holdings.get().items[actor.id]?.domain ?? orgOf(actor)?.domain);
+  // A company of the player's own uses the account they are signed in with, or the organisation of that company.
+  const account = founded(actor.id) ? me() : null;
+  if (!account && !controls(actor.id)) return [];
+  const orgs = account
+    ? myOrgs(account)
+        .filter(({ ownerId }) => ownerId === account.id)
+        .sort((x, y) => Number(isOf(actor, y)) - Number(isOf(actor, x)))
+    : [];
+  const spaces = account
+    ? orgs.some((org) => isOf(actor, org))
+      ? [...orgs.map(({ name }) => name), account.username]
+      : [account.username, ...orgs.map(({ name }) => name)]
+    : namespacesOf(holdings.get().items[actor.id]?.domain ?? orgOf(actor)?.domain);
   if (!spaces.length) return [];
-  const space = peekReal<Overview>(overviewOf(spaces[0]))?.name ?? spaces[0];
+  const space = (account ? undefined : peekReal<Overview>(overviewOf(spaces[0]))?.name) ?? spaces[0];
   const house: House = {
     actor,
     spaces,
     space,
-    person: {
-      name: space,
-      avatarUrl: peekReal<Overview>(overviewOf(spaces[0]))?.avatarUrl ?? actor.avatarUrl,
-      provenance: 'simulated'
-    }
+    person: account
+      ? asPerson(account)
+      : {
+          name: space,
+          avatarUrl: peekReal<Overview>(overviewOf(spaces[0]))?.avatarUrl ?? actor.avatarUrl,
+          provenance: 'simulated'
+        },
+    ...(account && { own: true })
   };
   const all = itemsOf(spaces);
   const items = all.filter(({ deletedAt }) => !deletedAt);
@@ -779,36 +919,38 @@ export function housePowers(actor: Actor): Power[] {
       run: async ({ text = '' }) => {
         const list = await found(house, text);
         if (typeof list === 'string') return no(list);
+        const lost = absent(house, text);
         for (const { key } of list) deleteRepo(key);
-        return `${actor.name} deleted ${list.map((item) => `the ${label(item)} (${plural(item.likes, 'like')})`).join(', ')} from Hugging Face: ${list.map(linkOf).join(' , ')} no longer opens, and whoever loads it in a program gets an error.`;
+        return `${actor.name} deleted ${list.map((item) => `the ${label(item)} (${plural(item.likes, 'like')})`).join(', ')} from Hugging Face: ${list.map(linkOf).join(' , ')} no longer opens, and whoever loads it in a program gets an error.${lost.length ? ` Did not work: ${lost.map(({ what, error }) => `${what} (${error})`).join('; ')}.` : ''}`;
       }
     }),
     power({
       id: 'hf_settings',
-      what: `settings of repositories of ${space} on Hugging Face, also to take such a change back. text: first line ${names}; then on lines of their own what changes: "visibility: private" or "public", "gated: manual", "auto" or "off" (people have to ask before they get the files), "name: new-name", "discussions: on" or "off". There is no archive on Hugging Face: private is what comes closest`,
+      what: `settings of repositories of ${space} on Hugging Face, also to take such a change back. text: first line ${names}; then on lines of their own what changes: "visibility: private" or "public", "gated: manual", "auto" or "off" (people have to ask before they get the files), "name: new-name", "discussions: on" or "off". Several repositories with different changes one below the other. There is no archive on Hugging Face: private is what comes closest`,
       run: async ({ text = '' }) => {
-        const { head, ...said } = fields(text, ['visibility', 'gated', 'name', 'discussions']);
-        const wish: typeof said = Object.keys(said).length ? said : inWords(head);
-        const list = await found(house, head);
-        if (typeof list === 'string') return no(list);
-        if (!Object.keys(wish).length) return no('it was not said which setting changes');
-        if (wish.name && list.length > 1) return no('only one repository at a time can get a new name');
-        const lines = list.flatMap((item) => {
-          const did = settings(house, item, wish);
-          const ok = did.filter((said) => !said.startsWith(NOT_DONE));
-          return [
-            ...(ok.length
-              ? [
-                  {
-                    what: `changed the ${label(item)}: ${ok.join(', ')}. ${urlOf(item.type, nowCalled(item))}`
-                  }
-                ]
-              : []),
-            ...did
-              .filter((said) => said.startsWith(NOT_DONE))
-              .map((said) => ({ what: label(item), error: said.slice(NOT_DONE.length) }))
-          ];
-        });
+        const lines: Line[] = [];
+        for (const { head, ...said } of blocks(text, ['visibility', 'gated', 'name', 'discussions'])) {
+          const wish: typeof said = Object.keys(said).length ? said : inWords(head);
+          const list = await found(house, head);
+          const fail = (error: string): void => void lines.push({ what: head || 'a repository', error });
+          if (typeof list === 'string') fail(list);
+          else if (!Object.keys(wish).length) fail('it was not said which setting changes');
+          else if (wish.name && list.length > 1) fail('only one repository at a time can get a new name');
+          else {
+            for (const item of list) {
+              const did = settings(house, item, wish);
+              const ok = did.filter((one_) => !one_.startsWith(NOT_DONE));
+              if (ok.length)
+                lines.push({
+                  what: `changed the ${label(item)}: ${ok.join(', ')}. ${urlOf(item.type, nowCalled(item))}`
+                });
+              for (const one_ of did)
+                if (one_.startsWith(NOT_DONE))
+                  lines.push({ what: label(item), error: one_.slice(NOT_DONE.length) });
+            }
+            lines.push(...absent(house, head));
+          }
+        }
         return told(actor, lines);
       }
     }),
@@ -824,34 +966,38 @@ export function housePowers(actor: Actor): Power[] {
     }),
     power({
       id: 'hf_publish',
-      what: `publish a new repository of ${space} on Hugging Face. text: first line "model name", "dataset name" or "space name"; then "about: what it is and what goes in, with every fact that is known", and if wanted "private: yes", "gated: manual". Weights cannot be uploaded this way: card, licence, configuration, code and small data can`,
+      what: `publish a new repository of ${space} on Hugging Face. text: "type: model", "dataset" or "space", "name: its-name", then "about: what it is and what goes in, with every fact that is known", and if wanted "private: yes", "gated: manual". Weights cannot be uploaded this way: card, licence, configuration, code and small data can`,
       weight: 0.4,
       run: ({ text = '' }) => publish(house, text)
     }),
     power({
       id: 'hf_discussion',
-      what: `discussions and pull requests in a repository of ${space} on Hugging Face. text: first line the repository and which ones ("DeepSeek-R1 #12", "DeepSeek-R1 newest three"); then "answer: the words, or what to say", "do: close", "reopen", "merge", "pin", "unpin", "lock" or "unlock", "hide: words of the comment"`,
+      what: `discussions and pull requests in a repository of ${space} on Hugging Face. text: first line the repository; then "which: #12", or words of the title in quotation marks, or "the newest three"; then "answer: the words, or what to say", "do: close", "reopen", "merge", "pin", "unpin", "lock" or "unlock", "hide: words of the comment"`,
       run: ({ text = '' }) => conversations(house, text)
     }),
-    power({
-      id: 'hf_collection',
-      what: `collections of ${space} on Hugging Face. text: first line the title; then "about: …", "add: repositories", "remove: repositories" or "delete: yes"`,
-      run: ({ text = '' }) => collection(house, text)
-    }),
-    power({
-      id: 'hf_article',
-      what: `an article of ${space} on Hugging Face. text: what it says; "change: title" with what is different, or "delete: title"${
-        changed.get().articles.some(({ owner }) => owner === space)
-          ? `. There are: ${changed
-              .get()
-              .articles.filter(({ owner }) => owner === space)
-              .slice(0, 5)
-              .map(({ title }) => title)
-              .join('; ')}`
-          : ''
-      }`,
-      run: ({ text = '' }) => article(house, text)
-    })
+    ...(account
+      ? []
+      : [
+          power({
+            id: 'hf_collection',
+            what: `collections of ${space} on Hugging Face. text: "title: …", "about: …", "add: repositories" (a new one needs them), "remove: repositories" or "delete: yes"`,
+            run: ({ text = '' }) => collection(house, text)
+          }),
+          power({
+            id: 'hf_article',
+            what: `an article of ${space} on Hugging Face. text: "title:" if it was given, and below what it says; or "change: title of the old one" and below what is different; or "delete: title"${
+              changed.get().articles.some(({ owner }) => owner === space)
+                ? `. There are: ${changed
+                    .get()
+                    .articles.filter(({ owner }) => owner === space)
+                    .slice(0, 5)
+                    .map(({ title }) => title)
+                    .join('; ')}`
+                : ''
+            }`,
+            run: ({ text = '' }) => article(house, text)
+          })
+        ])
   ];
   if (items.some(({ key }) => commits.get().byKey[key]?.length))
     powers.push(

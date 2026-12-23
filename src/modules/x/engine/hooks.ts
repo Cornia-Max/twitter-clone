@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { clock, HOUR, MINUTE, SECOND, useNow } from '@/kernel/clock';
+import { isOnline, os, useOnScreen } from '@/os/api';
 import { useActor } from '@/world/actors';
 import { cleanHandle, findAccount, isBrought, localAccount, playerAccounts, viewAccount } from './accounts';
 import { wantCounts } from './counts';
 import { canMessage, conversationOf, markRead, messagesOf, sendMessage } from './dms';
-import { backAt, extendFeed, refillFeed, renewFeed, showPending, topicTimeline } from './feed';
+import {
+  backAt,
+  extendFeed,
+  isBehind,
+  refillFeed,
+  renewFeed,
+  restartFeed,
+  showPending,
+  topicTimeline
+} from './feed';
 import { stillGrowing } from './metrics';
 import { casesAgainst, postingBlock } from './moderation';
 import { countViews, fetchArticle, fetchPost, GONE, loadCard, quotesOf, repliesTo, viewPost } from './posts';
 import { openProfile } from './profiles';
-import { matchAccounts, runSearch, searchKey, searchPosts, suggest } from './search';
+import { matchAccounts, runSearch, searchKey, searchPosts, spelledRight, suggest } from './search';
 import {
   asThreads,
   conversationList,
@@ -65,8 +75,11 @@ import type {
 
 const useBusy = (key: string): { busy: boolean; trouble?: string } =>
   session.use((s) => ({ busy: !!s.busy[key], trouble: s.trouble[key] }));
-/** While mounted, X counts as being on screen and stays lively. */
-export const useXVisible = (): void => useEffect(watchX, []);
+/** While the player can see it, X stays lively. In the background its screens stay mounted and nobody looks. */
+export const useXVisible = (): void => {
+  const onScreen = useOnScreen('x');
+  useEffect(() => (onScreen ? watchX() : undefined), [onScreen]);
+};
 
 /* ------------------------------------------------------ accounts -------------------------------------------------- */
 
@@ -290,6 +303,9 @@ export function usePost(id: Id | undefined): XPost | undefined {
   );
 }
 
+/** Whether the phone has a line. Without one X shows what it had, and nothing new. */
+export const useOnline = (): boolean => os.use((s) => isOnline(s));
+
 export interface TimelineView {
   /** Post ids to draw with `usePost`. An entry with `repostOfId` is "<author> reposted" that post. */
   ids: Id[];
@@ -304,6 +320,8 @@ export interface TimelineView {
   refresh: () => Promise<void>;
   /** Counts how often the player came back after a while: a new timeline is due. */
   returns: number;
+  /** Everything on top is from another day, though something newer is waiting. */
+  behind: boolean;
   loading: boolean;
   trouble?: string;
 }
@@ -314,14 +332,19 @@ export function useTimeline(kind: FeedKind): TimelineView {
   const { busy, trouble } = useBusy('feed');
   const now = useNow(12 * SECOND);
   const [returns, setReturns] = useState(0);
+  const online = useOnline();
   useEffect(() => {
-    if (xInFront() && backAt(kind)) setReturns((n) => n + 1);
+    if (!online) return;
+    if (xInFront() && backAt(kind)) {
+      restartFeed(kind);
+      setReturns((n) => n + 1);
+    }
     refillFeed(kind);
-  }, [kind, now, my]);
+  }, [kind, now, my, online]);
   useEffect(() => {
     if ((feeds.get().byAccount[my ?? 'guest']?.foryou?.ids.length ?? 0) < 20)
       void fillFeed(() => refillFeed(kind));
-  }, [kind, my]);
+  }, [kind, my, online]);
   const byId = posts.use((s) => s.byId);
   const muted = relations.use((s) => (my ? s.byAccount[my] : undefined));
   const hidden = actions.use((s) => (my ? s.byAccount[my]?.hidden : undefined));
@@ -351,14 +374,17 @@ export function useTimeline(kind: FeedKind): TimelineView {
     pending: pending.length,
     pendingAuthors,
     showNew: useCallback(() => showPending(kind), [kind]),
-    loadMore: useCallback(() => extendFeed(kind), [kind]),
+    loadMore: useCallback(() => isOnline() && extendFeed(kind), [kind]),
     refresh: useCallback(async () => {
+      if (!isOnline()) return;
       await fillFeed(() => undefined, 10);
       renewFeed(kind);
     }, [kind]),
     returns,
+    // While the accounts are still being read, a few more seconds bring a whole page instead of two posts.
+    behind: pending.length >= (busy ? 10 : 1) && isBehind(ids, now),
     loading: busy,
-    trouble
+    trouble: online ? trouble : 'Something went wrong. Check your connection and try again.'
   };
 }
 
@@ -648,6 +674,13 @@ export function useXSearch(
     return [...direct, ...more];
   }, [key, known, cached]);
   return { ids, people, loading: busy, trouble, retry };
+}
+
+/** The name that was meant by a query with a slip in it. */
+export function useSpelledRight(query: string): string | undefined {
+  const known = accounts.use((s) => s.byId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => spelledRight(query), [query, known]);
 }
 
 /** While typing in the search box: known accounts first, then handles worth opening. */

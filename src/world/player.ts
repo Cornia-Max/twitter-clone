@@ -28,6 +28,13 @@ export function withoutRole(text: string, name = playerName()): string {
 /** The same where nobody can be meant but them: in their file, in a record of a court, in what happened around them. */
 export const byTheirName = (text: string): string =>
   text.replace(/[[(]?\bthe player\b[\])]?/gi, playerName());
+/** The same for every sentence of an answer. */
+export function byTheirNameIn<T>(answer: T): T {
+  if (typeof answer === 'string') return byTheirName(answer) as T;
+  if (Array.isArray(answer)) return answer.map(byTheirNameIn) as T;
+  if (!answer || typeof answer !== 'object') return answer;
+  return Object.fromEntries(Object.entries(answer).map(([key, one]) => [key, byTheirNameIn(one)])) as T;
+}
 
 /**
  * Fictional-use numbers only: +1 (area) 555-0100 through 555-0199 are reserved and can never ring a real phone. Without

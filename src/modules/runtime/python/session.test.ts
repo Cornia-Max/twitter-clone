@@ -202,6 +202,7 @@ describe('Python session', () => {
     expect(alive()).toBe(LIMIT);
     let done = false;
     void results[LIMIT].then(() => (done = true));
+    expect(sessions[LIMIT].progress).toContain('close one');
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(done).toBe(false);
     sessions[0].dispose();

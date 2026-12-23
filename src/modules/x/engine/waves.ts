@@ -7,7 +7,7 @@ import { worldBrief } from '@/world/brief';
 import { lookUp } from '@/world/lookup';
 import { isSeen } from '@/world/pictures';
 import { secrets } from '@/world/settings';
-import { accountById, playerLine } from './accounts';
+import { accountById, accountOfActor, playerLine } from './accounts';
 import { audienceOfPost, keepWatching } from './audience';
 import { troubleText } from './brain-trouble';
 import { onClaudeTask } from './claude-task';
@@ -105,8 +105,26 @@ export interface CrowdOrder {
   quotes?: boolean;
 }
 
-/** More comments under one of the player's posts. Returns how many there are now that were not there before. */
-export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number> {
+const turns = new Map<Id, Promise<unknown>>();
+
+/**
+ * More comments under one of the player's posts. Returns how many there are now that were not there before. After a
+ * skip in time several bunches are due at once: each waits for the one before, or they would not know of each other and
+ * the same people would say the same things again. Whoever is looking at the thread does not wait.
+ */
+export function writeCrowd(postId: Id, order: CrowdOrder): Promise<number> {
+  if (order.lane === 'live') return writeBunch(postId, order);
+  const before = turns.get(postId) ?? Promise.resolve();
+  const mine = before.catch(() => undefined).then(() => writeBunch(postId, order));
+  turns.set(postId, mine);
+  const leave = (): void => {
+    if (turns.get(postId) === mine) turns.delete(postId);
+  };
+  mine.then(leave, leave);
+  return mine;
+}
+
+async function writeBunch(postId: Id, order: CrowdOrder): Promise<number> {
   const post = storedPost(postId);
   const author = accountById(post?.authorId);
   if (!post || !author || post.status !== 'live') return 0;
@@ -193,8 +211,16 @@ Your first comment has number ${existing.length + 1}. ${facing(post, onlyQuotes)
   if (!current || current.status !== 'live') return 0;
   const fresh = settle(newcomers.slice(0, strangers));
   for (const [ref, { actor }] of fresh) people.set(ref, actor);
+  // Somebody else may have written a bunch in the meantime, with some of the same people in it.
+  const cameSince = new Set(
+    (postIndex().threads.get(post.rootId) ?? [])
+      .map((id) => storedPost(id))
+      .filter((p) => p?.replyToId === postId && !said.some(({ id }) => id === p.id))
+      .map((p) => p?.authorId)
+  );
   const allowed = onePointEach(comments.slice(0, order.count + 3), made).map((one) => {
     const actor = people.get(one.by);
+    if (actor && cameSince.has(accountOfActor(actor).id)) return { ...one, text: '', what: '' };
     if (!fits(one.text)) return { ...one, text: '', what: '' };
     if (onlyQuotes) return { ...one, kind: 'quote' as const, to: 0 };
     return actor && (one.kind === 'quote' || mayReply(actor)) ? one : { ...one, text: '', what: '' };

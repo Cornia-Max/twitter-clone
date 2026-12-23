@@ -2,9 +2,11 @@ import { clock } from '@/kernel/clock';
 import { receivingAccount } from '@/world/agreements';
 import { charge, credit, debit, money } from '@/world/money';
 import { opponentOf, other } from './docket';
+import { courtOf } from './state';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { LegalCase, Side } from '@/contracts/law';
 import type { ChargeResult, MoneyAccount, PaySource } from '@/contracts/money';
+import type { FilingType } from './state';
 
 export const refOf = (file: LegalCase): string => `case:${file.id}`;
 
@@ -77,3 +79,10 @@ export const payCourt = (
   at: Ms = clock.now()
 ): ChargeResult =>
   charge({ source, amountCents, merchant: court, memo, category: 'legal', ref: `case:${file.id}`, at });
+
+/** Courts charge for beginning something, not for answering. */
+export function feeOf(file: LegalCase, type: FilingType): Cents {
+  if (type !== 'appeal' || file.track === 'authority' || file.kind === 'criminal') return 0;
+  const court = courtOf(file);
+  return court.system === 'ecf' ? 60_500 : court.small ? 7500 : Math.max(court.feeCents, 15_000);
+}

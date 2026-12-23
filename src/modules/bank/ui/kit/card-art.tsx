@@ -1,9 +1,24 @@
 import cn from 'clsx';
+import { hash } from '@/kernel/rng';
+import { bankName } from '@/world/pay/total';
 import { useMoney } from './hooks';
 import { productOf } from '../../engine/accounts';
 import type { PaymentCard } from '@/contracts/money';
 
 const groups = (pan: string): string => pan.replace(/(\d{4})(?=\d)/g, '$1 ');
+
+/** Every bank has a card of its own colour; the blue one is Chase's. */
+const OTHER_BANKS: [string, string][] = [
+  ['#0c4a3e', '#1f8a70'],
+  ['#4a1d5c', '#8b45a8'],
+  ['#6d1f1f', '#b5423a'],
+  ['#70400f', '#c07a26'],
+  ['#1e2430', '#4b566b']
+];
+const coloursOf = (institution = 'chase'): [string, string] | undefined =>
+  institution === 'chase' || institution === 'mercury'
+    ? undefined
+    : OTHER_BANKS[hash(institution) % OTHER_BANKS.length];
 
 function look(card: PaymentCard, colours?: [string, string]): string {
   if (colours) return `linear-gradient(125deg, ${colours[0]}, ${colours[1]})`;
@@ -45,7 +60,7 @@ export function CardArt({
       ? 'mercury'
       : account?.institution === 'chase'
         ? 'CHASE'
-        : account?.name;
+        : account && bankName(account.institution);
   return (
     <span
       className={cn(
@@ -58,7 +73,7 @@ export function CardArt({
           'relative flex size-full flex-col justify-between p-[6cqw]',
           card.frozen && 'grayscale-[0.7]'
         )}
-        style={{ background: look(card, product?.colours) }}
+        style={{ background: look(card, product?.colours ?? coloursOf(account?.institution)) }}
       >
         <span className='flex items-start justify-between'>
           <span className='text-[6.4cqw] leading-none font-bold tracking-wide'>{issuer}</span>

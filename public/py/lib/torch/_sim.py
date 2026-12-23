@@ -220,8 +220,9 @@ def stepped():
         _steps[1:] = now, gpu.busy
         return
     here, there = (now - _steps[1]) / 3, (gpu.busy - _steps[2]) / 3
-    if there and here > 1.5 * there:
-        from ._abstract import notice
+    from ._abstract import LARGE, notice
+    # A model whose values are not known has its time from the GPU already; what is left is the work around it.
+    if there and here > 1.5 * there and not LARGE[0]:
         notice(f'This model is small enough to be computed for real, and the device you are holding does it: about {span(here)} '
                f'a step. The {gpu.name} would take about {span(there)}. The machine is billed for the time it takes here.')
 

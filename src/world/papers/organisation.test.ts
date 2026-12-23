@@ -3,13 +3,14 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { vfs } from '@/kernel/vfs';
 import { parseVfsUrl } from '@/ui/media-url';
 import { companies } from '@/world/company';
-import { rememberActor } from '@/world/actors';
+import { clock } from '@/kernel/clock';
+import { getActor, rememberActor } from '@/world/actors';
 import { holdings } from '@/world/holdings';
 import { player } from '@/world/player';
 import { factsOf, signerOf } from './facts';
 import { kindsFor } from './kinds';
 import { dropCabinet, folderOf, makePaper, orderPaper } from './make';
-import { isOrganisation, organisationOf } from './organisation';
+import { abroadIn, isOrganisation, officeOf, organisationOf } from './organisation';
 import { GAME, MARK } from './print';
 import { checkFiles, wordsIn } from './read';
 import { cabinet } from './state';
@@ -124,6 +125,38 @@ async function pagesOf(paper: Pick<Paper, 'url'>): Promise<string[]> {
   expect(pages).toHaveLength(count);
   return pages;
 }
+
+it('names no empty line, and gives the form of the country it sits in', async () => {
+  const child = (parent?: { companyId: string; name: string; share: number }) =>
+    holdings.set((s) => {
+      s.items['org:small'] = {
+        companyId: 'org:small',
+        name: 'Small',
+        share: 0,
+        costCents: 0,
+        since: 1,
+        control: true,
+        ...(parent && { parent })
+      };
+    });
+  holdings.set((s) => void (s.items[ORG].domain = 'reallab.com'));
+  rememberActor({ ...getActor(ORG)!, location: 'Paris, France' });
+  child({ companyId: ORG, name: 'Real Lab', share: 1 });
+  expect(officeOf('org:small')).toBe('c/o Real Lab, Paris, France');
+  expect(abroadIn(ORG)).toBe('France');
+  const form = kindsFor(organisationOf(ORG)!).find(({ id }) => id === 'tax')!;
+  expect(form.title(organisationOf(ORG)!)).toBe('Tax form W-8BEN-E');
+  rememberActor({ ...getActor(ORG)!, location: 'Atlanta, Georgia' });
+  expect(abroadIn(ORG)).toBeUndefined();
+  child();
+  const alone = organisationOf('org:small')!;
+  for (const kind of kindsFor(alone)) {
+    if (!kind.print) continue;
+    const { blocks } = kind.print(alone, clock.now());
+    for (const { rows } of blocks as { rows?: [string, string][] }[])
+      if (kind.id !== 'formation') expect(rows?.filter(([, value]) => !value) ?? [], kind.id).toEqual([]);
+  }
+});
 
 it('writes across every page of every paper of a real organisation that it is simulated', async () => {
   const company = organisationOf(ORG)!;

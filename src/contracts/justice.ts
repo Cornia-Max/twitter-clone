@@ -75,6 +75,8 @@ export interface JusticeService {
     /** In a cell there is always somebody to talk to. */
     inside?: { label: string; visit: () => Omit<Visit, 'id' | 'status'> };
   } | null;
+  /** In a cell and in a courtroom nobody's phone rings: callers get the voicemail. */
+  phoneAway?(): boolean;
   /** Somebody walks into a police station. When that one is looked for, the counter has something to say about it. */
   counter?(place: Place): Omit<Visit, 'id' | 'status'> | null;
   /** The court has set a new day: nobody has to fetch them for the old one any more. */

@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY, useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
+import { agreedPrice } from '@/world/account-desk/plans';
 import { deliverEmail, greeting } from '@/world/comms';
 import { setMethodOnFile } from '@/world/methods';
 import { cancelSubscription, charge, money, nextRenewal, subscribe, usd } from '@/world/money';
@@ -16,6 +17,8 @@ import type { Amounts, Plan } from './usage';
 const MERCHANT = 'Vercel Inc.';
 const REF = 'vercel:pro';
 const TRIAL = 14 * DAY;
+/** The list price, or what Vercel has agreed with this customer. */
+export const proPrice = (): Cents => agreedPrice(MERCHANT, PRO_PRICE);
 
 export const dayOf = (at: Ms): string => new Date(at).toLocaleDateString('en-CA');
 
@@ -37,6 +40,7 @@ export function upgrade(source: PaySource, trial: boolean): string | null {
   if (proSubscription()) return null;
   const now = clock.now();
   const useTrial = trial && !vercel.get().trialUsed;
+  const price = proPrice();
   const started = subscribe({
     merchant: MERCHANT,
     plan: 'Vercel Pro',
@@ -62,8 +66,8 @@ export function upgrade(source: PaySource, trial: boolean): string | null {
 
 ${
   useTrial
-    ? `Your 14-day Pro trial has started. Your payment method is charged ${usd(PRO_PRICE)} on ${new Date(now + TRIAL).toLocaleDateString('en-US', { dateStyle: 'long' })} unless you downgrade before that day.`
-    : `Your team is now on the Pro plan. We charged ${usd(PRO_PRICE)} to your payment method; the next invoice follows on ${new Date(started.subscription.nextAt).toLocaleDateString('en-US', { dateStyle: 'long' })}.`
+    ? `Your 14-day Pro trial has started. Your payment method is charged ${usd(price)} on ${new Date(now + TRIAL).toLocaleDateString('en-US', { dateStyle: 'long' })} unless you downgrade before that day.`
+    : `Your team is now on the Pro plan. We charged ${usd(price)} to your payment method; the next invoice follows on ${new Date(started.subscription.nextAt).toLocaleDateString('en-US', { dateStyle: 'long' })}.`
 }
 
 Usage and invoices: https://vercel.com/dashboard/settings/billing`,

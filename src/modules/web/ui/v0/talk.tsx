@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { needsOf, useWiring } from '@/world/connect';
 import { useProject } from '../../engine';
-import { restoreVersion } from '../../engine/v0/project';
-import { ask, connectAll, keepPicture, refresh, setDoAll, stop } from '../../engine/v0/work';
+import { ask, connectAll, goBack, keepPicture, refresh, setDoAll, stop } from '../../engine/v0/work';
 import { AutoChip } from './auto-chip';
 import { Composer } from './composer';
 import { ConnectCard } from './connect-card';
@@ -115,7 +114,7 @@ export function Talk({
         <Messages
           chat={chat}
           onAsk={(text) => send({ text, pictures: [] })}
-          onRestore={(n) => void restoreVersion(chat.id, n)}
+          onRestore={(n) => void goBack(chat.id, n)}
           card={
             missing && (
               <ConnectCard

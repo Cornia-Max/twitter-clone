@@ -151,7 +151,9 @@ export function howTheyKnowPhone(actor: Actor): string | null {
   if (sms.get().messages.some(({ actorId }) => actorId === actor.id)) return 'you have texted before';
   if (tryService('calls')?.spoke?.(actor.id)) return 'you have been on the phone before';
   if (activeEmployees().some(({ actorId }) => actorId === actor.id)) return 'you work together';
-  if (isPerson(actor) && actor.relation.familiarity >= 25) return 'you know each other';
+  // Whoever is only known from posts and comments, however well, writes there: a number is something else.
+  if (isPerson(actor) && actor.relation.familiarity >= 25 && actor.handles.phone)
+    return 'you know each other';
   if (wroteIt(actor)) return 'it stands in an email the player sent you';
   if (fileOf(actor.id)) return "it is in the player's customer record with you";
   if (hasLogin(actor)) return 'it is in the account the player has with you';

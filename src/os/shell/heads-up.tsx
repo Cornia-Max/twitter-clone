@@ -42,7 +42,13 @@ function Banner({ item, onGone }: { item: OsNotification; onGone: () => void }):
       animate={{ y: 0, opacity: 1 }}
       exit={{ y: -130, opacity: 0, transition: { duration: 0.16 } }}
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-      onPointerEnter={() => setHeld(true)}
+      onPointerEnter={({ pointerType }) => {
+        if (pointerType !== 'mouse') setHeld(true);
+      }}
+      // The banner slides in under a mouse that rests there, and would stay for as long as it does.
+      onPointerMove={({ movementX, movementY }) => {
+        if (movementX || movementY) setHeld(true);
+      }}
       onPointerLeave={() => setHeld(false)}
     >
       <NotificationCard

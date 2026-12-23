@@ -491,6 +491,10 @@ types say the rest. Look here before you build something of your own: most of wh
   costs money only runs when the player's own words allow that sum (`mayPay`).
   A key from the chat reaches Claude in its short form only; `set-value` stores the real one for the server, and `call-address`
   tries an address of this world, so that a page is written for the answers a model really gives.
+  Only tags do anything, and every answer ends with `<end why="done|ask|answer"/>`; `unfinished()` in `work.ts` reminds
+  Claude when the words claim more than what ran. Sign-up, plans, a shop with orders and mail are ready parts in `kit/`.
+  `promises.ts` finds sentences on the pages that the parts cannot keep. What a step changed can be taken back when its
+  action returns `undo`. `saveToGitHub(projectId)` puts the code into a repository, and Vercel builds every push from then on.
 - **Pages that call an endpoint.** A page of this world may talk to addresses of this world only. A static Space
   (`huggingface/engine/static-spaces.ts`) and a port that is open in Termux (`runtime/shell/host/network.ts`, for the phone's
   own browser) are therefore hosts on `service('net')` like any website, and the same rules hold for them.

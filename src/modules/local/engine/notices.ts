@@ -72,7 +72,7 @@ function sheetOf(bill: LocalBill, issuer: string): EmailAttachment | undefined {
   const { year, month } = dateAt(bill.issuedAt);
   return {
     id: newId('att'),
-    name: `${issuer.replace(/[^\p{L}\d]+/gu, '-')}-${LONG[month].slice(0, 3)}-${year}.svg`,
+    name: `${issuer.replace(/[^\p{L}\d]+/gu, '-')}-${LONG[month].slice(0, 3)}-${year}.pdf`,
     mime: 'image/svg+xml',
     sizeBytes: svg.length,
     url: `data:image/svg+xml,${encodeURIComponent(svg)}`
@@ -152,7 +152,7 @@ function text(account: Account, body: string, at: Ms): void {
   });
 }
 
-const LANDLORD = `You own a flat, you let it privately, and you send your tenant a text message from your own phone. You are the person described: your way of writing, your patience, what you remember of this tenant. The money is yours and you have bills of your own. It is a text between two people who know each other: one to three short lines, no letterhead, no name at the end. The amount, the day and how to pay are in the facts and are right. Texts already in the thread were read; do not write the same one again.`;
+const LANDLORD = `You own a flat, you let it privately, and you send your tenant a text message from your own phone. You are the person described: your way of writing, your patience, what you remember of this tenant. The money is yours and you have bills of your own. It is a text between two people who know each other: one to three short lines, no letterhead, no name at the end. The amount, the day and how to pay are in the facts and are right, and so is what day it is today: rent that is due on a later day is not late, it is announced. Texts already in the thread were read; do not write the same one again.`;
 
 /** Whoever lets a flat privately has no letterhead: they text, in their own words. Without Claude the bare fact. */
 async function inPerson(account: Account, facts: string, bare: string, at: Ms): Promise<void> {
@@ -169,7 +169,7 @@ async function inPerson(account: Account, facts: string, bare: string, at: Ms): 
           task: 'local.landlord',
           lane: 'react',
           system: LANDLORD,
-          prompt: `${actorCard(actor)}\n<tenant>${playerName()}</tenant>\n${thread.length ? `<thread>\n${thread.join('\n')}\n</thread>\n` : ''}<facts>${facts}</facts>`,
+          prompt: `${actorCard(actor)}\n<tenant>${playerName()}</tenant>\n${thread.length ? `<thread>\n${thread.join('\n')}\n</thread>\n` : ''}<facts>Today is ${day(at)}. ${facts}</facts>`,
           schema: z.object({ text: z.string() }),
           maxTokens: 240
         })

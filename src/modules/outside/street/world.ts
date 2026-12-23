@@ -698,7 +698,7 @@ export class Street {
   /** Somebody who is not on this street now. New ones are made one after the other, with a breath in between. */
   private freeBody(seed: string, time: number): Body | undefined {
     if (this.bodies.length < BODIES && time > this.bodyAt) {
-      const look = strangerLook(seed);
+      const look = strangerLook(seed, this.options.countryCode);
       const body = { look, walker: walker(look) };
       this.bodies.push(body);
       this.bodyAt = performance.now() + 1200;

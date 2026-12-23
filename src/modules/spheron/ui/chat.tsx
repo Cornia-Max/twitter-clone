@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ArrowUp, X } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
+import { useOnScreen } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
 import { SimMark } from '@/ui/sim-mark';
 import { me } from '../engine/account';
@@ -23,10 +24,11 @@ export function Chat({ onClose }: { onClose: () => void }): React.JSX.Element {
   const typing = dueAt !== null && dueAt > now && dueAt - now < TYPING;
   const last = messages.at(-1);
 
+  const onScreen = useOnScreen('spheron');
   useEffect(() => {
-    markRead();
+    if (onScreen) markRead();
     end.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, typing]);
+  }, [messages.length, typing, onScreen]);
   const send = (): void => {
     say(text);
     setText('');

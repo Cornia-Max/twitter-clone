@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clock } from '@/kernel/clock';
 import { mirror, untouched } from '@/mirror';
 import { brain } from '@/brain';
+import { createAccount } from '@/world/accounts';
+import { rememberActor } from '@/world/actors';
+import { saveCompany } from '@/world/company';
 import { setHolding } from '@/world/holdings';
 import { orgActor, ORGS } from '@/world/orgs';
 import { perform } from '@/world/deeds';
@@ -11,8 +14,10 @@ import { getApi, getRawFile } from '../data/client';
 import { changed } from './changes';
 import { housePowers, startHouse } from './house';
 import { startReal } from './real';
-import { findRepo } from './state';
+import { textAt } from './desk';
+import { findRepo, threads } from './state';
 import type { ApiRepo } from '../data/api';
+import type { Company } from '@/contracts/company';
 import type { Unsubscribe } from '@/contracts/common';
 import type { RawResponse } from '@/contracts/mirror';
 
@@ -139,4 +144,137 @@ it('grants nothing to a company the player does not run', () => {
     control: false
   });
   expect(housePowers(orgActor(org))).toEqual([]);
+});
+
+const issue = (number: number, title: string, created_at: string): object => ({
+  number,
+  title,
+  body: '',
+  state: 'open',
+  user: { login: 'someone' },
+  labels: [],
+  comments: 0,
+  created_at,
+  updated_at: created_at,
+  closed_at: null
+});
+const ISSUES = [
+  issue(30, 'Broken link in chapter 2', '2026-02-01T00:00:00Z'),
+  issue(12, 'Notebook crashes on Windows', '2025-02-01T00:00:00Z')
+];
+const withIssues = (url: string): RawResponse => {
+  const path = new URL(url).pathname.toLowerCase();
+  const num = /claude-cookbooks\/issues\/(\d+)$/.exec(path)?.[1];
+  if (path.endsWith('claude-cookbooks/issues')) return ok(ISSUES);
+  if (num) return ok(ISSUES.find((one) => (one as { number: number }).number === Number(num)));
+  if (/claude-cookbooks\/issues\/\d+\/comments$/.test(path)) return ok([]);
+  return answer(url);
+};
+
+it('closes the issue that was named by its title, and asks when none is named', async () => {
+  vi.spyOn(untouched, 'raw').mockImplementation((url) => Promise.resolve(withIssues(url)));
+  expect(
+    await act('gh_issues', 'claude-cookbooks issue "Notebook crashes on Windows"\ndo: close')
+  ).toMatchObject({
+    done: expect.stringContaining('/issues/12')
+  });
+  expect(threads.get().byId['anthropics/claude-cookbooks#12'].state).toBe('closed');
+  expect(threads.get().byId['anthropics/claude-cookbooks#30']).toBeUndefined();
+  expect(await act('gh_issues', 'claude-cookbooks\nwhich: the crash\ndo: close')).toMatchObject({
+    refused: expect.stringContaining('#30 "Broken link in chapter 2"')
+  });
+});
+
+it('keeps the settings of two repositories in one order apart and says what is not there', async () => {
+  const done = await act(
+    'gh_settings',
+    'hh-rlhf\narchived: yes\n\nclaude-cookbooks\ndescription: Recipes\n\nold-tool\narchived: yes'
+  );
+  expect(done).toMatchObject({ done: expect.stringMatching(/Did not work: old-tool \(.*old-tool/) });
+  expect((await getApi<ApiRepo>('/repos/anthropics/hh-rlhf')).data?.archived).toBe(true);
+  expect((await getApi<ApiRepo>('/repos/anthropics/claude-cookbooks')).data).toMatchObject({
+    archived: false,
+    description: 'Recipes'
+  });
+});
+
+it('changes a repository that was opened here like any other', async () => {
+  vi.spyOn(brain, 'json').mockResolvedValue({
+    description: 'Notes',
+    readme: '# quiet-hours\n',
+    whole: '# quiet-hours\n\nOpen at night.\n',
+    edits: [],
+    title: 'Say when it is open',
+    summary: 'says when it is open',
+    notes: 'First one.',
+    tag: 'v0.1.0'
+  } as never);
+  await act('gh_new', 'quiet-hours');
+  const text = async (): Promise<string | null> => textAt('anthropics/quiet-hours', 'README.md');
+  expect(await act('gh_file', 'quiet-hours\nsay when it is open')).toHaveProperty('done');
+  expect(await text()).toContain('Open at night');
+  expect(await act('gh_file', 'quiet-hours\nback: yes')).toHaveProperty('done');
+  expect(await text()).toBe('# quiet-hours\n');
+  expect(await act('gh_release', 'quiet-hours')).toHaveProperty('done');
+  await act('gh_settings', 'quiet-hours\nname: night-hours\narchived: yes');
+  expect(findRepo('anthropics/night-hours')).toMatchObject({
+    archived: true,
+    releases: [{ tag: 'v0.1.0' }]
+  });
+});
+
+it('works with the account of the player for a company of their own', async () => {
+  saveCompany({ id: 'c1', name: 'Harbourline', status: 'active' } as Company);
+  await createAccount({
+    service: 'github',
+    username: 'harbourline',
+    displayName: 'Harbourline',
+    email: 'team@harbourline.example',
+    password: 'x'
+  });
+  rememberActor({ ...orgActor(org), id: 'co:c1', name: 'Harbourline', real: false, simulatable: true });
+  vi.spyOn(brain, 'json').mockResolvedValue({ description: 'Maps', readme: '# maps\n' } as never);
+  const own = (id: string, text: string): ReturnType<typeof perform> =>
+    perform('co:c1', id, { text }, clock.now(), true);
+  expect(await own('gh_new', 'maps')).toMatchObject({ done: expect.stringContaining('harbourline/maps') });
+  expect(await own('gh_settings', 'maps\ndescription: Tide maps')).toHaveProperty('done');
+  expect(findRepo('harbourline/maps')).toMatchObject({ description: 'Tide maps', owner: 'harbourline' });
+  await own('gh_delete', 'maps');
+  expect(findRepo('harbourline/maps')).toBeUndefined();
+});
+
+it('finds a repository by its exact name when GitHub answers no more questions', async () => {
+  vi.spyOn(untouched, 'raw').mockImplementation((url) =>
+    Promise.resolve(
+      url.startsWith('https://api.github.com')
+        ? { status: 403, contentType: 'application/json', body: '{"message":"API rate limit exceeded"}' }
+        : url.includes('/skills/')
+          ? ok('# Skills')
+          : { status: 404, contentType: '', body: '' }
+    )
+  );
+  const other = ORGS.find(({ domain }) => domain === 'openai.com')!;
+  const lab = orgActor(other).id;
+  setHolding({
+    companyId: lab,
+    name: other.name,
+    domain: other.domain,
+    share: 0.8,
+    costCents: 1,
+    since: clock.now(),
+    control: true
+  });
+  const limited = (id: string, text: string): ReturnType<typeof perform> =>
+    perform(lab, id, { text }, clock.now(), true);
+  expect(await limited('gh_settings', 'the skills repository\ndescription: What it can learn')).toMatchObject(
+    {
+      done: expect.stringContaining('github.com/openai/skills')
+    }
+  );
+  expect(await limited('gh_settings', 'the oldest one\narchived: yes')).toMatchObject({
+    refused: expect.stringMatching(/questions an hour.*exact name/)
+  });
+  expect(await limited('gh_release', 'skills\nnotes: what is new')).toMatchObject({
+    refused: expect.stringContaining('tag')
+  });
 });

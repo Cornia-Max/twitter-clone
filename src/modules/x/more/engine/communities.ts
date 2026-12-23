@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mirror } from '@/mirror';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
@@ -49,6 +50,10 @@ export interface Community {
   purpose: string;
   rules: string[];
   bannerUrl?: string;
+  /** Who took the picture, when it comes from an archive. */
+  credit?: string;
+  /** What to look for in the archive, until something hangs. */
+  photo?: string;
   /** Hue of the banner while there is no picture. */
   hue: number;
   createdAt: Ms;
@@ -287,11 +292,39 @@ function onJudged(postId: Id, quality: number, finalViews: number): void {
 
 /* ------------------------------------------------------ the others ------------------------------------------------ */
 
-const DISCOVER_SYSTEM = `You invent the Communities people can find on X. Each has a specific subject and the kind of name its founders would really give it: some plain, some with an in-joke, none generic. Never the name or trademark of a real company, person or existing Community.
+const DISCOVER_SYSTEM = `You invent the Communities people can find on X. Each has a specific subject and the kind of name its founders would really give it: some plain, some with an in-joke, none generic. Never the name or trademark of a real company, person or existing Community, and never how groups are written elsewhere: no "r/", no "#", no server, no name of a real forum or subreddit.
+photo: two or three plain words for the thing in the picture above it, as one would look it up in a photo archive ("tomato seedlings", "night train"), never a person or a brand.
 purpose: one sentence, at most 140 characters. rules: two to four short rules its moderators really needed.
 size: how many members such a niche would gather, 200 to 400000; most are small.`;
 
+let hanging = false;
+/**
+ * The pictures above the Communities, from the free archive of Wikimedia Commons, one after the other as it asks its
+ * visitors to. When it has had enough of us for now the colours stay, and the next visit goes on from there.
+ */
+async function hangPictures(): Promise<void> {
+  if (hanging) return;
+  hanging = true;
+  try {
+    for (const { id, photo, bannerUrl } of Object.values(communities.get().byId)) {
+      if (!photo || bannerUrl) continue;
+      const found = await mirror.images(photo, 8).catch(() => []);
+      if (!found.length) return;
+      const wide = found.find(({ width, height }) => width >= 900 && width > height * 1.15);
+      edit(id, (c) => {
+        delete c.photo;
+        if (!wide) return;
+        c.bannerUrl ??= wide.thumbUrl;
+        c.credit ??= wide.credit;
+      });
+    }
+  } finally {
+    hanging = false;
+  }
+}
+
 export async function discoverCommunities(topics: string[]): Promise<void> {
+  void hangPictures();
   const { byId, discoveredAt } = communities.get();
   const strangers = Object.values(byId).filter((c) => !c.mods.some(isMine)).length;
   if (strangers >= 8 && clock.now() - discoveredAt < 7 * DAY) return;
@@ -318,6 +351,7 @@ export async function discoverCommunities(topics: string[]): Promise<void> {
               purpose: z.string(),
               rules: z.array(z.string()),
               size: z.number(),
+              photo: z.string(),
               approval: z.boolean().describe('true when people have to ask; one in four')
             })
           )
@@ -330,7 +364,10 @@ export async function discoverCommunities(topics: string[]): Promise<void> {
     communities.set((s) => {
       s.discoveredAt = now;
       for (const one of found.slice(0, 10)) {
-        const name = one.name.trim().slice(0, 30);
+        const name = one.name
+          .trim()
+          .replace(/^(r\/|#)/i, '')
+          .slice(0, 30);
         if (!name || Object.values(s.byId).some((c) => c.name.toLowerCase() === name.toLowerCase())) continue;
         const id = String(Math.floor(now * 700 + chaos.int(0, 699_999)));
         const people = pickCast({ text: `${name} ${one.purpose}`, count: 14, random: chaos }).filter(
@@ -349,6 +386,7 @@ export async function discoverCommunities(topics: string[]): Promise<void> {
             .filter(Boolean)
             .slice(0, 5),
           hue: chaos.int(0, 360),
+          photo: one.photo.trim(),
           createdAt: since,
           mods: Object.keys(named).slice(0, 2),
           access: one.approval ? 'approval' : 'open',
@@ -361,6 +399,7 @@ export async function discoverCommunities(topics: string[]): Promise<void> {
         };
       }
     });
+    void hangPictures();
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
     setTrouble('communities', troubleText(error));

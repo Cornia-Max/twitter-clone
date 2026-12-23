@@ -7,7 +7,7 @@ import { getPlayer, playerName } from '@/world/player';
 import { getSeat } from '@/world/seats';
 import { timeAgo } from '@/ui/format';
 import { workAddress } from '../engine/opening';
-import { edit, keyOf, logged, playersPart, runs, SESSION } from '../engine/state';
+import { edit, keyOf, logged, ownersPart, parentFor, runs, SESSION } from '../engine/state';
 import { FirmLogo } from './logo';
 import { accentOf, Button, Field, HOVER, LINE, QUIET } from './kit';
 import type { ReactNode } from 'react';
@@ -182,7 +182,9 @@ export function ChooseFirm({
                     <span className={cn('block truncate text-[12px]', QUIET)}>
                       {firm.domain ? `admin.${firm.domain}` : 'No domain yet'} ·{' '}
                       {getSeat(firm.id)?.title ??
-                        `${(playersPart(firm) * 100).toFixed(playersPart(firm) === 1 ? 0 : 1)}% yours`}
+                        (parentFor(firm)
+                          ? `Belongs to ${parentFor(firm)!.name}`
+                          : `${(ownersPart(firm) * 100).toFixed(ownersPart(firm) === 1 ? 0 : 1)}% yours`)}
                     </span>
                   </span>
                   <ChevronRight size={16} className={QUIET} />

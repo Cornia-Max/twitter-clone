@@ -14,6 +14,7 @@ import { communityServers } from './facts';
 import { startGrants } from './grants';
 import { startHandsRoom } from './hands';
 import { startFanRoom } from './fans';
+import { startGatherings } from './gatherings';
 import { startHouse } from './house';
 import { memberCount } from './servers';
 import { account, live, lockedOut, SERVICE, talk } from './state';
@@ -48,6 +49,7 @@ export function startDiscord(): Unsubscribe[] {
     ...startGrants(),
     ...startHandsRoom(),
     ...startHouse(),
+    ...startGatherings(),
     startFanRoom(),
     bus.on('account.restricted', ({ service }) => {
       if (service === SERVICE && lockedOut()) leaveVoice();

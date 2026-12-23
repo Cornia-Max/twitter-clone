@@ -146,5 +146,7 @@ const WORDS = 'Harbor Linen Copper Meadow Falcon Granite Juniper Lantern Marble 
 );
 function firstPassword(): string {
   const random = crypto.getRandomValues(new Uint32Array(3));
-  return `${WORDS[random[0] % WORDS.length]}-${WORDS[random[1] % WORDS.length]}-${1000 + (random[2] % 9000)}`;
+  const one = WORDS[random[0] % WORDS.length];
+  const rest = WORDS.filter((word) => word !== one);
+  return `${one}-${rest[random[1] % rest.length]}-${1000 + (random[2] % 9000)}`;
 }

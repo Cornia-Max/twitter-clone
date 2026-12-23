@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useNow, MINUTE } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
-import { openApp } from '@/os/api';
+import { openApp, useOnScreen } from '@/os/api';
 import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
 import { flat } from '../engine/markup';
@@ -101,9 +101,10 @@ function useOpen(ws: Workspace, channelId: Id, thread: Id | undefined, count: nu
       });
     };
   }, [ws.id, channelId, thread]);
+  const onScreen = useOnScreen('slack');
   useEffect(() => {
-    if (document.visibilityState === 'visible') markRead(channelId);
-  }, [channelId, count]);
+    if (onScreen && document.visibilityState === 'visible') markRead(channelId);
+  }, [channelId, count, onScreen]);
 }
 
 export function Trouble({ channelId }: { channelId: Id }): React.JSX.Element | null {

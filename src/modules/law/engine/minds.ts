@@ -63,7 +63,7 @@ export function recordOf(file: LegalCase, options: { for?: Side | 'judge'; room?
   const missed = file.deadlines.filter(({ missedAt }) => missedAt);
   return [
     `Case: ${file.title}${file.docket ? `, ${file.docket}` : ''}, ${courtTitle(court)}, ${court.country}; stage: ${file.stage}`,
-    `Claimant: ${file.plaintiff.name}${file.plaintiff.counsel ? ` (counsel ${file.plaintiff.counsel.lawyer}, ${file.plaintiff.counsel.firm})` : ' (without a lawyer)'}. Defendant: ${file.defendant.name}${file.defendant.counsel ? ` (counsel ${file.defendant.counsel.lawyer}, ${file.defendant.counsel.firm})` : ' (without a lawyer)'}.`,
+    `${file.kind === 'criminal' ? 'Prosecution' : 'Claimant'}: ${file.plaintiff.name}${file.plaintiff.counsel ? ` (counsel ${file.plaintiff.counsel.lawyer}, ${file.plaintiff.counsel.firm})` : ' (without a lawyer)'}. ${file.kind === 'criminal' ? 'Accused' : 'Defendant'}: ${file.defendant.name}${file.defendant.counsel ? ` (counsel ${file.defendant.counsel.lawyer}, ${file.defendant.counsel.firm})` : ' (without a lawyer)'}.`,
     isAuthority(file)
       ? `Subject: ${file.cause}. The law allows a fine of up to ${usd(file.demandCents)}.\nWhat led to the file: ${file.facts}`
       : `Cause: ${file.cause}. Demanded: ${usd(file.demandCents)}${file.relief ? `; also: ${file.relief}` : ''}\nWhat happened, as the claim describes it: ${file.facts}`,

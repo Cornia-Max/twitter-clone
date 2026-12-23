@@ -19,6 +19,7 @@ import { tryService } from '@/kernel/services';
 import { localTime, orgOf } from '@/world/orgs';
 import { usd } from '@/world/money';
 import { gaveBefore, noticeWallets, openPayRoom, pay } from '@/world/pay';
+import { heldUp } from '@/world/levers';
 import { getPlayer, playerName } from '@/world/player';
 import { inventedSite } from '@/world/sites';
 import { departmentOf, domainOf, nameOf, sameMailbox, showAddress } from './addresses';
@@ -31,7 +32,7 @@ import { describeReader, meetReader, readerAt, senderOf, zoneOfActor } from './r
 import { accountAt, isAutomatic, receive } from './receive';
 import { reportedBy } from './reports';
 import { addressesOf, APPEALS, gmail, googleAccounts, prefsOf } from './state';
-import { whoIsAt } from './who';
+import { organisationAt, whoIsAt } from './who';
 import { whoIsThere } from '@/world/newcomer';
 import type { DeskAction } from '@/world/desks';
 import type { Agreement } from '@/contracts/agreements';
@@ -94,7 +95,8 @@ function onSent(sent: Email): void {
   for (const { email } of recipientsOf(item)) {
     const claimed = mailHandlerFor(email);
     if (claimed) claimed(item);
-    else open.push(email);
+    // Whoever writes that they want to buy the company writes to its owners, whichever mailbox it lands in.
+    else if (!tryService('market')?.offerByMail?.(item, email)) open.push(email);
   }
   if (open.length)
     schedule('gmail.deliver', { mailId: item.id, addresses: open, attempt: 0 }, { in: 2 * SECOND });
@@ -137,6 +139,14 @@ onTask('gmail.deliver', async ({ mailId, addresses, attempt }, task) => {
       ?.actorId;
 
   for (const address of addresses) {
+    // Google holds back what this sender writes, see src/world/levers.
+    const held = /@(gmail|googlemail)\.com$/i.test(address)
+      ? heldUp('mail', domainOf(item.from.email), task.at)
+      : undefined;
+    if (held?.mode === 'bounce') {
+      bounce(item, address, 'blocked', Math.max(task.at, item.at) + SECOND);
+      continue;
+    }
     const who = await whoIsAt(address, writer(address));
     if (who.kind === 'self') {
       const account = accountAt(address);
@@ -155,11 +165,25 @@ onTask('gmail.deliver', async ({ mailId, addresses, attempt }, task) => {
         });
     } else if (who.kind === 'bounce') bounce(item, address, who.reason, Math.max(task.at, item.at) + SECOND);
     else if (who.kind === 'unknown') later.push(address);
-    else if (who.kind === 'desk') readers.push({ address });
+    // An offer for a company nobody here had heard of: who that is comes first, then it goes to the owners too.
+    else if (
+      !held &&
+      (who.kind === 'desk' || (who.kind === 'actor' && who.actor.kind === 'org')) &&
+      tryService('market')?.readsAsOffer?.(item, address)
+    ) {
+      const domain = domainOf(address);
+      const met = await tryService('agency')
+        ?.meet(domain)
+        .catch(() => null);
+      if (!met) organisationAt(domain);
+      if (!tryService('market')?.offerByMail?.(item, address))
+        readers.push({ address, actorId: who.kind === 'actor' ? who.actor.id : undefined });
+    } else if (who.kind === 'desk') readers.push({ address });
     // Without SPF and DKIM most servers put a mail among the spam, where nobody reads it.
     else if (
       who.kind === 'actor' &&
-      (tryService('web')?.mailTrusted?.(item.from.email) !== false || hash(`${item.id}:${address}`) % 5 === 0)
+      ((!held && tryService('web')?.mailTrusted?.(item.from.email) !== false) ||
+        hash(`${item.id}:${address}`) % 5 === 0)
     )
       readers.push({ address, actorId: who.actor.id });
   }
@@ -317,7 +341,7 @@ async function situationFor(item: Email, address: string, sender: string, actor?
       !answered &&
       `This is mail number ${sent} from the player in three weeks and none was answered.`,
     theirs.length > 0 &&
-      'The whole thread is open in front of them: who sells and who pays, what was asked, and what the player has answered since.',
+      `The whole thread is open in front of them: who sells and who pays, what was asked, and what the player has answered since. What was written under ${sender} is ${sender}'s own offer, price, paper and promise; what the player wrote is the player's. Nobody thanks the other side for what they sent themselves.`,
     theirs.length > 1 &&
       `They sit down to this matter for the ${ordinal(theirs.length + 1)} time since ${new Date(Math.min(...theirs.map(({ at }) => at))).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}, ${got ? `and the player has paid them ${usd(got)}` : 'so far for nothing'}. What they said they would do once they have what they asked for stands in their mails above, and the player holds them to it.`,
     actor && onTheirDesk(item.threadId, actor.id),
@@ -426,7 +450,8 @@ const pestering = (item: Email, address: string): boolean => {
 function goOn({ actorId, ref, happened }: { actorId: Id; ref: Id; happened: string }): void {
   const thread = mail
     .get()
-    .items.filter((m) => m.threadId === ref)
+    // An answer the player has begun and not sent is known to nobody but them.
+    .items.filter((m) => m.threadId === ref && m.folder !== 'drafts' && !m.sendAt)
     .sort((a, b) => b.at - a.at);
   const theirs = thread.find((m) => m.actorId === actorId && !isSent(m))?.from.email;
   const last = thread.find(isSent) ?? thread[0];

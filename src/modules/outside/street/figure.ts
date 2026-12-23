@@ -14,10 +14,11 @@ export interface Walker {
 }
 
 /** A passer-by whom nobody has met yet. */
-export function strangerLook(seed: string): Look {
+export function strangerLook(seed: string, country?: string): Look {
   const r = rng(`passer:${seed}`);
   return {
     seed,
+    country,
     presents: r.pick(['feminine', 'masculine']),
     age: r.weighted([
       { item: 'young', weight: 4 },

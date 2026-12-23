@@ -11,7 +11,7 @@ import { frame, parts, withParts } from './kit';
 import { CRYPTO } from './kit/data';
 import { emptyPromises } from './promises';
 import { applyChanges, readReply } from './protocol';
-import { sentences } from './writing';
+import { readable, sentences } from './writing';
 
 vi.mock('../builder/packages', async (original) => ({
   ...(await original<object>()),
@@ -79,6 +79,10 @@ describe('what v0 answers', () => {
       text: 'a\n    <p>$& Bye</p>\nb'
     });
     expect(applyChanges(file, [{ from: 'nowhere', to: '' }])).toEqual({ missing: 'nowhere' });
+    const once = applyChanges("import { a } from './names'", [
+      { from: "from './names'", to: "from './name.ts'" }
+    ]) as { text: string };
+    expect(applyChanges(once.text, [{ from: "from './names'", to: "from './name.ts'" }])).toEqual(once);
   });
 });
 
@@ -92,6 +96,14 @@ describe('what the pages say', () => {
       'Create your API key in the dashboard.',
       '14-day free trial for every team.'
     ]);
+  });
+
+  it('never shows visitors an escape instead of an apostrophe', () => {
+    const code = "const a = 'it\\u2019s';\n<p>\n  This month\\u2019s \\u0027books\\u0027\n</p>";
+    expect(readable('/app/page.tsx', code)).toBe(
+      "const a = 'it\\u2019s';\n<p>\n  This month\u2019s \\u0027books\\u0027\n</p>"
+    );
+    expect(readable('/lib/a.ts', code)).toBe(code);
   });
 
   it('has to be true of what the site can do', () => {
@@ -109,6 +121,14 @@ describe('what the pages say', () => {
     expect(
       emptyPromises(new Map([['/app/page.tsx', '<p>Cancel or change your plan any time.</p>']]), kits)
     ).toEqual([]);
+    const loose = new Map([
+      ['/app/page.tsx', '<a href="/sign-up">Start free</a><p>The price is set in lib/plans.json.</p>'],
+      ['/lib/plans.json', plans('')]
+    ]);
+    expect(emptyPromises(loose, kits)).toEqual([
+      expect.stringContaining('note for the owner'),
+      expect.stringContaining('costs money from the first day')
+    ]);
   });
 });
 
@@ -152,7 +172,10 @@ describe('the ready parts', () => {
   });
 
   it('sell things that are sent, next to plans or alone', async () => {
-    for (const wanted of [['shop'], ['shop', 'billing']]) {
+    for (const wanted of [
+      ['shop', 'inbox'],
+      ['shop', 'billing']
+    ]) {
       const own = withParts(wanted);
       const tree = { ...files, ...parts(own, 'ada@example.com') };
       if (!own.includes('billing'))
@@ -166,8 +189,46 @@ describe('the ready parts', () => {
         } as never,
         new BuildLog()
       );
-      expect(manifest.functions.map(({ route }) => route)).toContain('/api/shop/[action]');
+      const routes = manifest.functions.map(({ route }) => route);
+      expect(routes).toContain('/api/shop/[action]');
+      expect(routes.includes('/api/inbox')).toBe(wanted.includes('inbox'));
     }
+  });
+
+  it('bring to the owner what visitors write into a form', async () => {
+    const own = withParts(['inbox']);
+    expect(own).toEqual(['database', 'mail', 'inbox']);
+    const code = stripTypeScriptTypes(
+      parts(own, 'theo@example.com')['/lib/inbox.ts'].replace(/^import .*$/gm, '')
+    );
+    const given = `const { newId, query, sendMail, ownerEmail, site } = globalThis.inboxTest;\n`;
+    const kept: unknown[][] = [];
+    const letters: { to: string; subject: string; text: string }[] = [];
+    vi.stubGlobal('inboxTest', {
+      newId: () => 'm1',
+      query: (_sql: string, args: unknown[]) => Promise.resolve(void kept.push(args)),
+      sendMail: (letter: (typeof letters)[0]) => (letters.push(letter), Promise.reject(new Error('down'))),
+      ownerEmail: 'theo@example.com',
+      site: { name: 'Marsh Piano Tuning' }
+    });
+    const { receive } = (await import(
+      /* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(given + code).toString('base64')}`
+    )) as { receive(form: Record<string, unknown>): Promise<string | undefined> };
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await receive({ about: 'Appointment', name: 'Ann', email: 'ann' })).toMatch(/email/);
+    expect(await receive({ email: 'ann@example.org' })).toMatch(/few words/);
+    expect(kept).toHaveLength(0);
+    // A letter that cannot be sent does not lose the message.
+    expect(
+      await receive({ about: 'Appointment', name: 'Ann', email: 'ann@example.org', preferredDays: 'Mondays' })
+    ).toBeUndefined();
+    expect(kept).toHaveLength(1);
+    expect(letters).toMatchObject([{ to: 'theo@example.com', subject: 'Appointment: Ann' }]);
+    expect(letters[0].text).toContain('Preferred Days: Mondays');
+
+    const alone = `import { query } from '@/lib/db'; export async function POST(r) { const { email } = await r.json(); await query('INSERT INTO asks (email) VALUES (?)', [email]); }`;
+    const route = new Map([['/app/api/asks/route.ts', alone]]);
+    expect(emptyPromises(route, ['database'])).toEqual([expect.stringContaining('never gets to see it')]);
   });
 
   it('hash the way everybody else does', async () => {

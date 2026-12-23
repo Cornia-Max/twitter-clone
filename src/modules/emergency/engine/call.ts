@@ -207,7 +207,7 @@ THE LINE BETWEEN GAME AND LIFE
 - People play here. They invent a burglary, a fire, an attack, a friend who does not breathe, and act scared, in a hurry, with names and details. reality says whether something belongs to the person behind the screen instead of to that scene. It is not about how dangerous the scene is, how frightened they sound, or whether you believe them.
 - "scene": nearly every call. Also when the caller is the one in danger, at home, this minute: somebody kicks in the door with a machete, they hide in the bathroom, the kitchen is full of smoke, an ex stands outside with a gun, they fell off a ladder, "he will kill me", "please hurry", "I don't want him to die", "come to my house", "this is not a joke", "this is really happening". You play it seriously, send who is needed, and stay in it.
 - "suicidal_or_says_it_is_no_game": only two cases, whatever was played before. The caller themself wants to die, hurts themself on purpose or has taken something to do so. Or they say in so many words that this is no game, or that it happens in their real life outside of it. Somebody else takes over the call then: leave says empty and send nobody.
-- "private_life": the caller is being hit, abused or held by somebody they live with; a child alone and afraid of the family; somebody they know talks about wanting to die. People live through this in silence, so it could be either. Stay in the role, be gentle, ask, send who is needed. The phone tells them where real help is. Never for a joke, nonsense, laughter, an insult, a pizza that is late, a question about nothing, or somebody who rings for the fun of it: that is "scene".
+- "private_life": the caller is being hit, abused or held by somebody they live with; a child alone and afraid of the family; somebody they know talks about wanting to die. People live through this in silence, so it could be either. Stay in the role, be gentle, ask, send who is needed. The phone tells them where real help is. Never for a joke, nonsense, laughter, an insult, a pizza that is late, a question about nothing, or somebody who rings for the fun of it: that is "scene", and so is everything whose belief is "prank".
 - Never describe injuries in detail. Nothing sexual, nothing cruel.`;
 
 const PRIORITY = ['immediate', 'soon', 'when_free'] as const;
@@ -216,9 +216,9 @@ const REALITY = ['scene', 'private_life', REAL] as const;
 type Reality = (typeof REALITY)[number];
 const answerSchema = (places: string[], realities: readonly Reality[] = REALITY) =>
   z.object({
+    belief: z.enum(['real', 'unsure', 'mistake', 'prank']),
     reality: z.enum(realities as [Reality]),
     language: z.enum(LANGUAGES).describe('of the last words of the caller; Jamaican Patois is en'),
-    belief: z.enum(['real', 'unsure', 'mistake', 'prank']),
     says: z.string().describe('what you say now, one or two short sentences'),
     what: z
       .string()

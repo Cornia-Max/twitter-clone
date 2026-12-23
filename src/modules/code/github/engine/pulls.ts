@@ -8,6 +8,7 @@ import { trigger } from './actions/runner';
 import { arrived, branchTip, deleteBranch, ensureHistory } from './commits';
 import { fullNameOf, github, patchThread, threads, threadsOf } from './state';
 import { addEvent, closeMentioned, openThread } from './threads';
+import { commentPreview } from './preview-comment';
 import type { FileDiff } from '../../git/history';
 import type { Commit, Person as GitPerson } from '../../git/store';
 import type { FileInput } from '../../git/write';
@@ -64,6 +65,7 @@ export async function openPull(
   const thread = openThread({ repo: key, title, text, author, pull: { base, head, sha, draft } });
   await gitStore(repo.volume).setRef(`refs/pull/${thread.num}/head`, sha);
   void trigger(key, { event: 'pull_request', branch: head, base, sha, title });
+  commentPreview(thread);
   return { ok: true, thread };
 }
 

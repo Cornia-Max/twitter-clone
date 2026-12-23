@@ -3,7 +3,7 @@ import { witnessed } from '@/world/hands';
 import { getHub, peekReal } from '../data/client';
 import { apiOf, time } from '../data/api';
 import { canWrite, verify } from './tokens';
-import { accountNamed, asPerson, LOCKED, lockOf, me, myOrgs, owns } from './me';
+import { accountNamed, asPerson, LOCKED, lockOf, me, myOrgs, namespaces, owns } from './me';
 import {
   createBranch,
   createTag,
@@ -28,6 +28,7 @@ import {
   setVisibility,
   toHubRepo
 } from './repos';
+import { adopt } from './adopt';
 import { gradio } from './running';
 import { lookUpAs } from './endpoints/kinds';
 import { providersFor } from './endpoints/router';
@@ -40,7 +41,7 @@ import { awaitAnswer, merge } from './community';
 import { addEvent, asDiscussion, openThread, setStatus } from './threads';
 import { threadsOf } from './dossier';
 import type { HubDone, HubFile, HubRepo, HubRevision, HubService, RepoType } from '@/contracts/hub';
-import type { RepoRecord, Thread } from './types';
+import type { RepoKey, RepoRecord, Thread } from './types';
 import type { ApiDiscussionPage, RepoInfo, TreeEntry } from '../data/api';
 import type { Eyes } from './changes';
 
@@ -164,18 +165,46 @@ const threadsAt = (id: string, type: RepoType): Thread[] =>
   threadsOf(findRepo(type, id)?.key ?? realKey(type, id));
 const NO_THREAD = { ok: false as const, error: '404 No discussion with this number exists in this world.' };
 
-/** A repo this account may change. */
-function ownRepo(
+/** A repo this account may change, one of this world or a real one of a company the player runs. */
+function ownKey(
   id: string,
   type: RepoType,
   account: ReturnType<typeof me>
-): RepoRecord | { ok: false; error: string } {
+): { key: RepoKey; repo?: RepoRecord } | { ok: false; error: string } {
   const repo = findRepo(type, id);
-  if (!repo || !canSee(repo, account)) return { ok: false, error: '404 Repository not found' };
-  return owns(repo.owner, account)
-    ? repo
-    : { ok: false, error: `403 You don't have write access to ${repo.id}.` };
+  if (repo && canSee(repo, account))
+    return owns(repo.owner, account)
+      ? { key: repo.key, repo }
+      : { ok: false, error: `403 You don't have write access to ${repo.id}.` };
+  const change = changeOf(type, id);
+  if (!repo && id.includes('/') && !change?.deletedAt && owns(id.split('/')[0], account))
+    return { key: realKey(type, id) };
+  return { ok: false, error: '404 Repository not found' };
 }
+/** Branches and tags: only a repo of this world has a history of its own to hang them on. */
+function ownRepo(id: string, type: RepoType, account: ReturnType<typeof me>): RepoRecord | HubNo {
+  const mine = ownKey(id, type, account);
+  if ('error' in mine) return mine;
+  return (
+    mine.repo ?? {
+      ok: false,
+      error: `400 ${realName(mine.key)} comes from the real Hugging Face: its branches and tags stay as they are there. A commit to main works.`
+    }
+  );
+}
+/** A thread by its number. One of the real Hub goes on here once whoever runs the place touches it. */
+async function threadAt(
+  id: string,
+  type: RepoType,
+  num: number,
+  account: ReturnType<typeof me>
+): Promise<Thread | null> {
+  const known = threadsAt(id, type).find((entry) => entry.num === num);
+  if (known) return known;
+  const mine = ownKey(id, type, account);
+  return 'error' in mine || mine.repo ? null : adopt(mine.key, num);
+}
+type HubNo = { ok: false; error: string };
 
 function proposed(repo: RepoRecord, thread: Thread): HubRevision {
   const texts = Object.fromEntries((thread.patch ?? []).map(({ path, after }) => [path, after]));
@@ -198,7 +227,12 @@ function proposed(repo: RepoRecord, thread: Thread): HubRevision {
 const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   whoami: () => {
     const account = who();
-    return account && { username: account.username, orgs: myOrgs(account).map(({ name }) => name) };
+    return (
+      account && {
+        username: account.username,
+        orgs: [...new Set([...myOrgs(account).map(({ name }) => name), ...namespaces(account).slice(1)])]
+      }
+    );
   },
   verifyToken: (token) => {
     const found = verify(token);
@@ -352,19 +386,20 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
     return 'error' in mine ? mine : deleteTag(mine.key, name);
   },
   updateRepo: ({ repoId, type, private: hidden, gated }) => {
-    const mine = ownRepo(repoId, type, who());
+    const mine = ownKey(repoId, type, who());
     if ('error' in mine) return mine;
     if (gated !== undefined) setGated(mine.key, gated);
-    return hidden === undefined || hidden === mine.private ? { ok: true } : setVisibility(mine.key, hidden);
+    const now = mine.repo ? mine.repo.private : !!changeOf(type, repoId)?.private;
+    return hidden === undefined || hidden === now ? { ok: true } : setVisibility(mine.key, hidden);
   },
   moveRepo: ({ from, to, type }) => {
-    const mine = ownRepo(from, type, who());
+    const mine = ownKey(from, type, who());
     if ('error' in mine) return mine;
     const moved = moveRepo(mine.key, to, who());
     return moved.ok ? { ok: true } : moved;
   },
   deleteRepo: ({ repoId, type }) => {
-    const mine = ownRepo(repoId, type, who());
+    const mine = ownKey(repoId, type, who());
     if ('error' in mine) return mine;
     deleteRepo(mine.key);
     return { ok: true };
@@ -386,8 +421,8 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
     awaitAnswer(thread.id);
     return { ok: true, num: thread.num };
   },
-  comment: ({ repoId, type, num, text }) => {
-    const thread = threadsAt(repoId, type).find((entry) => entry.num === num);
+  comment: async ({ repoId, type, num, text }) => {
+    const thread = await threadAt(repoId, type, num, who());
     if (!thread) return NO_THREAD;
     if (thread.locked) return { ok: false, error: '403 This discussion is locked.' };
     if (lockOf(who())) return { ok: false, error: LOCKED };
@@ -396,7 +431,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
     return { ok: true };
   },
   settle: async ({ repoId, type, num, to, text }) => {
-    const thread = threadsAt(repoId, type).find((entry) => entry.num === num);
+    const thread = await threadAt(repoId, type, num, who());
     if (!thread) return NO_THREAD;
     const by = asPerson(who());
     if (!owns(repoId.split('/')[0], who()) && (to === 'merged' || thread.author.name !== by.name))
@@ -533,12 +568,8 @@ function hubWith(token: string | null, volume?: string): HubService {
         );
       return opened;
     },
-    comment: (input) =>
-      allowed(
-        guarded(() => service.comment!(input)),
-        `wrote in discussion #${input.num} of`,
-        input
-      ),
+    comment: async (input) =>
+      allowed(await guarded(() => service.comment!(input)), `wrote in discussion #${input.num} of`, input),
     settle: async (input) =>
       allowed(
         await guarded(() => service.settle!(input)),

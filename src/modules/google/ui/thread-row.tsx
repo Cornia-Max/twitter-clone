@@ -379,7 +379,7 @@ export const ThreadRow = memo(function ThreadRow(props: RowProps): React.JSX.Ele
   const look = action === 'none' ? null : SWIPES[action];
   const Icon = action === 'read' && !thread.unread ? Mail : action === 'read' ? MailOpen : look?.icon;
   return (
-    <div className='relative overflow-hidden rounded-[4px] first:rounded-t-[20px] last:rounded-b-[20px]'>
+    <div className='relative shrink-0 overflow-hidden rounded-[4px] first:rounded-t-[20px] last:rounded-b-[20px]'>
       {dx !== 0 && look && Icon && (
         <div
           className={cn('absolute inset-0 flex items-center px-7 text-white', dx < 0 && 'justify-end')}

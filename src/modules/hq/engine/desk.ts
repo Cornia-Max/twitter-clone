@@ -11,11 +11,13 @@ import { MEETING, sitsIn } from '@/world/autopilot/calls';
 import { worldBrief } from '@/world/brief';
 import { enact } from '@/world/deeds';
 import { recall } from '@/world/journal';
+import { zoneOfSeat } from '@/world/offices';
 import { localTime } from '@/world/orgs';
-import { getPlayer, playerName } from '@/world/player';
+import { byTheirNameIn, getPlayer, playerName } from '@/world/player';
 import { callKind, ringPlayer } from '@/world/ringing';
 import { activeSeat, editSeat } from '@/world/seats';
 import { secretOfHouse } from '@/world/story/door';
+import { zoneOfPlace } from '@/world/zones';
 import { numbersLine } from './books';
 import { isTooClose, join } from './opening';
 import { insideOf, later, personLine, writeToOwner } from './talk';
@@ -140,18 +142,24 @@ const DESK = `Somebody runs an organisation, often only since today. You are its
 decisions: things that wait for a yes, a no or another idea. Real ones for this organisation on this day: something that breaks, a deal somebody wants an answer to, two heads who disagree, a person who threatens to leave, a customer or a public body with a deadline, something stupid that somebody promised, something good that needs courage. Different fields, different people, no two about the same matter, none that has an obvious answer. Never about training a model or measuring one.
 text: what that person writes, in their own voice: what it is about, what they would do, why somebody else in the house sees it differently, by when they need to know. Two to five sentences. The one who writes is always "I" and never talks about themselves by name; others are called by first name. Hardly ever is it about something that is to be written down, signed or released by somebody: such things they settle among themselves. Names and numbers in it are invented and fit the organisation.
 otherwise: what happens by itself when no answer comes, one factual sentence with the names in it: somebody decides alone, a chance is gone, a problem gets out.
-calendar: who comes by or calls, in working hours of the place, only with people from the list. opens: what they say when it begins, one to three sentences, in their voice. A first day has the round of heads, the staff, somebody from outside who wants to be first.`;
+calendar: who comes by or calls, in working hours of the place, only with people from the list. opens: what they say when it begins, one to three sentences, in their voice, without saying who they are: their name stands above it. A first day has the round of heads, the staff, somebody from outside who wants to be first.`;
 
-/** The same moment when somebody is at the office then, else the next working morning at nine. */
-export function duringTheDay(at: Ms, zone: string): Ms {
-  let day = at;
-  for (let i = 0; i < 5; i++) {
-    const { hour, weekday } = localTime(zone, day);
-    const free = weekday === 0 || weekday === 6;
-    if (!free && hour >= 8.5 && hour < 18) return day;
-    day += (!free && hour < 8.5 ? 9 - hour : 33 - hour) * HOUR;
+const HALF = 30 * MINUTE;
+const works = (at: Ms, zone: string): boolean => {
+  const { hour, weekday } = localTime(zone, at);
+  return weekday !== 0 && weekday !== 6 && hour >= 9 && hour < 18;
+};
+/**
+ * The same moment when it lies in working hours, else the next one that does: on the clock of the office, and on the
+ * clock of the head as well when the two are not on opposite sides of the world.
+ */
+export function duringTheDay(at: Ms, office: string, head = office): Ms {
+  for (const zones of [[office, head], [office]]) {
+    if (zones.every((zone) => works(at, zone))) return at;
+    for (let next = Math.ceil(at / HALF) * HALF; next < at + 5 * DAY; next += HALF)
+      if (zones.every((zone) => works(next, zone))) return next;
   }
-  return day;
+  return at;
 }
 
 export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = 'react'): Promise<void> {
@@ -163,59 +171,62 @@ export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = '
   const refs = team.map((_, i) => `s${i + 1}`);
   const first = !seat.decisions.length;
   const zone = getPlayer()?.home.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const office = zoneOfSeat(firmId) ?? zoneOfPlace(getActor(firmId)?.location) ?? zone;
   const who = z.enum(refs as [string, ...string[]]);
-  const answer = await brain.json({
-    task: 'seat.day',
-    lane,
-    system: DESK,
-    maxTokens: 4000,
-    prompt: [
-      worldBrief({ news: 5 }),
-      `<company>\n${insideOf(firm)}\nProducts: ${firm.about.products.map((p) => `${p.name}: ${p.what}`).join('; ')}\n</company>`,
-      `<staff>\n${team.map((p, i) => `${refs[i]}: ${personLine(p)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`).join('\n')}\n</staff>`,
-      `<happened>\n${recall({ actorId: firmId, about: firm.name, limit: 8 }).join('\n')}\n</happened>`,
-      secretOfHouse(
-        getActor(firmId),
-        seat.decisions
-          .slice(0, 30)
-          .map((d) => `${d.title} ${d.text}`)
-          .join('\n')
-      ),
-      !first &&
-        `<was_on_the_desk_already>\n${seat.decisions
-          .slice(0, 12)
-          .map(({ title }) => title)
-          .join('; ')}\n</was_on_the_desk_already>`,
-      `The board measures ${playerName()} by: ${seat.goals.join(' / ')}`,
-      `It is ${localTime(zone, at).text} where ${playerName()} is${getPlayer()?.home.city ? ` (${getPlayer()?.home.city})` : ''}. ${first ? 'It is their first day.' : `They have been here for ${Math.max(1, Math.round((at - seat.since) / DAY))} days.`}`,
-      first ? 'Four decisions, five appointments.' : 'Two or three decisions, up to two appointments.'
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    schema: z.object({
-      decisions: z.array(
-        z.object({
-          who,
-          title: z.string().describe('under 9 words'),
-          text: z.string(),
-          hours: z.number().describe('until it is too late, 3 to 72'),
-          otherwise: z.string()
-        })
-      ),
-      calendar: z.array(
-        z.object({
-          who,
-          title: z.string().describe('under 8 words'),
-          inMinutes: z.number().describe('from now, 15 to 1400'),
-          minutes: z.number(),
-          where: z.string(),
-          opens: z
-            .string()
-            .describe('word for word what they write to the head as it begins, never only the topic')
-        })
-      )
+  const answer = byTheirNameIn(
+    await brain.json({
+      task: 'seat.day',
+      lane,
+      system: DESK,
+      maxTokens: 4000,
+      prompt: [
+        worldBrief({ news: 5 }),
+        `<company>\n${insideOf(firm)}\nProducts: ${firm.about.products.map((p) => `${p.name}: ${p.what}`).join('; ')}\n</company>`,
+        `<staff>\n${team.map((p, i) => `${refs[i]}: ${personLine(p)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`).join('\n')}\n</staff>`,
+        `<happened>\n${recall({ actorId: firmId, about: firm.name, limit: 8 }).join('\n')}\n</happened>`,
+        secretOfHouse(
+          getActor(firmId),
+          seat.decisions
+            .slice(0, 30)
+            .map((d) => `${d.title} ${d.text}`)
+            .join('\n')
+        ),
+        !first &&
+          `<was_on_the_desk_already>\n${seat.decisions
+            .slice(0, 12)
+            .map(({ title }) => title)
+            .join('; ')}\n</was_on_the_desk_already>`,
+        `The board measures ${playerName()} by: ${seat.goals.join(' / ')}`,
+        `It is ${localTime(zone, at).text} where ${playerName()} is${getPlayer()?.home.city ? ` (${getPlayer()?.home.city})` : ''}. ${first ? 'It is their first day.' : `They have been here for ${Math.max(1, Math.round((at - seat.since) / DAY))} days.`}`,
+        first ? 'Four decisions, five appointments.' : 'Two or three decisions, up to two appointments.'
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      schema: z.object({
+        decisions: z.array(
+          z.object({
+            who,
+            title: z.string().describe('under 9 words'),
+            text: z.string(),
+            hours: z.number().describe('until it is too late, 3 to 72'),
+            otherwise: z.string()
+          })
+        ),
+        calendar: z.array(
+          z.object({
+            who,
+            title: z.string().describe('under 8 words'),
+            inMinutes: z.number().describe('from now, 15 to 1400'),
+            minutes: z.number(),
+            where: z.string(),
+            opens: z
+              .string()
+              .describe('word for word what they write to the head as it begins, never only the topic')
+          })
+        )
+      })
     })
-  });
+  );
   for (const d of answer.decisions.slice(0, 5)) {
     const by = team[refs.indexOf(d.who)];
     if (by && d.text.trim()) bring(firm, by, d, at);
@@ -226,7 +237,7 @@ export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = '
     if (!guest || !c.opens.trim()) continue;
     // Whoever takes over in the evening has the round of heads on the next morning, one after the other.
     const wanted = Math.max(free, at + clamp(c.inMinutes, 10, 2 * 1440) * MINUTE);
-    const startAt = Math.ceil(duringTheDay(wanted, zone) / (5 * MINUTE)) * 5 * MINUTE;
+    const startAt = Math.ceil(duringTheDay(wanted, office, zone) / (5 * MINUTE)) * 5 * MINUTE;
     const endAt = startAt + clamp(c.minutes, 10, 180) * MINUTE;
     free = endAt + 15 * MINUTE;
     const id = newId('appt');

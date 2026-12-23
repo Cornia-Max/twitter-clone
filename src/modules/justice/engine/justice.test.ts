@@ -3,10 +3,12 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { cancelTask, pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { provide, service } from '@/kernel/services';
+import { heldBy } from '@/kernel/time';
 import { startLaw } from '@/modules/law/engine';
 import { hearingOutcomes } from '@/modules/law/engine/hearing';
+import { settlePayment } from '@/modules/law/engine/judgment';
 import { law } from '@/modules/law/engine/state';
-import { mail } from '@/world/comms';
+import { mail, mailHandlerFor, sendEmail } from '@/world/comms';
 import { accountsState } from '@/world/accounts';
 import { player } from '@/world/player';
 import { startJustice } from '.';
@@ -47,6 +49,8 @@ let stops: (() => void)[] = [];
 const takeAlong = vi.fn();
 let count = 0;
 
+/** Set while a car takes the player somewhere. */
+let travellingTo: Place | undefined;
 async function until(at: number): Promise<void> {
   if (at > clock.now()) clock.advance(at - clock.now() + 1);
   for (let i = 0; i < 6; i++) {
@@ -61,7 +65,7 @@ const add = (input: Omit<Visit, 'id' | 'status'>): Visit => {
 };
 const outside = {
   home: () => home,
-  whereabouts: () => ({ place, since: 0 }),
+  whereabouts: () => ({ place, since: 0, ...(travellingTo && { travellingTo }) }),
   visits: () => visits,
   arrive: add,
   arrange: add,
@@ -253,9 +257,8 @@ describe('from the arrest to the decision', () => {
     expect(say(day, { turns: 0, said: 0 })?.text).toMatch(/assign_duty_counsel/);
     const reasons =
       'Four calls in one day are proven by the log of the control room, and the accused did not deny them.';
-    expect(await take(day, 'decide_fine', { amount: 300, text: reasons })).toMatch(
-      /^NO: the accused has not been heard/
-    );
+    // Not on offer yet, so that nobody hears a sentence that does not count.
+    await expect(take(day, 'decide_fine', { amount: 300, text: reasons })).rejects.toThrow(/no ability/);
     say(day, { turns: 6, said: 4 });
     expect(say(day, { turns: 6, said: 4 })?.stay).toBeTruthy();
     expect(await take(day, 'decide_fine', { amount: 9_000_000, text: reasons })).toMatch(/^NO: between/);
@@ -265,6 +268,11 @@ describe('from the arrest to the decision', () => {
     expect(after.deadlines.map(({ kind }) => kind)).toEqual(expect.arrayContaining(['payment', 'appeal']));
     expect(hearingOutcomes(day)).toEqual([]);
     expect(service('justice').file('police')[0]).toMatchObject({ kind: 'court' });
+    // Paying a fine is no confession: the way to the higher court stays open until its day has passed.
+    settlePayment(after.id, 30_000, 'Card');
+    const paid = service('law').cases()[0];
+    expect(paid.stage).toBe('judgment');
+    expect(paid.deadlines.some(({ kind, metAt }) => kind === 'appeal' && !metAt)).toBe(true);
   });
 
   it('decides without the player when the interview just ended', async () => {
@@ -307,6 +315,30 @@ describe('nothing hangs in the air', () => {
     visit.status = status;
     bus.emit('visit.ended', { visit: { ...visit }, summary });
   };
+
+  it('decides for good the second time, and nobody rings in court or in a cell', async () => {
+    const visit = book();
+    await take(visit, 'charge_and_hold', { amount: 0, text: 'Creating a public mischief' });
+    expect(service('justice').phoneAway?.()).toBe(true);
+    const id = service('law').cases()[0].id;
+    await until(clock.now() + 1);
+    await vi.waitFor(() => expect(last('law.hearing')).toBeTruthy());
+    directions.get('law.hearing')?.(last('law.hearing'), { turns: 3, said: 2 });
+    expect(await take(last('law.hearing'), 'adjourn', { amount: 14, text: 'A witness is missing.' })).toMatch(
+      /adjourned/
+    );
+    law.set((s) => {
+      const first = s.cases[id].entries.at(-1)!;
+      s.cases[id].entries.push({ ...first, id: 'held', kind: 'minutes', title: 'Criminal hearing held' });
+    });
+    await until(clock.now() + MINUTE);
+    await vi.waitFor(() =>
+      expect(visits.filter(({ kind }) => kind === 'law.hearing').length).toBeGreaterThan(1)
+    );
+    const again = last('law.hearing');
+    expect(directions.get('law.hearing')?.(again, { turns: 0, said: 0 })?.now).toMatch(/ends today/);
+    expect(await take(again, 'adjourn', { amount: 14, text: 'A report is missing.' })).toMatch(/^NO: it was/);
+  });
 
   it('gives a new day to somebody who was locked up when the case was called', async () => {
     const visit = book();
@@ -411,6 +443,29 @@ describe('nothing hangs in the air', () => {
     expect(again?.hearingAt).toBeGreaterThan(clock.now());
   });
 
+  it('takes an appeal that was posted in time, however slowly the clerk reads', async () => {
+    await charged();
+    const day = last('law.hearing');
+    directions.get('law.hearing')!(day, { turns: 8, said: 5 });
+    await take(day, 'decide_prison', { amount: 60, text: 'He says he will do it again tonight.' });
+    const { registry } = law.get().courts[theCase().courtId];
+    expect(mail.get().items.find(({ subject }) => /Judgment/.test(subject))).toMatchObject({
+      category: 'primary',
+      text: expect.stringContaining('by mail to this address')
+    });
+    let answer = (_: unknown): void => undefined;
+    json.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    sendEmail({ to: [{ name: 'Registry', email: registry }], subject: 'My case', text: 'I appeal.' });
+    mailHandlerFor(registry)!(mail.get().items.find((one) => one.folder === 'sent')!);
+    await until(pendingTasks('law.registry')[0].at);
+    // The player skips two months of prison while the clerk still thinks.
+    for (let i = 0; i < 40; i++) await until(clock.now() + DAY);
+    expect(theCase().stage).not.toBe('closed');
+    answer({ type: 'appeal', title: 'Notice of Appeal', ref: null, reply: 'It is entered.' });
+    await until(clock.now() + MINUTE);
+    expect(theCase().stage).toBe('appeal');
+    expect(theCase().deadlines.find(({ kind }) => kind === 'appeal')?.metAt).toBeDefined();
+  });
   it('opens the cell when a higher court quashes the conviction', async () => {
     await charged();
     const day = last('law.hearing');
@@ -420,6 +475,11 @@ describe('nothing hangs in the air', () => {
       text: 'It was the ninth time in one year, and nothing milder has made any difference so far.'
     });
     expect(service('justice').held()?.why).toMatch(/until/);
+    // The drive to the prison can be skipped by itself: the sentence does not stand in its way.
+    travellingTo = station;
+    expect(heldBy()).toBeNull();
+    travellingTo = undefined;
+    expect(heldBy()?.offer).toMatch(/get out/);
     const { submit } = await import('@/modules/law/engine/filing');
     const sent = submit(theCase().id, 'defendant', {
       type: 'appeal',

@@ -5,7 +5,7 @@ import { useHoldings } from '@/world/holdings';
 import { playerName } from '@/world/player';
 import { usd } from '@/world/money';
 import { timeAgo } from '@/ui/format';
-import { percent, priceOf, usePursuits } from '../../deals/state';
+import { onMarket, percent, priceOf, usePursuits } from '../../deals/state';
 import { HouseContext, houseStyle, Btn, Card } from '../deals/look';
 import { DealRoom, stageName } from '../deals/room';
 import { useTop } from '../deals/use-top';
@@ -27,7 +27,7 @@ export default function DealRooms({ path, navigate }: SurfaceProps): React.JSX.E
   const top = useTop<HTMLDivElement>(path);
   const [route, query = ''] = path.split('?');
   const [area = '', id = ''] = route.split('#')[0].split('/').filter(Boolean);
-  const deals = usePursuits().filter((p) => !p.listingId);
+  const deals = usePursuits().filter((p) => !onMarket(p));
   const deal = area === 'deals' ? deals.find((p) => p.id === id) : undefined;
   const active = !area || area === 'deals' ? '/' : `/${area}`;
   return (

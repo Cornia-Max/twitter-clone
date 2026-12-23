@@ -19,10 +19,10 @@ import { paperKey } from '../../deals/papers';
 import { accepted } from '../../deals/situation';
 import { booksOf, connectsPayments } from '../../deals/books';
 import { listings } from '../../deals/listings';
-import { purse } from '../../deals/buyer';
+import { boardAgreed, boardNeeded, purse } from '../../deals/buyer';
 import { bid } from '../../deals/rivals';
-import { isRunning, percent, priceOf } from '../../deals/state';
-import { acceptFinance, askForContract, payPrice, walkAway } from '../../deals/steps';
+import { isRunning, onMarket, percent, priceOf } from '../../deals/state';
+import { acceptFinance, askForContract, askOwnBoard, payPrice, walkAway } from '../../deals/steps';
 import { nudge, say } from '../../deals/talk';
 import { Area, Btn, Card, Chip, Fact, Field, Label, readMoney } from './look';
 import type { Pursuit } from '../../deals/state';
@@ -100,6 +100,7 @@ export function DealRoom({ deal: p, headline }: { deal: Pursuit; headline?: stri
           <div className='order-first'>
             <Next p={p} />
           </div>
+          <OwnBoard p={p} />
           <Books p={p} />
           <Findings p={p} />
           <Approvals p={p} />
@@ -181,7 +182,7 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
         title={
           p.share >= 0.999
             ? `${p.name} ${p.buyer ? `belongs to ${p.buyer.name}` : 'is yours'}`
-            : `You own ${percent(p.share)} of ${p.name}`
+            : `${p.buyer ? `${p.buyer.name} owns` : 'You own'} ${percent(p.share)} of ${p.name}`
         }
       >
         <p>The shares were transferred and the price was paid. The signed papers stay available below.</p>
@@ -195,7 +196,18 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
         <Btn onClick={() => openAgreement(unsignedNda.id)}>Review and sign</Btn>
       </Card>
     );
-  if (p.stage === 'opening')
+  const wrote = p.messages.some(({ from }) => from === 'them');
+  if (p.planned && p.stage !== 'tender')
+    return (
+      <Card title='Your board decides first'>
+        <p>
+          The offer to all shareholders costs {usd(p.board?.cents ?? p.bidCents ?? 0)}. That is above what you
+          may decide alone, and what is published binds. It goes out by itself as soon as the board has
+          agreed.
+        </p>
+      </Card>
+    );
+  if (p.stage === 'opening' && !wrote)
     return (
       <Card title='Waiting for an answer'>
         <p>
@@ -213,9 +225,32 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
         </p>
       </Card>
     );
-  if (p.stage === 'talks')
+  if (p.owes && p.funds !== 'asked')
     return (
-      <Card title={p.funds === 'asked' ? 'They want to see your money' : 'Make an offer'}>
+      <Card title='It is their turn'>
+        <p>
+          They want to come back to you by {date(p.owes.by)}. Until then nothing is expected of you. You can
+          still write, or name a new price.
+        </p>
+        <div className='mt-5 border-t border-(--d-line) pt-5'>
+          <Offer p={p} again />
+        </div>
+      </Card>
+    );
+  if (p.stage === 'talks' || p.stage === 'opening')
+    return (
+      <Card
+        title={
+          p.funds === 'asked'
+            ? 'They want to see your money'
+            : p.stage === 'opening'
+              ? 'They have written back'
+              : 'Make an offer'
+        }
+      >
+        {p.stage === 'opening' && p.funds !== 'asked' && (
+          <p className='mb-5'>Answer them in the conversation, or name your price here.</p>
+        )}
         {p.funds === 'asked' && (
           <div className='mb-5 border-b border-(--d-line) pb-5'>
             <p className='mb-4'>
@@ -334,6 +369,77 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
   return <Pay p={p} />;
 }
 
+/** Above what the head may decide alone the own board has a say, and before the signature it helps most. */
+function OwnBoard({ p }: { p: Pursuit }): React.JSX.Element | null {
+  const price = p.planned ? p.bidCents : priceOf(p);
+  const { board } = p;
+  const waits = board?.status === 'waiting';
+  const open = ['opening', 'talks', 'letter', 'diligence', 'signing'].includes(p.stage);
+  if (!p.buyer || (!board && (!price || !open || !boardNeeded(p, price)))) return null;
+  const agreed = !!board && boardAgreed(p, board.cents);
+  const limit = board?.limitCents ?? board?.cents ?? 0;
+  const again = open && !!price && !waits && (!board || !boardAgreed(p, price)) && boardNeeded(p, price);
+  return (
+    <Card
+      title={`The board of ${p.buyer.name}`}
+      aside={
+        board && (
+          <Chip tone={waits ? 'plain' : board.status === 'rejected' ? 'bad' : 'good'}>
+            {waits
+              ? `By ${date(board.dueAt)}`
+              : board.status === 'rejected'
+                ? 'Said no'
+                : limit === board.cents
+                  ? 'Agreed'
+                  : `Up to ${big(limit)}`}
+          </Chip>
+        )
+      }
+    >
+      {!board && (
+        <p>
+          {usd(price ?? 0)} is above what you may decide alone. Ask your board now and show the other side its
+          yes, or it votes after the contract is signed.
+        </p>
+      )}
+      {waits && (
+        <p>
+          It looks at {usd(board.cents)} for {percent(p.share)} of {p.name}, with your finance chief and your
+          lawyers.
+        </p>
+      )}
+      {board && !waits && (
+        <>
+          <blockquote className='border-l-2 border-(--d-accent) pl-4'>{board.statement}</blockquote>
+          {[
+            ['Finance chief', board.finance],
+            ['General counsel', board.legal]
+          ].map(
+            ([who, says]) =>
+              says && (
+                <p key={who} className='mt-4'>
+                  <b className='block text-(--d-ink)'>{who}</b>
+                  {says}
+                </p>
+              )
+          )}
+          <p className='mt-4 text-[13px] leading-5 text-(--d-muted)'>
+            {agreed && isRunning(p)
+              ? 'The other side sees that your board agrees, not how far it would go. '
+              : ''}
+            Asked about {usd(board.cents)}.
+          </p>
+        </>
+      )}
+      {again && (
+        <Btn tone={board ? 'line' : undefined} className='mt-4' onClick={() => askOwnBoard(p.id)}>
+          Ask your board about {big(price)}
+        </Btn>
+      )}
+    </Card>
+  );
+}
+
 /** Whoever owns a company gets into its console. */
 function Inside({ p }: { p: Pursuit }): React.JSX.Element | null {
   const held = holdings.use((s) => s.items);
@@ -360,7 +466,7 @@ function Offer({ p, again }: { p: Pursuit; again?: boolean }): React.JSX.Element
     say(
       p.id,
       `${text.trim() ? `${text.trim()}\n\n` : ''}My offer: ${usd(cents)} for ${percent(p.share)} of ${p.name}.`,
-      { mail: !p.listingId }
+      { mail: !onMarket(p) }
     );
     setAmount('');
     setText('');
@@ -776,7 +882,7 @@ function Talk({ p }: { p: Pursuit }): React.JSX.Element {
   }, [count]);
   const send = (): void => {
     if (!text.trim()) return;
-    say(p.id, text.trim(), { mail: !p.listingId });
+    say(p.id, text.trim(), { mail: !onMarket(p) });
     setText('');
   };
   const quiet = isRunning(p) && last?.from === 'player' && now - last.at > 3 * 86_400_000;
@@ -790,7 +896,7 @@ function Talk({ p }: { p: Pursuit }): React.JSX.Element {
         <div className='min-w-0'>
           <b className='block truncate text-[15px] leading-5'>{name}</b>
           <span className='block truncate text-[12px] leading-4 opacity-75'>
-            {p.listingId ? p.name : (p.domain ?? 'Shareholders')}
+            {p.listingId ? p.name : (p.domain ?? p.ticker ?? 'Shareholders')}
           </span>
         </div>
       </header>
@@ -811,6 +917,12 @@ function Talk({ p }: { p: Pursuit }): React.JSX.Element {
                 )}
               >
                 {m.text}
+                {m.files?.names.map((name) => (
+                  <span key={name} className='mt-1.5 flex items-center gap-1.5 text-[13px] leading-5'>
+                    <FileText size={15} className='shrink-0 text-(--d-muted)' />
+                    <span className='min-w-0 truncate'>{name}</span>
+                  </span>
+                ))}
                 <span className='mt-1 block text-[11px] leading-4 text-(--d-muted)'>
                   {m.from === 'player' ? playerName() : secret ? name : (m.name ?? p.name)} · {timeAgo(m.at)}
                 </span>

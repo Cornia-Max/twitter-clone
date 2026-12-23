@@ -54,6 +54,7 @@ import {
   Toggle,
   useShell
 } from './kit';
+import { EventsModal } from './events';
 import { acceptInvite, goInside, REFUSALS } from './invites';
 import { AnyEmoji } from './markup';
 import { AboutServer, RulesModal } from './place';
@@ -108,6 +109,8 @@ export function ModalHost({
       return <RulesModal {...modal} onClose={onClose} />;
     case 'about':
       return <AboutServer {...modal} onClose={onClose} />;
+    case 'events':
+      return <EventsModal {...modal} onClose={onClose} />;
     case 'status':
       return <StatusModal onClose={onClose} />;
     case 'switcher':

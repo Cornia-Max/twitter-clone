@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { createSlice } from '@/kernel/slice';
+import { isOnline } from '@/os/api';
 import { TOPICS, useMe, useTimeline, useTopicTimeline } from '../../engine';
 import { ComposerForm } from '../compose/composer';
 import { useComposer } from '../compose/model';
+import { useActions } from '../core/act';
 import { Icon } from '../core/icons';
 import { useNav } from '../core/nav';
 import { to } from '../core/routes';
@@ -32,18 +34,20 @@ function InlineComposer(): React.JSX.Element {
 }
 
 function Feed({ kind, refreshes }: { kind: FeedKind; refreshes: number }): React.JSX.Element {
-  const { ids, pending, pendingAuthors, showNew, loadMore, refresh, returns, loading, trouble } =
+  const { ids, pending, pendingAuthors, showNew, loadMore, refresh, returns, behind, loading, trouble } =
     useTimeline(kind);
   const { scroller, layout, navigate } = useNav();
   const [more, setMore] = useState(true);
   const [away, setAway] = useState(false);
   const [again, setAgain] = useState(false);
   const seen = useRef(refreshes);
+  const { toast } = useActions();
   const renew = useCallback(async () => {
+    if (!isOnline()) return toast('Something went wrong. Check your connection and try again.');
     await refresh();
     // Nothing moves under the thumb of somebody who is reading.
     if ((scroller?.scrollTop ?? 0) < 200) showNew();
-  }, [refresh, showNew, scroller]);
+  }, [refresh, showNew, scroller, toast]);
 
   // Home was tapped while already at the top, or the player comes back after hours.
   useEffect(() => {
@@ -52,6 +56,10 @@ function Feed({ kind, refreshes }: { kind: FeedKind; refreshes: number }): React
     setAgain(true);
     void renew().finally(() => setAgain(false));
   }, [refreshes, returns, renew]);
+  // After days that were skipped, what people wrote since stands on top as soon as it is there.
+  useEffect(() => {
+    if (behind && (scroller?.scrollTop ?? 0) < 200) showNew();
+  }, [behind, showNew, scroller]);
   useEffect(() => {
     if (!scroller) return;
     const check = (): void => setAway(scroller.scrollTop > 500);

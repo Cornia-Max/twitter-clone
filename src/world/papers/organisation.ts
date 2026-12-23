@@ -1,6 +1,7 @@
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { companies } from '@/world/company';
+import { holdings } from '@/world/holdings';
 import { roleIn, roles, workAddressOf } from '@/world/inname';
 import { usd } from '@/world/money';
 import { officeKnown } from '@/world/offices';
@@ -36,11 +37,40 @@ export const gameNumber = (what: string, companyId: Id): string => {
 export const gameTaxNumber = (companyId: Id): string =>
   `00-${String(hash(`tax:${companyId}`) % 10_000_000).padStart(7, '0')}`;
 
+/** Never empty when anything is known: whoever asks for a paper asks where the company sits. */
 export const officeOf = (companyId: Id): string => {
   const place = officeKnown(companyId)?.place;
   const town = place && [...new Set([place.city, place.region, place.country])].filter(Boolean).join(', ');
-  return town || knownFacts(companyId)?.facts.offices[0] || '';
+  const known = town || knownFacts(companyId)?.facts.offices[0] || getActor(companyId)?.location;
+  if (known) return known;
+  // A small company that was bought: its post goes to the one it belongs to.
+  const parent = holdings.get().items[companyId]?.parent;
+  const seat = parent && parent.companyId !== companyId ? officeOf(parent.companyId) : '';
+  return seat && `c/o ${parent!.name}, ${seat}`;
 };
+
+/** The country it sits in, when that is known not to be America: suppliers there get another tax form. */
+export function abroadIn(companyId: Id): string | undefined {
+  const said = officeKnown(companyId)?.place.country || officeOf(companyId).split(',').pop()?.trim() || '';
+  return countries().has(said.toLowerCase()) && !/^(united states|u\.?s\.?a?\.?)/i.test(said)
+    ? said
+    : undefined;
+}
+let named: Set<string> | undefined;
+function countries(): Set<string> {
+  if (named) return named;
+  const names = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' });
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  named = new Set(['uk', 'england', 'scotland', 'czech republic', 'turkey']);
+  for (const a of letters)
+    for (const b of letters) {
+      const name = names.of(a + b);
+      if (name) named.add(name.toLowerCase());
+    }
+  // Also a state of America, where it is meant without a country.
+  named.delete('georgia');
+  return named;
+}
 
 export function organisationOf(companyId: Id): Company | undefined {
   const role = roleIn(companyId);

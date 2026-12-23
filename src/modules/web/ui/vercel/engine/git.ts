@@ -2,6 +2,7 @@ import { bus } from '@/kernel/bus';
 import { service, tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { toast } from '@/os/api';
+import { SourceTree } from '../../../engine/builder/source';
 import { vercel } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type {} from '@/contracts/events';
@@ -119,6 +120,57 @@ export async function linkRepo(projectId: Id, fullName: string): Promise<string 
   });
   watchRepos();
   return null;
+}
+
+/** The name of the project, or the next one that is free. */
+function freeName(name: string): string {
+  const taken = new Set(
+    tryService('github')
+      ?.mine()
+      .map(({ fullName }) => fullName.split('/')[1].toLowerCase())
+  );
+  for (let n = 1; ; n++) {
+    const wanted = n > 1 ? `${name}-${n}` : name;
+    if (!taken.has(wanted)) return wanted;
+  }
+}
+
+/**
+ * Puts the code of a project that has no repository into a new one. From then on every push is built, whether it comes
+ * from v0, from github.com or from a terminal.
+ */
+export async function saveToGitHub(
+  projectId: Id,
+  { open = false, name }: { open?: boolean; name?: string } = {}
+): Promise<{ fullName: string } | { error: string }> {
+  const github = tryService('github');
+  const project = service('web').project(projectId);
+  if (!github?.create || !github.commit || !project) return { error: 'GitHub does not answer.' };
+  const linked = vercel.get().repos[projectId];
+  if (linked) return { fullName: linked.fullName };
+  const { files } = await SourceTree.load(project.volume, project.root);
+  // Values of the environment stay at Vercel. A repository is no place for them.
+  const kept = [...files].filter(([path]) => !/\/\.env(?!\.example)/.test(path));
+  if (!kept.length) return { error: 'There is no code yet.' };
+  const made = await github.create({
+    name: freeName(name ?? project.name),
+    description: `The website of ${project.name}`,
+    private: !open
+  });
+  if (!made.ok) return made;
+  const { fullName } = made;
+  const pushed = await github.commit({
+    fullName,
+    branch: 'main',
+    message: project.deployments[0]?.message ?? 'First version',
+    files: kept.map(([path, data]) => ({ path: path.slice(1), data }))
+  });
+  if (!pushed.ok) return { error: pushed.error };
+  const repo = github.repo(fullName);
+  if (!repo) return { error: 'GitHub does not answer.' };
+  service('web').updateProject(projectId, { volume: repo.volume, root: '/' });
+  await linkRepo(projectId, fullName);
+  return { fullName };
 }
 
 export function unlinkRepo(projectId: Id): void {

@@ -108,7 +108,23 @@ export function useVersions(
   );
   const history = useHistory(repo);
   return useMemo(() => {
-    if (!record)
+    if (!record) {
+      // The Hub is silent: what was changed here is known all the same.
+      if (!state.data && history?.length)
+        return {
+          versions: history.map(({ sha, title, body, at, author, pr }) => ({
+            sha,
+            title,
+            body,
+            at,
+            authors: [author],
+            pr,
+            signed: true
+          })),
+          loading: state.loading,
+          failed: state.failed,
+          reload: state.reload
+        };
       return {
         versions: (state.data ?? []).map(({ id, title, message, date, authors }) => ({
           sha: id,
@@ -127,6 +143,7 @@ export function useVersions(
         failed: state.failed,
         reload: state.reload
       };
+    }
     const versions = history
       .filter(
         ({ changes }) =>

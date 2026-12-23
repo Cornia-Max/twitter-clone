@@ -5,9 +5,10 @@ import { newId } from '@/kernel/ids';
 import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
 import { controls } from '@/world/holdings';
-import { orgOf } from '@/world/orgs';
+import { ORGS, orgOf } from '@/world/orgs';
 import { PAGE } from './state';
 import type { RealJob } from './boards';
+import type { Org } from '@/world/orgs';
 import type { Id } from '@/contracts/common';
 
 /*
@@ -36,7 +37,8 @@ export interface HousePage {
 export const pages = createSlice('linkedin_pages', () => ({ byId: {} as Record<Id, HousePage> }));
 
 /** Who writes when this company does: the founded one has the page of the player, any other its own. */
-export const authorOf = (companyId: Id): Id => (companyId === currentCompany()?.id ? PAGE : companyId);
+export const authorOf = (companyId: Id): Id =>
+  companyId.replace(/^co:/, '') === currentCompany()?.id ? PAGE : companyId;
 export const leadsPage = (id: Id): boolean => id === PAGE || (!!getActor(id) && controls(id));
 export const pageOf = (id: Id): HousePage | undefined => pages.get().byId[id];
 
@@ -45,6 +47,32 @@ export const changePage = (id: Id, recipe: (page: HousePage) => void): void =>
 
 export const pinPost = (authorId: Id, postId: Id | undefined): void =>
   changePage(authorId, (page) => void (page.pinnedId = postId));
+
+const inAddress = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+/** Real addresses that are not made of the name. */
+const ADDRESSES: Record<string, string> = {
+  anthropicresearch: 'anthropic.com',
+  huggingface: 'huggingface.co'
+};
+/** How the page of a company is called in an address: linkedin.com/company/anthropic. */
+export const addressOf = (companyId: Id): string => {
+  const actor = getActor(companyId);
+  return actor && orgOf(actor) ? inAddress(orgOf(actor)!.name) : companyId;
+};
+/** The organisation behind such an address, however it is written. */
+export function orgAt(slug: string): Org | undefined {
+  const wanted = slug.toLowerCase();
+  return (
+    ORGS.find(({ domain }) => domain === (ADDRESSES[wanted] ?? wanted)) ??
+    ORGS.find(({ name }) => inAddress(name) === wanted) ??
+    ORGS.find(({ x }) => x?.toLowerCase() === wanted) ??
+    ORGS.find(({ domain }) => domain.split('.')[0] === wanted)
+  );
+}
 
 /** All positions as they are in this world: what the companies here took down is gone, what they put up is there. */
 export function layJobs(real: RealJob[], byId = pages.get().byId): RealJob[] {

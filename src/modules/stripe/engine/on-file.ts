@@ -59,7 +59,7 @@ function known(site?: Site): Partial<Activation> {
     accounts.find(({ owner }) => owner === (single ? 'personal' : 'business')) ??
     accounts.find(({ kind }) => kind === 'checking') ??
     accounts[0];
-  const name = company?.name ?? me?.lastName ?? '';
+  const name = company?.name ?? site?.name ?? me?.lastName ?? '';
   const words = `${company?.sector ?? ''} ${company?.description ?? ''}`;
   return {
     businessType: single ? 'individual' : company.type === 'LLC' ? 'llc' : 'company',
@@ -111,7 +111,7 @@ export function sendWhatIsOnFile(site?: Site): { ok: boolean; text: string; open
   const left = missingSteps(now);
   if (left.length) {
     const what = [
-      !now.ssnLast4 && 'the last four digits of the owner’s Social Security number',
+      !now.ssnLast4 && 'four made-up digits for the owner’s Social Security number (never your real ones)',
       !now.bankAccountId && 'a bank account for the payouts',
       !now.birthday && 'the owner’s date of birth',
       !now.address?.line1 && 'a street address',

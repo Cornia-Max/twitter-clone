@@ -7,6 +7,7 @@ import { usePlayer } from '@/world/player';
 import { closeSheet, openApp, os, osUi } from './api';
 import { trapTab, useFocusReturn } from '@/ui/focus';
 import { OverlayHost } from './surface';
+import { TabOnTop } from './tab-on-top';
 import { usePan } from './shell/pan';
 import { calm } from './shell/stage';
 
@@ -128,9 +129,13 @@ export function SystemOverlays(): React.JSX.Element {
   const theme = os.use((s) => s.theme);
   return (
     <div className={`contents ${theme}`}>
-      {sheets.map((sheet) => (
-        <Sheet key={sheet.id} sheet={sheet} />
-      ))}
+      {sheets.map((sheet) =>
+        sheet.page ? (
+          <TabOnTop key={sheet.id} id={sheet.id} url={sheet.page} />
+        ) : (
+          <Sheet key={sheet.id} sheet={sheet} />
+        )
+      )}
       <NotSaving />
       <div
         aria-live='polite'

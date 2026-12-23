@@ -56,7 +56,9 @@ export async function take(
   host: Host,
   cwd: string,
   isWanted: () => boolean,
-  venv?: string
+  venv?: string,
+  /** The device cannot carry one more: somebody has to wait until another program ends. */
+  onFull?: () => void
 ): Promise<WorkerLink | null> {
   for (;;) {
     if (!isWanted()) return null;
@@ -82,6 +84,7 @@ export async function take(
     for (const link of [...parked.keys()]) if (link.host !== host) retire(link);
     if (spare?.dead) spare = null;
     if (spare || count() < LIMIT || parked.size) break;
+    onFull?.();
     await new Promise<void>((resolve) => queue.push(resolve));
   }
   let link = spare;

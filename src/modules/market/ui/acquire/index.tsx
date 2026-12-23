@@ -5,7 +5,7 @@ import { openUrl } from '@/os/api';
 import { signOut } from '@/world/accounts';
 import { Avatar } from '@/ui/avatar';
 import { Menu } from '@/ui/menu';
-import { usePursuits } from '../../deals/state';
+import { onMarket, usePursuits } from '../../deals/state';
 import { listings } from '../../deals/listings';
 import { DealRoom, stageName } from '../deals/room';
 import { HouseContext, houseStyle } from '../deals/look';
@@ -196,7 +196,7 @@ function Saved({ navigate }: Pick<SurfaceProps, 'navigate'>): React.JSX.Element 
 }
 
 function Deals({ id, navigate }: { id: string } & Pick<SurfaceProps, 'navigate'>): React.JSX.Element {
-  const own = usePursuits().filter((p) => p.listingId);
+  const own = usePursuits().filter(onMarket);
   const items = listings.use((s) => s.items);
   const [ended, setEnded] = useState(false);
   const deal = own.find((p) => p.id === id);

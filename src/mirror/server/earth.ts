@@ -1,4 +1,5 @@
 import { MirrorError } from './guard';
+import { closest } from '../spelling';
 import { getJson, request, requestOk } from './http';
 import { httpsUrl, num, plain, toMs } from './text';
 import type { GeoPlace } from '@/contracts/common';
@@ -473,6 +474,7 @@ interface Geocoded {
     country?: string;
     country_code?: string;
     timezone?: string;
+    population?: number;
   }[];
 }
 export const placesFromOpenMeteo = (answer: Geocoded): GeoPlace[] =>
@@ -518,12 +520,37 @@ export function narrowed(places: GeoPlace[], wanted: string[]): GeoPlace[] {
   return places.filter((_, i) => fits[i] === best);
 }
 
+const geocode = async (name: string, count: number): Promise<Geocoded> =>
+  (
+    await requestOk(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=${count}&language=en`
+    )
+  ).json();
+
+/** The beginnings of a name that are worth asking for, the longest first: 'kingst', 'kings', 'king', 'kin'. */
+export const beginnings = (name: string): string[] =>
+  [name.length - 1, name.length - 2, name.length - 3, Math.ceil(name.length / 2), 3]
+    .filter((length, i, all) => length >= 3 && length < name.length && all.indexOf(length) === i)
+    .map((length) => name.slice(0, length).trim());
+
+/** The geocoder forgives nothing, but it finds every name that begins as asked: from those, the one that was meant. */
+async function respelled(name: string): Promise<GeoPlace[]> {
+  for (const start of beginnings(name)) {
+    const { results = [] } = await geocode(start, 100);
+    const near = closest(
+      name,
+      results.sort((a, b) => (b.population ?? 0) - (a.population ?? 0)),
+      (place) => place.name ?? ''
+    );
+    if (near.length) return placesFromOpenMeteo({ results: near });
+  }
+  return [];
+}
+
 /** The geocoder knows single names only: "Portland, Oregon" is searched as "Portland" and narrowed down here. */
 export async function searchPlace(query: string): Promise<GeoPlace[]> {
   const [name, ...rest] = query.split(',').map((part) => part.trim());
   if (!name) return [];
-  const response = await requestOk(
-    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=${rest.length ? 50 : 10}&language=en`
-  );
-  return narrowed(placesFromOpenMeteo(response.json()), rest).slice(0, 10);
+  const exact = placesFromOpenMeteo(await geocode(name, rest.length ? 50 : 10));
+  return narrowed(exact.length ? exact : await respelled(name), rest).slice(0, 10);
 }

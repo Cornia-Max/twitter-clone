@@ -25,7 +25,10 @@ export const SkipAhead = ({
       // Something else goes on in real time: a call, somebody at the door.
       if (hold && (hold.until === undefined || Math.abs(hold.until - to) > 5 * SECOND))
         return toast(`${hold.why}. You can skip ahead when that is over.`);
-      void skipTo(hold?.until ?? to, { evenIfHeld: true });
+      void skipTo(hold?.until ?? to, { evenIfHeld: true }).then((went) => {
+        const still = went ? null : heldBy(hold?.why);
+        if (still) toast(`${still.why}. You can skip ahead when that is over.`);
+      });
     }}
   >
     {label}

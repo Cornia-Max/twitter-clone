@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { brainAvailable } from '@/brain';
 import { secrets } from '@/world/settings';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
-import { openApp, openUrl, toast } from '@/os/api';
+import { openApp, openUrl, toast, useOnScreen } from '@/os/api';
 import { copyText } from '@/os/share-sheet';
 import { useLongPress } from '@/ui/gestures';
 import { hasPayCards, PayCards } from '@/ui/pay';
@@ -76,9 +76,10 @@ export function Conversation({
   const typing = isTyping(key, now);
   const waiting = pending.filter((p) => p.thread === thread.address);
 
+  const onScreen = useOnScreen('messages');
   useEffect(() => {
-    if (thread.unread) markRead(key);
-  }, [key, thread.unread]);
+    if (thread.unread && onScreen) markRead(key);
+  }, [key, thread.unread, onScreen]);
 
   const latestDraft = useRef(draft);
   useEffect(() => void (latestDraft.current = draft), [draft]);

@@ -190,6 +190,22 @@ const log: Action = {
   }
 };
 
+const test: Action = {
+  name: 'test-site',
+  args: '',
+  about:
+    'tries the published site with real requests: the page, the domain and its certificate, sign-up, payments, database and mail. For "does everything work?", and before you say that it does.',
+  kind: 'look',
+  icon: 'look',
+  begin: () => 'Testing the site',
+  run: (_args, { project }) =>
+    Promise.resolve(
+      project?.productionId
+        ? { ok: true, say: 'the results follow.', changed: true, quiet: true }
+        : { ok: false, say: 'Nothing is online yet.' }
+    )
+};
+
 const open: Action = {
   name: 'open-page',
   args: 'path="/pricing"',
@@ -308,7 +324,7 @@ const setting: Action = {
   }
 };
 
-export const siteActions = [publish, back, log, open, read, value, setting];
+export const siteActions = [publish, back, log, test, open, read, value, setting];
 export const published = (project: HostingProject | undefined): boolean => !!project?.productionId;
 export const minutesAgo = (at: number): string => {
   const minutes = Math.round((clock.now() - at) / 60_000);

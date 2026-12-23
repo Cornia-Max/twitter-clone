@@ -123,6 +123,7 @@ export function SearchBar({
     <div
       ref={root}
       role='search'
+      data-searching={open || undefined}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return;
         event.stopPropagation();
@@ -284,9 +285,11 @@ export function SearchBar({
                   key={place.id}
                   place={place}
                   note={
-                    place.category && place.kind !== 'street'
-                      ? `${hoursText(place, now).label} · ${place.address ?? place.category}`
-                      : undefined
+                    !place.category || ['Address', 'City or area'].includes(place.category)
+                      ? undefined
+                      : place.kind === 'street'
+                        ? [place.category, place.address].filter(Boolean).join(' · ')
+                        : `${hoursText(place, now).label} · ${place.address ?? place.category}`
                   }
                   onClick={() => pick(place)}
                 />

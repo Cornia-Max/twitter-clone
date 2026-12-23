@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { cancelTask, pendingTasks } from '@/kernel/scheduler';
 import { agreements } from '@/world/agreements';
-import { getActor } from '@/world/actors';
+import { converse, getActor, rememberActor } from '@/world/actors';
 import { issueCard, money, openAccount } from '@/world/money';
 import { mirror } from '@/mirror';
 import {
@@ -16,6 +16,7 @@ import {
   putPosts,
   storedPost
 } from '../../engine';
+import { allPeople } from '../../engine/population';
 import { posts, xNotifications } from '../../engine/state';
 import { auction, campaignOf, ads, launch, resultsAt } from './ads';
 import { newArticle, publishArticle, readingMinutes, writeArticle } from './articles';
@@ -25,7 +26,8 @@ import {
   communityOf,
   communityPosts,
   createCommunity,
-  deleteCommunity
+  deleteCommunity,
+  discoverCommunities
 } from './communities';
 import { creatorOf, earnings, requirements, setPayoutAccount, startEarning } from './creator';
 import { createFolder, folders, listPosts, lists, moveToFolder, saveList, toggleMember } from './lists';
@@ -39,6 +41,7 @@ import {
   scoutBrands
 } from './partners';
 import { join, leave, membershipOf, planOf, premium, startPremium } from './premium';
+import { xPowers } from './powers';
 import { deactivate, setProtected } from './privacy';
 import {
   findSpaces,
@@ -484,4 +487,73 @@ it('keeps money whole', () => {
   expect(
     Object.values(money.get().accounts).every(({ balanceCents }) => Number.isInteger(balanceCents))
   ).toBe(true);
+});
+
+describe('who answers a post of the player', () => {
+  const answers = (postId: string) =>
+    Object.values(posts.get().byId).filter(({ replyToId, quoteId }) => [replyToId, quoteId].includes(postId));
+  it('has their say under it once, whatever way the idea comes to them', async () => {
+    const post = createPost({ text: 'my grandma sells apple pie for 4 dollars' });
+    const actor = rememberActor(allPeople()[0]);
+    const power = xPowers(actor).find(({ id }) => id === 'answer_on_x')!;
+    expect(await power.run({ text: 'a beautiful price' })).toContain('a beautiful price');
+    expect(await power.run({ text: 'a beautiful price' })).toBe('');
+    expect(await power.run({ text: 'quote: look at this' })).toBe('');
+    expect(answers(post.id)).toHaveLength(1);
+  });
+  it('does not answer in public a second time while answering in public', async () => {
+    createPost({ text: 'my grandma sells apple pie for 4 dollars' });
+    const actor = rememberActor(allPeople()[0]);
+    const prompts: Record<string, string> = {};
+    world.answer = ({ task, prompt }) => {
+      prompts[task] = prompt;
+      return { decision: 'ignore', delayMinutes: 0, messages: [], reaction: null, memory: '', actions: [] };
+    };
+    for (const channel of ['x_public', 'email'] as const)
+      await converse({
+        actorId: actor.id,
+        channel,
+        transcript: [{ from: 'player', text: 'what does a pie cost?', at: clock.now() }]
+      });
+    expect(prompts['converse.x_public']).toContain('report_on_x');
+    expect(prompts['converse.x_public']).not.toContain('answer_on_x');
+    expect(prompts['converse.email']).toContain('answer_on_x');
+  });
+});
+
+it('hangs pictures above Communities one by one, and goes on next time when the archive has had enough', async () => {
+  const niche = (name: string) => ({
+    ...{ name, purpose: 'People who love it.', rules: ['Be kind'], size: 5000, photo: name.toLowerCase() },
+    approval: false
+  });
+  world.answer = ({ task }) =>
+    task === 'x.communities'
+      ? { communities: ['r/Night trains', 'Sourdough', 'Tide tables', 'Origami'].map(niche) }
+      : verdict();
+  let left = 2;
+  let atOnce = 0;
+  const images = vi.spyOn(mirror, 'images').mockImplementation(async (query) => {
+    expect(++atOnce).toBe(1);
+    await Promise.resolve();
+    atOnce--;
+    if (left-- <= 0) return [];
+    const picture = {
+      url: `https://photos.example/${query}.jpg`,
+      title: query,
+      credit: 'A. Visitor, CC BY 4.0'
+    };
+    return [{ ...picture, thumbUrl: picture.url, width: 1600, height: 900 }] as never;
+  });
+  const settled = (): Promise<unknown> => new Promise((done) => setTimeout(done, 20));
+  const pictured = () => Object.values(communities.get().byId).filter(({ bannerUrl }) => bannerUrl);
+  await discoverCommunities([]);
+  await settled();
+  expect(Object.values(communities.get().byId).map(({ name }) => name)).toContain('Night trains');
+  expect(pictured()).toHaveLength(2);
+  expect(pictured()[0].credit).toContain('CC BY');
+  expect(images).toHaveBeenCalledTimes(3);
+  left = 9;
+  await discoverCommunities([]);
+  await settled();
+  expect(pictured()).toHaveLength(4);
 });

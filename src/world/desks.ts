@@ -5,6 +5,7 @@ import { orgActor, ORGS } from './orgs';
 import type { Ability, Actor, ConverseRequest, ConverseResult, PlannedAction } from '@/contracts/actors';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
+import type { Place, PlaceKind } from '@/contracts/outside';
 import type { Lane } from '@/brain';
 
 /**
@@ -75,6 +76,16 @@ export function deskFor(address: string): Desk | undefined {
 /** The department of the company whose name stands over a door: 'Chase Bank', 'Chase'. */
 export const deskNamed = (sign: string): Desk | undefined =>
   [...desks.values()].find(({ org }) => new RegExp(`^${org.replace(/\W/g, '.')}\\b`, 'i').test(sign.trim()));
+
+const counters = new Map<PlaceKind, (sign: string) => Desk>();
+/** What the people behind a counter can do at a company that has no department of its own here, by the kind of place. */
+export function openCounters(kind: PlaceKind, deskAt: (sign: string) => Desk): Unsubscribe {
+  counters.set(kind, deskAt);
+  return () => void counters.delete(kind);
+}
+/** Whoever sits behind the counter of a place one walks into. */
+export const deskBehind = ({ name, kind }: Pick<Place, 'name' | 'kind'>): Desk | undefined =>
+  deskNamed(name) ?? counters.get(kind)?.(name);
 
 const digits = (number: string): string => number.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 

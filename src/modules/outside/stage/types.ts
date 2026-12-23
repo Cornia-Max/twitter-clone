@@ -25,6 +25,13 @@ export interface Look {
   outfit: 'casual' | 'smart' | 'suit' | 'robe' | 'apron' | 'hi_vis' | 'medic' | 'police' | 'uniform' | 'lab';
   presents: 'feminine' | 'masculine' | 'neutral';
   age: 'young' | 'middle' | 'older';
+  /** What is said of their looks: 'the teller at the left window, in a navy blazer'. They wear it. */
+  words?: string;
+  /** Where one meets them, as an ISO code: a street in Kingston does not look like one in Oslo. */
+  country?: string;
+  /** Chosen by the player for their own figure. */
+  skin?: number;
+  hair?: string;
 }
 
 export type Gesture =

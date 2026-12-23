@@ -23,10 +23,22 @@ declare module '@/kernel/bus' {
   }
 }
 
+export interface AgreedPrice {
+  /** Percent off. */
+  off: number;
+  plan: string;
+  until: Ms;
+}
+
 /** What every organisation the player deals with keeps about them. */
 export const customers = createSlice(
   'customers',
-  () => ({ files: {} as Record<Id, CustomerFile>, readIn: false }),
+  () => ({
+    files: {} as Record<Id, CustomerFile>,
+    readIn: false,
+    /** A lower price that was agreed for a plan nobody has taken yet, by organisation. */
+    prices: {} as Record<Id, AgreedPrice>
+  }),
   {
     compact: (s) => ({
       ...s,

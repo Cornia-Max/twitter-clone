@@ -16,6 +16,7 @@ import {
   sent,
   unsent
 } from '@/world/pay';
+import { bankName } from '@/world/pay/total';
 import { playerName } from '@/world/player';
 import { accountOf, ending, give, nameOf } from './accounts';
 import { addBankingDays, atHour, isBankingDay, monthsLater, wireLeavesAt } from './calendar';
@@ -23,7 +24,7 @@ import { isWithAgency, openDebts, payDebt } from './collections';
 import { payCard } from './credit-card';
 import { askAbout, doubtAbout, noLongerAsked } from './hold';
 import { loanOf, payLoan } from './loans';
-import { chaseMail, longDate, midDate, secureMessage } from './notice';
+import { chaseMail, chasePush, longDate, midDate, secureMessage } from './notice';
 import { isEnrolled } from './people';
 import { bank } from './state';
 import type { Cents, Id, Ms } from '@/contracts/common';
@@ -378,16 +379,24 @@ onTask('bank.deliver', ({ paymentId }, task) => {
     });
   }
   const own = accountOf(p.toId);
-  if (own && p.kind === 'external')
+  if (own && p.kind === 'external') {
+    const from = bankName(accountOf(p.fromId)?.institution ?? 'chase');
     credit({
       accountId: own.id,
       amountCents: p.amountCents,
-      merchant: 'EXTERNAL TRANSFER FROM CHASE',
+      merchant: `EXTERNAL TRANSFER FROM ${from.toUpperCase()}`,
       memo: p.memo,
       category: 'transfer',
       ref: `payment:${p.id}`,
       at: task.at
     });
+    chasePush(
+      'Transfer complete',
+      `${usd(p.amountCents)} from ${from} arrived in ${nameOf(own)} ${ending(own)}.`,
+      '/transfer/activity',
+      task.at
+    );
+  }
   change(paymentId, { status: 'delivered', problem: undefined });
   tellPayee(p, task.at);
 });

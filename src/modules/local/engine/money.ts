@@ -1,28 +1,11 @@
 import { clock, HOUR } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import { mirror } from '@/mirror';
+import { ABOUT_PER_USD } from '@/world/exchange';
 import type { Cents, Ms } from '@/contracts/common';
 
-/** Units of local money per dollar. Real rates replace these as soon as the world can be reached. */
-const ABOUT: Record<string, number> = {
-  USD: 1,
-  JMD: 160,
-  GBP: 0.76,
-  EUR: 0.87,
-  CAD: 1.39,
-  AUD: 1.52,
-  TTD: 6.77,
-  BBD: 2,
-  NGN: 1450,
-  KES: 129,
-  GHS: 11.5,
-  ZAR: 17.2,
-  INR: 89,
-  SGD: 1.29,
-  JPY: 155,
-  BRL: 5.35,
-  MXN: 18.3
-};
+/** Real rates replace these as soon as the world can be reached. */
+const ABOUT = ABOUT_PER_USD;
 
 const CURRENCY: Record<string, string> = {
   JM: 'JMD',
@@ -60,7 +43,9 @@ const rates = createSlice('localRates', () => ({ at: 0, perUsd: ABOUT }));
 
 /** Real exchange rates, twice a day at most. */
 export async function refreshRates(at: Ms = clock.now()): Promise<void> {
-  if (at - rates.get().at < 12 * HOUR) return;
+  // An older world has read fewer currencies than there are now.
+  const complete = Object.keys(ABOUT).every((code) => rates.get().perUsd[code]);
+  if (complete && at - rates.get().at < 12 * HOUR) return;
   const answer = await mirror.raw('https://open.er-api.com/v6/latest/USD');
   if (answer?.status !== 200) return;
   try {

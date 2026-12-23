@@ -37,6 +37,7 @@ beforeEach(() => {
     ...friend,
     id: 'ann',
     name: 'Ann Lee',
+    handles: { ...friend.handles, phone: '(415) 555-0177' },
     relation: { ...friend.relation, familiarity: 40 }
   });
   rememberActor({ ...persona('someone'), id: 'someone', name: 'Some One' });
@@ -60,6 +61,13 @@ it('rings about once a day for somebody unknown and several times for the head o
 });
 
 it('only lets those ring who have the number', () => {
+  expect(couldRing().map(({ actor }) => actor.id)).toEqual(['ann']);
+});
+
+it('does not hand the number to somebody who only ever commented on posts', () => {
+  const fan = persona('fan');
+  rememberActor({ ...fan, id: 'fan', relation: { ...fan.relation, sentiment: 60, familiarity: 90 } });
+  expect(howTheyKnowPhone(actors.get().byId.fan)).toBeNull();
   expect(couldRing().map(({ actor }) => actor.id)).toEqual(['ann']);
 });
 

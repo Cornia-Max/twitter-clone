@@ -5,6 +5,7 @@ import { mirror, useMirror } from '@/mirror';
 import { brainAvailable } from '@/brain';
 import { actors, getActor } from '@/world/actors';
 import { ORGS, orgActor, orgOf } from '@/world/orgs';
+import { far, near, plainName } from '@/world/find-company';
 import { holdingOf } from '@/world/holdings';
 import { roleIn } from '@/world/inname';
 import { usd } from '@/world/money';
@@ -12,9 +13,10 @@ import { openUrl } from '@/os/api';
 import { timeAgo } from '@/ui/format';
 import { Spinner } from '@/ui/spinner';
 import { useQuote } from '../../engine/book';
+import { shortName } from '../../engine/book';
 import { companyIdOf, meetCompany, tickerOf, useKnownFacts } from '../../engine/register';
 import { approach } from '../../engine';
-import { lookFor, percent, pursuitOf, refusedLately } from '../../deals/state';
+import { lookFor, onMarket, percent, pursuitOf, refusedLately, urlOf } from '../../deals/state';
 import { purse } from '../../deals/buyer';
 import { launchTender, TENDER_DAYS } from '../../deals/steps';
 import { worthOf } from '../../deals/worth';
@@ -105,7 +107,49 @@ function Pick({ onPick }: { onPick: (t: Target) => void }): React.JSX.Element {
         }))
     ];
   }, [wanted, byId]);
+  // Everybody else there is: Stability AI, Replit, the bakery around the corner. The registers know them.
+  const [more, setMore] = useState<{ for: string; hits: Awaited<ReturnType<typeof far>> }>({
+    for: '',
+    hits: []
+  });
+  const [opening, setOpening] = useState('');
+  const [trouble, setTrouble] = useState('');
+  useEffect(() => {
+    if (wanted.length < 2) return;
+    let late = false;
+    const timer = setTimeout(
+      () =>
+        void far(wanted)
+          .catch(() => [])
+          .then((hits) => late || setMore({ for: wanted, hits })),
+      450
+    );
+    return () => {
+      late = true;
+      clearTimeout(timer);
+    };
+  }, [wanted]);
   const listed = (found ?? []).filter((hit) => !FOR_SALE.some((o) => o.ticker === hit.symbol)).slice(0, 6);
+  const taken = new Set(
+    [...known.map(({ name }) => name), ...listed.map(({ name }) => shortName(name))].map(plainName)
+  );
+  const others = [...near(wanted), ...(more.for === wanted ? more.hits : [])].filter((hit, i, all) => {
+    const name = plainName(hit.name);
+    return (
+      !taken.has(name) &&
+      !known.some(({ domain }) => domain && domain === hit.domain) &&
+      all.findIndex((one) => plainName(one.name) === name) === i
+    );
+  });
+  const searching = loading || (wanted.length > 1 && more.for !== wanted);
+  const open = async (hit: (typeof others)[number]): Promise<void> => {
+    setOpening(hit.key);
+    setTrouble('');
+    const target = targetOf((await Promise.resolve(hit.pick()).catch(() => null)) ?? '');
+    setOpening('');
+    if (target) onPick(target);
+    else setTrouble(`We found no address of ${hit.name}. Try its website.`);
+  };
   return (
     <>
       <Label text='Which company?'>
@@ -125,19 +169,33 @@ function Pick({ onPick }: { onPick: (t: Target) => void }): React.JSX.Element {
         {listed.map((hit) => (
           <Hit
             key={hit.symbol}
-            name={hit.name}
+            name={shortName(hit.name)}
             sub={hit.symbol}
             onClick={() =>
               onPick(
                 targetOf(companyIdOf(hit.symbol))
-                  ? { ...targetOf(companyIdOf(hit.symbol))!, name: hit.name }
-                  : { id: companyIdOf(hit.symbol), name: hit.name, ticker: hit.symbol }
+                  ? { ...targetOf(companyIdOf(hit.symbol))!, name: shortName(hit.name) }
+                  : { id: companyIdOf(hit.symbol), name: shortName(hit.name), ticker: hit.symbol }
               )
             }
           />
         ))}
+        {others.map((hit) => (
+          <Hit
+            key={hit.key}
+            name={hit.name}
+            sub={opening === hit.key ? 'Looking for its address' : hit.detail || 'private'}
+            domain={hit.domain}
+            onClick={() => void open(hit)}
+          />
+        ))}
       </ul>
-      {loading && wanted.length > 1 && (
+      {trouble && (
+        <p role='alert' className='py-3 text-(--d-bad)'>
+          {trouble}
+        </p>
+      )}
+      {searching && wanted.length > 1 && (
         <div className='py-4'>
           <Spinner size={20} />
         </div>
@@ -147,7 +205,7 @@ function Pick({ onPick }: { onPick: (t: Target) => void }): React.JSX.Element {
           Or look through small companies that are for sale
         </Btn>
       )}
-      {!loading && wanted.length > 1 && !known.length && !listed.length && (
+      {!searching && wanted.length > 1 && !known.length && !listed.length && !others.length && (
         <p className='py-4 text-(--d-muted)'>We do not know a company by that name.</p>
       )}
     </>
@@ -248,7 +306,11 @@ function Letter({
         <p>{buyer.name} cannot buy itself. Choose who buys above, or another company.</p>
       ) : running ? (
         <Card title='You are talking to them already'>
-          <Btn onClick={() => navigate(running.listingId ? '/' : `/deals/${running.id}`)}>Open the deal</Btn>
+          <Btn
+            onClick={() => (onMarket(running) ? openUrl(urlOf(running)) : navigate(`/deals/${running.id}`))}
+          >
+            Open the deal
+          </Btn>
         </Card>
       ) : (
         <form

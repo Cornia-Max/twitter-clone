@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { WalletMinimal } from 'lucide-react';
 import { clock } from '@/kernel/clock';
-import { openUrl } from '@/os/api';
+import { openUrl, useOnScreen } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { fullDate, timeOfDay } from '@/ui/format';
 import { pickFiles } from '@/ui/file-picker';
@@ -77,10 +77,11 @@ export function Chat({ id, draft, postId }: { id: Id; draft?: string; postId?: I
   const atEnd = useRef(true);
   const last = messages.at(-1);
 
+  const onScreen = useOnScreen('x');
   useEffect(() => {
-    if (last && !view?.conversation.request) markRead();
+    if (onScreen && last && !view?.conversation.request) markRead();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [last?.id, view?.conversation.request]);
+  }, [onScreen, last?.id, view?.conversation.request]);
   useLayoutEffect(() => {
     if (atEnd.current) list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [messages.length, typing?.id, last?.reactions.length]);

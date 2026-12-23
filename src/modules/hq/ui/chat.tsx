@@ -12,6 +12,7 @@ import { HelperPanel, Mark, useHelperOn } from '@/ui/helper';
 import { say } from '../engine/talk';
 import { editThread, unread } from '../engine/state';
 import { IconButton, INK, LINE, QUIET, useConsole } from './kit';
+import { Linked } from './linked';
 import type { ReactNode } from 'react';
 import type { Thread } from '../engine/state';
 
@@ -72,8 +73,8 @@ export function Chat({
         {thread.messages.map((m, i) => {
           if (m.from === 'note')
             return (
-              <li key={m.id} className={cn('py-0.5 text-center text-[12px]', QUIET)}>
-                {m.text} · {shortDate(m.at)}
+              <li key={m.id} className={cn('min-w-0 py-0.5 text-center text-[12px] wrap-anywhere', QUIET)}>
+                <Linked text={m.text} /> · {shortDate(m.at)}
               </li>
             );
           const before = thread.messages[i - 1];
@@ -104,7 +105,9 @@ export function Chat({
                     </time>
                   </div>
                 )}
-                <p className='text-[13.5px] leading-[1.45] break-words whitespace-pre-wrap'>{m.text}</p>
+                <p className='text-[13.5px] leading-[1.45] wrap-anywhere whitespace-pre-wrap'>
+                  <Linked text={m.text} />
+                </p>
               </div>
             </li>
           );

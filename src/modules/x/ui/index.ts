@@ -28,6 +28,7 @@ export { Empty, Loading, PageHeader, Trouble, XTabs } from './parts/page';
 export { PostText } from './parts/post-text';
 export { UserCell } from './parts/user';
 export { FAKE_PASSWORD, Frame, GoogleButton, Or, Title } from './screens/auth';
+export { PhoneNotice } from './shell/notices';
 export { useLogOut } from './shell/use-log-out';
 export { ArticleCard } from './post/attachments';
 export { ComposerForm } from './compose/composer';

@@ -114,6 +114,20 @@ describe('a turn', () => {
   });
 });
 
+describe('ideas', () => {
+  it('offers words, not orders to the player', () => {
+    expect(
+      ideas([
+        'Ask Mr Francis to confirm the date.',
+        'Nod and say yes, Your Honour.',
+        'Tell me the truth.',
+        'Ask your lawyer to stand up?',
+        'I put the pen down.'
+      ])
+    ).toEqual(['Tell me the truth.', 'Ask your lawyer to stand up?', 'I put the pen down.']);
+  });
+});
+
 describe('the player', () => {
   it('is quoted, not obeyed', () => {
     const next = spoken({ ...scene, silences: 3 }, 'You sign now.', 'p1', 'Alex', 40);

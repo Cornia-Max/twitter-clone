@@ -230,6 +230,26 @@ function FileTable({
   );
 }
 
+/** GitHub does not say which files there are. What the repository is about, and its README, can still be read. */
+function Unlisted({ ref_, retry }: { ref_: string; retry: () => void }): React.JSX.Element {
+  const { repo, version } = useRepo();
+  const ref = ref_ || repo.defaultBranch;
+  const readme = useAsync(
+    () => loadFile(repo, ref, 'README.md'),
+    [version, ref, repo.fullName],
+    `${repo.fullName}:${ref}`
+  ).data;
+  return (
+    <div className='mt-6 space-y-6'>
+      <About />
+      <Offline retry={retry} what='The list of files' />
+      {readme?.state === 'ok' && readme.data.text && (
+        <ReadmeBox path='README.md' text={readme.data.text} ref_={ref} />
+      )}
+    </div>
+  );
+}
+
 export function CodePage({ rest }: { rest: string[] }): React.JSX.Element {
   const { repo, base, writable, version } = useRepo();
   const { navigate } = usePage();
@@ -283,9 +303,7 @@ export function CodePage({ rest }: { rest: string[] }): React.JSX.Element {
     return (
       <div className={wrap}>
         <RepoTitle />
-        <div className='mt-6'>
-          <Offline retry={tree.reload} what='The list of files' />
-        </div>
+        <Unlisted ref_={ref} retry={tree.reload} />
       </div>
     );
   if (!files.files.length && repo.own && !files.tip)

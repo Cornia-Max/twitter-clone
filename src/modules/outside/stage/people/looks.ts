@@ -1,4 +1,6 @@
 import { clamp, rng } from '@/kernel/rng';
+import { saidOf } from './said';
+import type { Said } from './said';
 import type { Look } from '../types';
 
 /** Everything that makes one person look like themselves, drawn once from their seed. */
@@ -56,7 +58,7 @@ export type TopKind =
   'tshirt' | 'sweater' | 'hoodie' | 'shirt' | 'blouse' | 'jacket' | 'blazer' | 'robe' | 'coat' | 'work';
 
 /** Undertones that exist, from very light to very dark, each with fitting lips and likely hair. */
-const PEOPLE = [
+export const PEOPLE = [
   {
     skin: '#ebc9b2',
     lips: '#c4776a',
@@ -70,6 +72,28 @@ const PEOPLE = [
   { skin: '#80583f', lips: '#6b3a32', hair: ['#13100f', '#1d1613'], weight: 3 },
   { skin: '#5e4030', lips: '#532f2a', hair: ['#110e0d', '#181210'], weight: 2 }
 ] as const;
+
+/** Whom one meets in the streets of a country, very roughly: all kinds everywhere, and not everywhere the same many. */
+const MIX: [countries: string, weights: number[]][] = [
+  [
+    'JM BS BB HT AG DM GD KN LC VC GY BZ NG GH KE UG TZ RW ET SN CI CM CD ZM ZW ZA MZ AO SL LR GM ML BF BJ TG NA BW MW SO SD SS',
+    [0.25, 0.3, 0.4, 0.8, 2, 4.5, 4]
+  ],
+  ['TT SR MU FJ', [0.3, 0.5, 1, 2.5, 3.5, 3, 1.5]],
+  ['IN PK BD LK NP', [0.1, 0.6, 1.8, 4, 4.5, 2.5, 0.6]],
+  ['CN JP KR TW HK MO SG VN TH MY ID PH KH LA MM MN', [1, 4.5, 5, 1.5, 0.5, 0.1, 0.05]],
+  [
+    'GB IE DE AT CH NL BE LU DK SE NO FI IS FR PL CZ SK HU SI EE LV LT UA BY RU RO BG',
+    [5, 4.5, 1.8, 0.9, 0.7, 0.7, 0.4]
+  ],
+  ['ES PT IT GR MT CY HR RS BA AL MK ME TR GE AM', [2, 5, 3.8, 1.3, 0.5, 0.3, 0.2]],
+  ['SA AE QA KW OM BH JO LB SY IQ IR YE PS IL EG MA DZ TN LY AF', [0.5, 2.2, 4, 3.8, 1.8, 0.6, 0.3]],
+  ['MX GT HN SV NI CR PA CO VE EC PE BO PY DO CU PR', [0.7, 2.4, 4, 4, 2.2, 1, 0.5]],
+  ['BR', [1.5, 3, 3, 3, 2.5, 2, 1]],
+  ['AR UY CL', [2, 4.5, 3.4, 1.2, 0.5, 0.2, 0.1]]
+];
+const DARK_HAIRED = 'CN JP KR TW HK MO SG VN TH MY ID PH KH LA MM MN IN PK BD LK NP';
+const HAIR_THERE = ['#13100f', '#1a1513', '#1f1917', '#2a201b'];
 
 const SOFT = [
   '#e8e3d8',
@@ -101,11 +125,16 @@ export function traitsOf(look: Look): Traits {
       : look.presents === 'masculine'
         ? r.float(0, 0.15)
         : r.float(0.35, 0.65);
-  const people = r.weighted(PEOPLE.map((item) => ({ item, weight: item.weight })));
+  const country = look.country?.toUpperCase() ?? '';
+  const mix = country ? MIX.find(([codes]) => codes.includes(country))?.[1] : undefined;
+  const drawn = r.weighted(PEOPLE.map((item, i) => ({ item, weight: mix?.[i] ?? item.weight })));
+  const people = PEOPLE[look.skin ?? -1] ?? drawn;
   const height = clamp(r.gauss(1.785 - fem * 0.125, 0.055), 1.55, 1.95);
   const build = clamp(r.gauss(age === 'young' ? 0.28 : 0.42, 0.18), 0, 1);
 
-  let hair: string = r.pick(people.hair);
+  let hair: string = r.pick<string>(
+    country && DARK_HAIRED.includes(country) && look.skin === undefined ? HAIR_THERE : people.hair
+  );
   if (age === 'older') hair = r.pick(['#c9c7c2', '#a5a29c', '#8a8680', '#dcdad5', '#77726c']);
   else if (age === 'middle' && r.chance(0.3)) hair = r.pick(['#5a5450', '#6b6560', '#4a4542']);
   const dark = people.skin === '#80583f' || people.skin === '#5e4030' || people.skin === '#a87a59';
@@ -163,7 +192,7 @@ export function traitsOf(look: Look): Traits {
         ? 'skirt'
         : 'trousers';
   const formal = outfit === 'suit' || outfit === 'robe';
-  return {
+  const traits: Traits = {
     height,
     build,
     fem,
@@ -237,5 +266,31 @@ export function traitsOf(look: Look): Traits {
             : 'leather',
     helmet: outfit === 'hi_vis' && r.chance(0.55),
     earrings: fem > 0.6 && r.chance(0.5)
+  };
+  return dressed(traits, look.hair ? { hairStyle: look.hair as HairStyle } : saidOf(look.words));
+}
+
+/** What has been said about somebody wins over what was drawn for them. Working clothes keep their cut. */
+function dressed(traits: Traits, said: Said): Traits {
+  const own = traits.outfit === 'casual' || traits.outfit === 'smart' || traits.outfit === 'suit';
+  const dyed = own || traits.outfit === 'uniform' || traits.outfit === 'apron';
+  const { colors } = traits;
+  return {
+    ...traits,
+    top: (own && said.top) || traits.top,
+    bottom: (own && said.bottom) || traits.bottom,
+    hair: said.hair ?? traits.hair,
+    hairStyle: said.hairStyle ?? traits.hairStyle,
+    beard: traits.fem > 0.6 ? 'none' : (said.beard ?? traits.beard),
+    glasses: said.glasses ?? traits.glasses,
+    // Without a jacket the tie is only there when somebody has seen it.
+    tie: said.tie ? own || traits.tie : traits.tie && !(own && said.top && said.top !== 'jacket'),
+    colors: {
+      ...colors,
+      top: (dyed && said.topColor) || colors.top,
+      bottom: (own && said.bottomColor) || colors.bottom,
+      tie: said.tie ?? colors.tie,
+      accent: (traits.outfit === 'apron' && said.apron) || colors.accent
+    }
   };
 }

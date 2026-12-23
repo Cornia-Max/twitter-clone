@@ -45,6 +45,13 @@ export function ownBoard(p: Bought & Pick<Pursuit, 'agreedCents'>): string | und
   return role?.seated && (p.agreedCents ?? 0) > role.aloneCents ? `Board of ${role.name}` : undefined;
 }
 
+/** What the head has to ask for before this price binds anybody, and whether the board has said yes to it already. */
+export const boardNeeded = (p: Bought, cents: Cents): boolean => !!ownBoard({ ...p, agreedCents: cents });
+export const boardAgreed = ({ board }: Pick<Pursuit, 'board'>, cents: Cents): boolean =>
+  !!board &&
+  (board.status === 'approved' || board.status === 'conditions') &&
+  cents <= (board.limitCents ?? board.cents);
+
 /** The board as the people it consists of, for the one question whether it agrees. */
 export function boardCard(p: Bought): string {
   const seat = p.buyer && activeSeat(p.buyer.companyId);

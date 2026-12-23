@@ -18,6 +18,7 @@ import {
 } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { deliverEmail, sendEmail } from '@/world/comms';
+import { companyAddress } from '@/world/inname';
 import { publishHeadline } from '@/world/headlines';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
@@ -183,6 +184,7 @@ async function respond(id: Id, at: Ms): Promise<void> {
   }
   if (answer.mail?.trim() && answer.does !== 'silent')
     deliverEmail({
+      to: (agreement.companyId && companyAddress(agreement.companyId)) || undefined,
       from: {
         name: agreement.counterpartyName,
         email: agreement.counterpartyEmail ?? 'notices@docusign.net'

@@ -119,6 +119,16 @@ const ExamplesMenu = ({
   />
 );
 
+/** The first answer takes as long as the device needs to start Python and read the weights. */
+function Waited(): React.JSX.Element {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <>{`Loading the weights and computing…${seconds > 4 ? ` ${seconds} s` : ''}`}</>;
+}
+
 /** Real seconds, whatever the clock of this world does. */
 const stopwatch = (): number => performance.now();
 
@@ -229,7 +239,7 @@ function Chat({
             ) : (
               <span className='flex items-center gap-2 text-sm text-gray-400'>
                 <Busy size={14} />
-                {model.kind === 'computes' ? 'Loading the weights and computing…' : ''}
+                {model.kind === 'computes' && <Waited />}
               </span>
             ))}
         </div>
@@ -474,7 +484,9 @@ function Form({ model, bench, onBlocked, onProblem, examples, id }: PlaygroundPr
           </button>
         )}
         {busy && model.kind === 'computes' && (
-          <span className='text-sm text-gray-400'>Loading the weights and computing…</span>
+          <span className='text-sm text-gray-400'>
+            <Waited />
+          </span>
         )}
         {!busy && took > 0 && (answer !== undefined || task === 'text-generation') && (
           <span className='text-xs text-gray-400'>{`Computation time: ${(took / 1000).toFixed(took < 10_000 ? 2 : 0)} s`}</span>

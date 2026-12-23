@@ -7,6 +7,7 @@ import { actorCard, rememberActor } from '@/world/actors';
 import { meetObligation, receivingAccount } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { deliverEmail, notify, receiveSms } from '@/world/comms';
+import { companyAddress } from '@/world/inname';
 import { holdingOf, setHolding } from '@/world/holdings';
 import { credit, debit, money, usd } from '@/world/money';
 import { talkWith } from '@/world/partners';
@@ -393,6 +394,7 @@ export function withdraw(agreement: Agreement, at: Ms): void {
   }
   if (taken.length)
     deliverEmail({
+      to: (agreement.companyId && companyAddress(agreement.companyId)) || undefined,
       from: {
         name: agreement.counterpartyName,
         email: agreement.counterpartyEmail ?? 'notices@docusign.net'

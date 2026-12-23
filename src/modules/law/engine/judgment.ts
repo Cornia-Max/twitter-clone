@@ -6,7 +6,7 @@ import { closeClaim, closeOwed, getAgreement } from '@/world/agreements';
 import { noteAbout } from '@/world/actors';
 import { usd } from '@/world/money';
 import { change, dropDeadlines, enter, meet, openDeadlines, other } from './docket';
-import { debtorOf, outstanding } from './money';
+import { debtorOf, feeOf, outstanding } from './money';
 import { reportJudgment } from './news';
 import { postNotice } from './post';
 import { caseOf, courtOf } from './state';
@@ -75,7 +75,9 @@ function termsToldTo(file: LegalCase, payBy: Ms, appealBy: Ms | null): string {
       ? 'It cannot be appealed.'
       : authority
         ? `Whoever does not agree can send an appeal with its grounds to this address until ${longDay(appealBy)}.`
-        : `An appeal has to be filed by ${longDay(appealBy)}.`
+        : courtOf(file).host
+          ? `An appeal has to be filed by ${longDay(appealBy)}, at ${courtOf(file).host}${feeOf(file, 'appeal') ? '' : ' or by mail to this address'}.`
+          : `An appeal has to be filed by ${longDay(appealBy)}: write to this address and say why.${feeOf(file, 'appeal') ? ` It costs ${usd(feeOf(file, 'appeal'))}, which the court takes from your account.` : ' It costs nothing.'}`
   ]
     .filter(Boolean)
     .join(' ');
@@ -240,8 +242,9 @@ export function maybeClose(id: Id, at: Ms = clock.now()): void {
   if (outstanding(file) > 0 || openDeadlines(file).some(({ kind }) => kind === 'order')) return;
   const owed = file.judgment.amountCents + file.judgment.costsCents;
   const waiting = openDeadlines(file).some(({ kind }) => kind === 'appeal');
-  // Whoever has paid in full has accepted the judgment.
-  if (waiting && !(owed > 0 && file.judgment.paidCents >= owed)) return;
+  // Whoever has paid in full has accepted the judgment. A fine is paid because it has to be, and comes back if the
+  // conviction falls.
+  if (waiting && (file.kind === 'criminal' || !(owed > 0 && file.judgment.paidCents >= owed))) return;
   closeCase(id, file.outcome ?? { result: 'dismissed', amountCents: 0, orders: [], at }, at);
 }
 

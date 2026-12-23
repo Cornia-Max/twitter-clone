@@ -77,6 +77,14 @@ describe('who comes', () => {
     expect(comes(({ handle }) => handle === 'realDonaldTrump')).toBeGreaterThan(65);
     expect(comes(({ speaks }) => !!speaks)).toBeGreaterThan(80);
   });
+  it('nobody twice: a president the player turned to answers by himself', () => {
+    const post = 'We are hiring 500 people in Ohio. mr president with respect, what changes for us';
+    const guests = Array.from({ length: 100 }, (_, i) =>
+      guestsFor(heard(post, { id: `q${i}`, answering: ['realDonaldTrump'] }), [])
+    ).flat();
+    expect(guests.some(({ handle }) => handle === 'realDonaldTrump')).toBe(false);
+    expect(guests.some(({ speaks, why }) => speaks && why === 'passing')).toBe(false);
+  });
   it('a natural rival, not any firm of the same drawer, and nobody of the same house', () => {
     const rivals = (text: string): string[] => [
       ...new Set(

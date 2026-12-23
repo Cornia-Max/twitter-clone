@@ -111,15 +111,17 @@ const INTERVAL = { calm: 14 * MINUTE, normal: 7 * MINUTE, busy: 3.5 * MINUTE };
 export const ambientEvery = (): Ms => INTERVAL[settings.get().activity] * (xInFront() ? 1 : 7);
 
 let writing = false;
+/** After a question that failed. Not kept: whoever loads the page again has waited long enough. */
+let failed = 0;
+let restUntil = 0;
 
 /** What the regulars post when nothing in particular happens. One call covers the whole stretch until the next. */
 export async function ambient(now: Ms): Promise<void> {
   const { lastAmbientAt } = life.get();
   const every = ambientEvery();
-  if (writing || now - lastAmbientAt < every || !brainAvailable('ambient')) return;
+  if (writing || now - lastAmbientAt < every || Date.now() < restUntil || !brainAvailable('ambient')) return;
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   writing = true;
-  life.set((s) => void (s.lastAmbientAt = now));
   try {
     await peopleKnown();
     // Coming back after a while: the time in between was lived, not skipped.
@@ -139,6 +141,8 @@ export async function ambient(now: Ms): Promise<void> {
     await write({
       system: AMBIENT_SYSTEM,
       task: 'x.ambient',
+      // After days that were skipped this is what X shows, and it does not wait until everybody else has answered.
+      lane: gap > DAY / 2 ? 'react' : 'ambient',
       cast,
       count,
       timeline,
@@ -147,7 +151,11 @@ export async function ambient(now: Ms): Promise<void> {
       // Most of what one finds is from the last hours.
       times: (i, n) => to - (1 - (i + chaos.next()) / n) ** (to - from > DAY / 2 ? 2.2 : 1) * (to - from)
     });
+    failed = 0;
+    // Only now: a page that was closed while they still wrote would else find X as empty as before, and wait again.
+    life.set((s) => void (s.lastAmbientAt = now));
   } catch (error) {
+    restUntil = Date.now() + Math.min(every, 1.5 * MINUTE * 2 ** failed++);
     if (!(error instanceof BrainError)) throw error;
   } finally {
     writing = false;

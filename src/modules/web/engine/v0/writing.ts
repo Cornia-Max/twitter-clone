@@ -80,10 +80,22 @@ export function sentences(text: string): string[] {
   ];
 }
 
+/** `\u2019` is an apostrophe in a string. Between two tags, visitors would read it as it stands. */
+export const readable = (path: string, text: string): string =>
+  /\.(tsx|jsx)$/.test(path)
+    ? text.replace(/>[^<>{}]*\\u[\da-f]{4}[^<>{}]*(?=[<{])/gi, (words) =>
+        // Not a plain quote or bracket: that could end a string.
+        words.replace(/\\u(?!00[0-7])([\da-f]{4})/gi, (_, code: string) =>
+          String.fromCharCode(parseInt(code, 16))
+        )
+      )
+    : text;
+
 /** Puts one finished piece of the answer into the project. */
 async function apply(chatId: Id, piece: Piece, out: Written): Promise<void> {
   const chat = chatOf(chatId)!;
-  const write = async (path: string, text: string): Promise<void> => {
+  const write = async (path: string, written: string): Promise<void> => {
+    const text = readable(path, written);
     if (shows(path)) {
       const [before, after] = [sentences((await read(chatId, path)) ?? ''), sentences(text)];
       out.texts.gone.push(...before.filter((one) => !after.includes(one)));

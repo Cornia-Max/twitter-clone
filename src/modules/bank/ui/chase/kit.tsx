@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Menu } from '@/ui/menu';
 import { usd } from '@/world/money';
+import { bankName } from '@/world/pay/total';
 import { ending, labelOf, nameOf } from '../../engine/accounts';
 import type { ReactNode } from 'react';
 import type { SurfaceProps } from '@/contracts/module';
@@ -393,12 +394,18 @@ export function Choice<T extends string>({
   );
 }
 
+/** An account somewhere else says where, once. */
+const placed = (a: MoneyAccount): string => {
+  const bank = bankName(a.institution).toUpperCase();
+  return a.institution === 'chase' || title(a).startsWith(bank) ? title(a) : `${bank} ${title(a)}`;
+};
+
 export const accountOptions = (
   accounts: MoneyAccount[]
 ): { value: string; label: string; detail: string }[] =>
   accounts.map((a) => ({
     value: a.id,
-    label: a.institution === 'chase' ? title(a) : `${a.institution.toUpperCase()} ${title(a)}`,
+    label: placed(a),
     detail: usd(a.balanceCents)
   }));
 

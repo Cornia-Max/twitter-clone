@@ -25,6 +25,8 @@ export interface Done {
   undo?: Undo;
   /** Visitors may notice: everything is tested again afterwards. */
   changed?: boolean;
+  /** The tests that follow are the step, this one is not shown. */
+  quiet?: boolean;
   /** Only the person can say yes to this. */
   offer?: { label: string; note?: string; args?: Record<string, string> };
   /** A page of this world where the person adds what only they know. */
@@ -76,3 +78,6 @@ export const orStop = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
       signal.addEventListener('abort', off, { once: true });
     })
   ]);
+
+/** The button that leads to what Stripe still wants to know before it pays out real money. */
+export const FINISH = 'Finish at Stripe';

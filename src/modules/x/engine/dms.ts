@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { brain } from '@/brain';
 import { bus } from '@/kernel/bus';
-import { clock, SECOND } from '@/kernel/clock';
+import { clock, DAY, HOUR, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
@@ -34,7 +34,8 @@ import type { ActResult, OutgoingMessage, StoredMessage } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    'x.dm.answer': { conversationId: Id };
+    /** `looks`: how often they passed over it already. */
+    'x.dm.answer': { conversationId: Id; looks?: number };
     'x.dm.seen': { conversationId: Id };
     'x.dm.typing': { conversationId: Id; byId: Id };
     'x.dm.deliver': {
@@ -245,17 +246,30 @@ function holdBack(id: Id, unsent = unsentIn(id)): { firstAt: Ms; putBack: () => 
 const thinking = new Set<Id>();
 
 /** `happened`: something only `actorId` knows, from their own phone. */
-async function answer(id: Id, at: Ms, happened?: string, actorId?: Id): Promise<void | { retryIn: Ms }> {
+async function answer(
+  id: Id,
+  at: Ms,
+  happened?: string,
+  actorId?: Id,
+  looks = 0
+): Promise<void | { retryIn: Ms }> {
   if (thinking.has(id)) return { retryIn: 5 * SECOND };
   thinking.add(id);
   try {
-    await decideAnswer(id, at, happened, actorId);
+    await decideAnswer(id, at, happened, actorId, looks);
   } finally {
     thinking.delete(id);
   }
 }
 
-async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Promise<void> {
+/** How long until somebody who passed over a message goes through their requests again. After the last time it stays there. */
+const NEXT_LOOK: [from: Ms, to: Ms][] = [
+  [1.5 * HOUR, 7 * HOUR],
+  [14 * HOUR, 30 * HOUR],
+  [2 * DAY, 5 * DAY]
+];
+
+async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id, looks = 0): Promise<void> {
   const conversation = conversationOf(id);
   const history = messagesOf(id);
   const last = history.at(-1);
@@ -292,11 +306,19 @@ async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Prom
   });
   const unsent = unsentIn(id);
   const office = officeOf(actor);
-  // It stays an unopened request, the way most messages to famous accounts do.
+  // It stays an unopened request for now, the way most messages to famous accounts do.
   // A proposal lies on the desk of whoever decides about such things, and they say themselves whether it is worth a word.
   const offered = actor.real && actor.kind === 'org' && TOGETHER.test(last.text);
-  if (!happened && !unsent.length && !office && !offered && !inTalks(actor.id) && !chaos.chance(chance))
+  if (!happened && !unsent.length && !office && !offered && !inTalks(actor.id) && !chaos.chance(chance)) {
+    const next = NEXT_LOOK[looks];
+    if (next)
+      schedule(
+        'x.dm.answer',
+        { conversationId: id, looks: looks + 1 },
+        { in: chaos.float(...next), key: `x.dm:${id}` }
+      );
     return;
+  }
 
   const recent = postsBy(author.id).slice(0, 3);
   const draft = unsent.length
@@ -516,7 +538,9 @@ function announce(conversation: XConversation, fromId: Id, body: string, at: Ms)
 export const startDms = (): Unsubscribe[] => [
   bus.on('x.stranger', ({ accountId, actorId, text, at }) => writeToPlayer(accountId, actorId, text, at)),
   openPayRoom('x_dm', ({ ref, happened, actorId }) => answer(ref, clock.now(), happened, actorId)),
-  onClaudeTask('x.dm.answer', ({ conversationId: id }, at) => answer(id, at)),
+  onClaudeTask('x.dm.answer', ({ conversationId: id, looks }, at) =>
+    answer(id, at, undefined, undefined, looks)
+  ),
   onTask('x.dm.act', async ({ conversationId: id, actorId, action }) => {
     const conversation = conversationOf(id);
     const transcript = conversation ? messagesOf(id).map((m) => lineOf(m, conversation)) : [];

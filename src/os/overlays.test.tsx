@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { saveFailed, saveWorked } from '@/kernel/slice';
 import { Dialog } from '@/ui/dialog';
-import { closeSheet, openSheet, osUi } from './api';
+import { closeSheet, openSheet, openUrl, osUi, systemBack } from './api';
 import { SystemOverlays } from './overlays';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -29,6 +29,17 @@ describe('system sheets', () => {
     await act(async () => closeSheet(osUi.get().sheets[0].id));
     expect(host.querySelector('[role=dialog]')).toBeNull();
   });
+});
+
+it('shows a web page on top of a sheet, and Back returns to it', async () => {
+  act(() => root.render(<SystemOverlays />));
+  await act(async () => void openSheet(() => <p>Privacy and Terms</p>));
+  await act(async () => openUrl('https://policies.google.com/terms'));
+  expect(host.querySelector('[role=dialog][aria-label="policies.google.com"]')).toBeTruthy();
+  await act(async () => systemBack());
+  expect(host.querySelector('[aria-label="policies.google.com"]')).toBeNull();
+  expect(host.textContent).toContain('Privacy and Terms');
+  await act(async () => closeSheet(osUi.get().sheets[0].id));
 });
 
 it('warns for as long as the world cannot be saved', async () => {

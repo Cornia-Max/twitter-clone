@@ -239,9 +239,17 @@ export const pip: Program = async (p) => {
     }
     for (let t = 0; ; t += 0.2) {
       const done = Math.min(1, seconds ? t / seconds : 1);
-      const cells = Math.round(done * 40);
+      const left = seconds - Math.min(t, seconds);
+      const parts = [
+        `${mb(file.size * done).replace(/ .*/, '')}/${mb(file.size)}`,
+        `${mb(speed)}/s`,
+        `0:${String(Math.floor(left / 60)).padStart(2, '0')}:${String(Math.ceil(left) % 60).padStart(2, '0')}`
+      ];
+      // On a phone the bar gives way: a line that wraps cannot be drawn over.
+      const wide = Math.max(0, Math.min(40, p.cols - parts.join(' ').length - 10));
+      const cells = Math.round(done * wide);
       p.out(
-        `\r   \x1b[${done === 1 ? 32 : 31}m${'━'.repeat(cells)}\x1b[90m${'━'.repeat(40 - cells)}\x1b[0m \x1b[32m${mb(file.size * done).replace(/ .*/, '')}/${mb(file.size)}\x1b[0m \x1b[31m${mb(speed)}/s\x1b[0m eta \x1b[36m0:${String(Math.floor((seconds - Math.min(t, seconds)) / 60)).padStart(2, '0')}:${String(Math.ceil(seconds - Math.min(t, seconds)) % 60).padStart(2, '0')}\x1b[0m`
+        `\r\x1b[K   \x1b[${done === 1 ? 32 : 31}m${'━'.repeat(cells)}\x1b[90m${'━'.repeat(wide - cells)}\x1b[0m \x1b[32m${parts[0]}\x1b[0m \x1b[31m${parts[1]}\x1b[0m eta \x1b[36m${parts[2]}\x1b[0m`
       );
       if (done === 1) break;
       await p.sleep(Math.min(200, (seconds - t) * 1000));

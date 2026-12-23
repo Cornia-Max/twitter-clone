@@ -146,6 +146,21 @@ describe('for you ranking', () => {
     const list = Array.from({ length: 5 }, (_, i) => candidate(`a${i}`, { authorId: 'a' }));
     expect(rankFeed(list, { now: 0, limit: 5 })).toHaveLength(1);
   });
+  it('shows an ordinary person once on a page, and does not talk about one matter only', () => {
+    const now = HOUR;
+    const crowd = Array.from({ length: 30 }, (_, i) =>
+      candidate(`c${i}`, { authorId: `p${i % 8}`, provenance: 'fictional', likes: 4, matter: 'own' })
+    );
+    const real = Array.from({ length: 30 }, (_, i) => candidate(`r${i}`, { authorId: `r${i % 15}` }));
+    const ids = rankFeed([...crowd, ...real], { now, limit: 24 });
+    const own = ids.filter((id) => id.startsWith('c'));
+    expect(ids).toHaveLength(24);
+    expect(new Set(own.map((id) => Number(id.slice(1)) % 8)).size).toBe(own.length);
+    for (let i = 0; i + 10 <= ids.length; i++)
+      expect(ids.slice(i, i + 10).filter((id) => id.startsWith('c')).length).toBeLessThanOrEqual(3);
+    // Alone they do not fill a wall either; the real posts come in behind them.
+    expect(rankFeed(crowd, { now, limit: 24 }).length).toBeLessThanOrEqual(3);
+  });
   it('counts a repost as its reposter speaking', () => {
     const list = Array.from({ length: 12 }, (_, i) => candidate(`r${i}`, { repostedBy: 'fan' }));
     const others = Array.from({ length: 12 }, (_, i) => candidate(`o${i}`, { likes: 0, createdAt: -DAY }));

@@ -1,115 +1,13 @@
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { ChevronRight, Search, X } from 'lucide-react';
-import { tryService } from '@/kernel/services';
-import { mirror } from '@/mirror';
-import { searchWikidata, wikidataCompany } from '@/mirror/wikidata';
 import { Spinner } from '@/ui/spinner';
 import { getActor } from '@/world/actors';
-import { employerActor, hostOf, isAddress, SHELVES } from '@/world/employers';
-import { ORGS } from '@/world/orgs';
+import { employerActor, SHELVES } from '@/world/employers';
+import { far, near, plainName as plain } from '@/world/find-company';
 import { CompanyLogo } from './logo';
+import type { Hit } from '@/world/find-company';
 import type { Id } from '@/contracts/common';
-
-interface Hit {
-  key: string;
-  name: string;
-  detail: string;
-  domain?: string;
-  /** Finds out who that is. Null when nothing reliable came up. */
-  pick: () => Id | null | Promise<Id | null>;
-}
-
-const plain = (text: string): string =>
-  text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, '');
-const SHELF = SHELVES.flatMap(({ title, items }) => items.map((item) => ({ ...item, about: title })));
-
-/** At once, from what the phone knows. */
-function near(query: string): Hit[] {
-  const wanted = plain(query);
-  if (!wanted) return [];
-  const all = [
-    ...SHELF.map(({ name, domain, about }) => ({ name, domain, detail: about })),
-    ...ORGS.map(({ name, domain }) => ({ name, domain, detail: domain }))
-  ];
-  return all
-    .filter(({ domain }, i) => all.findIndex((one) => one.domain === domain) === i)
-    .filter(({ name, domain }) => plain(name).includes(wanted) || plain(domain).startsWith(wanted))
-    .sort((a, b) => Number(plain(b.name).startsWith(wanted)) - Number(plain(a.name).startsWith(wanted)))
-    .slice(0, 5)
-    .map(({ name, domain, detail }) => ({
-      key: domain,
-      name,
-      domain,
-      detail,
-      pick: () => employerActor({ name, domain }).id
-    }));
-}
-
-const siteOf = async (name: string): Promise<string | null> => {
-  const base = plain(name);
-  const hit = (await mirror.webSearch(`${name} official website`)).find(({ url }) =>
-    plain(new URL(url).hostname).includes(base.slice(0, 12))
-  );
-  return hit ? hostOf(hit.url) : null;
-};
-
-/** Everything else that exists: an address, an entry in the open register of the world, a name on the web. */
-async function far(query: string): Promise<Hit[]> {
-  if (isAddress(query)) {
-    const domain = hostOf(query);
-    const base = domain.split('.').at(-2) ?? domain;
-    return [
-      {
-        key: domain,
-        name: domain,
-        domain,
-        detail: 'Website',
-        pick: async () =>
-          (await tryService('agency')?.meet(domain))?.id ??
-          employerActor({ name: base[0].toUpperCase() + base.slice(1), domain }).id
-      }
-    ];
-  }
-  const entries = await searchWikidata(query);
-  const hits = entries.slice(0, 8).map((entry): Hit => ({
-    key: entry.id,
-    name: entry.name,
-    detail: entry.about,
-    pick: async () => {
-      const domain = hostOf((await wikidataCompany(entry.id))?.website ?? '') || (await siteOf(entry.name));
-      return domain ? employerActor({ name: entry.name, domain, about: entry.about }).id : null;
-    }
-  }));
-  if (hits.length) return hits;
-  const pages = await mirror.wikiSearch(query, 5);
-  if (pages.length)
-    return pages.map((page): Hit => ({
-      key: page.title,
-      name: page.title,
-      detail: page.snippet,
-      pick: async () => {
-        const domain = await siteOf(page.title);
-        return domain ? employerActor({ name: page.title, domain, about: page.snippet }).id : null;
-      }
-    }));
-  return [
-    {
-      key: `web:${query}`,
-      name: query,
-      detail: 'Look for its website',
-      pick: async () => {
-        const met = await tryService('agency')?.meet(query);
-        if (met?.kind === 'org') return met.id;
-        const domain = await siteOf(query);
-        return domain ? employerActor({ name: query, domain }).id : null;
-      }
-    }
-  ];
-}
 
 const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-current';
 const SOFT = 'text-[#5a616d] dark:text-[#a2a9b5]';

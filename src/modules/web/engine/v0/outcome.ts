@@ -188,11 +188,17 @@ export async function testSite(
       });
     }
   const pay = items.find(({ what }) => what === 'payments');
-  if (pay?.ok && attached.stripe?.limit) pay.text += '. Test payments until Stripe has approved the account';
+  // The key the site was built with decides whose money it is.
+  if (pay?.ok)
+    pay.text += /^[a-z]+_live_/.test(
+      web.get().deployedEnv[project.productionId ?? '']?.STRIPE_SECRET_KEY ?? ''
+    )
+      ? '. Stripe has approved the account, buyers pay with real money'
+      : '. Test payments until Stripe has approved the account';
   return { host: at, items };
 }
 
-export const outcomeWords = ({ host, items }: Outcome): string =>
-  `Tested just now with real requests, at https://${host}:\n${items
+export const outcomeWords = ({ host, items }: Outcome, when = 'Tested just now'): string =>
+  `${when} with real requests, at https://${host}:\n${items
     .map(({ name, ok, text }) => `- ${name}: ${ok ? 'works' : 'DOES NOT WORK'}. ${text}`)
     .join('\n')}`;

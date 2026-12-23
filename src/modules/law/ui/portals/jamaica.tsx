@@ -237,7 +237,7 @@ const Home = ({
     </div>
     <p>
       The purpose of this website is to provide information about the Supreme and Parish Courts and access to
-      the procedures and daily activities at the Supreme Court.
+      their procedures and daily activities.
     </p>
   </div>
 );

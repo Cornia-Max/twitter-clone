@@ -289,7 +289,7 @@ export interface WebService {
   createProject(input: { name: string; volume: string; root?: string; framework?: string }): HostingProject;
   updateProject(
     projectId: Id,
-    patch: Partial<Pick<HostingProject, 'name' | 'root' | 'framework' | 'env' | 'envBy'>>
+    patch: Partial<Pick<HostingProject, 'name' | 'root' | 'volume' | 'framework' | 'env' | 'envBy'>>
   ): void;
   /** The variables of one environment, as its next deployment gets them (or `vercel env pull`, for development). */
   envOf(projectId: Id, target: EnvTarget): Record<string, string>;

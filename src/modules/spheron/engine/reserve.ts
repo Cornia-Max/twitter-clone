@@ -329,6 +329,17 @@ async function sendContract(terms: Terms, hourlyCents: number): Promise<string> 
   return `A contract for ${count}x ${gpuName} from ${date(terms.startsAt)} at ${usd(Math.round(hourlyCents))} per GPU and hour was sent through DocuSign${terms.depositCents ? `, deposit ${usd(terms.depositCents)}` : ''}.`;
 }
 
+/** The price they were given for the same GPU: nobody pays more for each one because they order more of them. */
+const givenPrice = ({ skuId, gpuCount, months }: Pick<Terms, 'skuId' | 'gpuCount' | 'months'>): number =>
+  Math.min(
+    ...Object.values(reservations.get().items)
+      .filter(
+        (r) => r.skuId === skuId && r.status !== 'ended' && r.gpuCount <= gpuCount && r.months <= months
+      )
+      .map(({ hourlyCents }) => hourlyCents),
+    Infinity
+  );
+
 /** What the staff can do about reserved clusters, by the prices of the day. */
 export function reservationChanges(): Ability[] {
   const compute = tryService('compute');
@@ -336,11 +347,15 @@ export function reservationChanges(): Ability[] {
   const prices = (tryService('cloud')?.listPrices(SERVICE) ?? [])
     .map(({ skuId, hourlyCents }) => `${skuId} $${(hourlyCents / 100).toFixed(2)}`)
     .join(', ');
+  const given = byStart(reservations.get().items)
+    .filter(({ status }) => status !== 'ended')
+    .map((r) => `${r.gpuCount}x ${r.skuId} for ${r.months} months at $${(r.hourlyCents / 100).toFixed(2)}`)
+    .join(', ');
   return [
     {
       id: 'send_reservation_contract',
       approvedOnly: true,
-      what: `send the contract for a reserved cluster to the player through DocuSign. The one way to reserve many GPUs: signature, deposit invoice, capacity held and handover on the start date follow from it by themselves, so issue no invoice and book nothing for it. Only when their business is approved, before or with this very decision, and they named GPU, number, start and term. amount: US dollars per GPU and hour (15% to 40% below the list price for a big long order; never below half of it). text: exactly like "1024x h100-sxm, start 2027-01-12, 12 months, deposit $1200000, notice 30 days". A new contract takes the place of one that has not started yet, signed or not: with the new signature the player has only the new one, and a deposit paid for the old one goes back. Say that when it is so, and never that both stay. What is running already stays beside it. The deposit is usually up to one month of the price for a young company. List prices per GPU and hour: ${prices || 'not available'}. For another GPU name a price you can stand for. Today is ${new Date(clock.now()).toISOString().slice(0, 10)}.`,
+      what: `send the contract for a reserved cluster to the player through DocuSign. The one way to reserve many GPUs: signature, deposit invoice, capacity held and handover on the start date follow from it by themselves, so issue no invoice and book nothing for it. Only when their business is approved, before or with this very decision, and they named GPU, number, start and term. amount: US dollars per GPU and hour (15% to 40% below the list price for a big long order; never below half of it). text: exactly like "1024x h100-sxm, start 2027-01-12, 12 months, deposit $1200000, notice 30 days". A new contract takes the place of one that has not started yet, signed or not: with the new signature the player has only the new one, and a deposit paid for the old one goes back. Say that when it is so, and never that both stay. What is running already stays beside it. The deposit is usually up to one month of the price for a young company. ${given ? `They have a contract for ${given}: as many or more of the same GPU for as long or longer never cost more per GPU than that. ` : ''}List prices per GPU and hour: ${prices || 'not available'}. For another GPU name a price you can stand for. Today is ${new Date(clock.now()).toISOString().slice(0, 10)}.`,
       allow: ({ amount = 0, text = '' }) => {
         const terms = readReservation(text);
         if (typeof terms === 'string') return terms;
@@ -349,6 +364,9 @@ export function reservationChanges(): Ability[] {
         const list = listPrice(terms.skuId);
         if (list && amount * 100 < list * 0.45)
           return `that is below cost: the list price is $${(list / 100).toFixed(2)} per GPU and hour`;
+        const given = givenPrice(terms);
+        if (amount * 100 > given + 0.5)
+          return `they have $${(given / 100).toFixed(2)} per GPU and hour in a contract for no more GPUs than this: a bigger order never costs more for each`;
         const twin = byStart(reservations.get().items).find(
           (r) =>
             r.status === 'deposit' &&
@@ -394,6 +412,11 @@ function returnDeposit(id: Id, keepCents: Cents = 0): Cents {
   if (back <= 0 || !refund(deposit.txnId, keepCents ? back : undefined)) return 0;
   changeFile(spheronActor()!, (file) => {
     for (const one of file.invoices) if (one.id === deposit.id) one.status = 'refunded';
+    file.log.push({
+      at: clock.now(),
+      by: 'them',
+      text: `Deposit ${deposit.number}: ${usd(back)} sent back${keepCents ? `, ${usd(keepCents)} used for what was open` : ''}.`
+    });
   });
   return back;
 }
@@ -624,6 +647,11 @@ function finish(id: Id, reason: string, at: Ms, back: boolean): void {
   changeFile(spheronActor()!, (file) => {
     for (const one of file.bookings)
       if (one.id === id) Object.assign(one, { status: 'cancelled', until: at });
+    file.log.push({
+      at,
+      by: 'them',
+      text: `${r.gpuCount.toLocaleString('en-US')}x ${r.gpuName} ended: ${reason}.`
+    });
   });
   endAgreement(r.agreementId, back ? 'completed' : 'terminated', reason);
   const returned = back && !open.length ? returnDeposit(id) : 0;
@@ -679,6 +707,13 @@ export function giveNotice(id: Id): Ms | undefined {
     return clock.now();
   }
   change(id, { endsAt: last });
+  changeFile(spheronActor()!, (file) => {
+    file.log.push({
+      at: clock.now(),
+      by: 'player',
+      text: `Gave notice for ${r.gpuCount.toLocaleString('en-US')}x ${r.gpuName}, last day ${date(last)}`
+    });
+  });
   schedule('spheron.cluster.end', { id }, { at: last, key: `cluster-end:${id}` });
   tell(r, 'We received your notice', `Your cluster ends on ${date(last)}. Save what you need before then.`);
   return last;

@@ -84,11 +84,16 @@ const ORDERS = [
   'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, number INTEGER NOT NULL, product TEXT NOT NULL, amount INTEGER NOT NULL, quantity INTEGER NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, address TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, sent_at INTEGER, token TEXT)'
 ];
 
+const MESSAGES = [
+  'CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, about TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, fields TEXT NOT NULL, created_at INTEGER NOT NULL)'
+];
+
 export const coreTables = (kits: string[]): string => {
   const list = [
     ...(kits.includes('auth') ? USERS : []),
     ...(kits.includes('billing') ? SUBSCRIPTIONS : []),
-    ...(kits.includes('shop') ? ORDERS : [])
+    ...(kits.includes('shop') ? ORDERS : []),
+    ...(kits.includes('inbox') ? MESSAGES : [])
   ];
   return `/** Accounts${kits.includes('billing') ? ' and subscriptions' : ''}${kits.includes('shop') ? ' and orders' : ''}. Written by the sign-up and payment code. */\nexport const coreTables: string[] = [\n${list.map((sql) => `  '${sql}'`).join(',\n')}\n];\n`;
 };

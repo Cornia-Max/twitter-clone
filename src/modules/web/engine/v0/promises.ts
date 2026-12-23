@@ -45,6 +45,18 @@ const RULES: { says: RegExp; can: (code: Code) => boolean; but: string }[] = [
     says: /\b(?:sign|log|continue)\b[- ]?(?:in |up )?with (?:google|github|apple|facebook)\b/i,
     can: ({ server }) => /oauth/i.test(server),
     but: 'the sign-in works with email and password only'
+  },
+  {
+    says: /\b(?:start|get started|begin|try it|sign up)\b[^.]{0,12}\bfree\b|\bfree (?:plan|tier)\b/i,
+    can: ({ kits, plans }) =>
+      !kits.includes('billing') || /"trialDays"\s*:\s*[1-9]|"amount"\s*:\s*0\b/.test(plans),
+    but: 'every plan in lib/plans.json costs money from the first day'
+  },
+  {
+    // What belongs into the last answer has slipped onto the page.
+    says: /\bplans\.json\b|\b(?:lib|db)\/(?:plans|tables|owner|shop|stripe|auth)\.\w+|\bstripe\b[^.]{0,30}\btest mode\b/i,
+    can: () => false,
+    but: 'that is a note for the owner of the site, not for its visitors. Take it out'
   }
 ];
 
@@ -64,8 +76,21 @@ export function emptyPromises(files: Map<string, string>, kits: readonly Kit[]):
   };
   const found: string[] = [];
   for (const [path, text] of own) {
+    // A form that ends in a table: the visitor waits for an answer from somebody who never hears of it.
+    if (
+      path.includes('/api/') &&
+      /insert into/i.test(text) &&
+      /\bemail\b/.test(text) &&
+      !/currentUser/.test(text) &&
+      !/\bownerEmail\b|\bsendMail\b|@\/lib\/inbox/.test(code.server)
+    )
+      found.push(
+        `${path.slice(1)} puts what visitors send into a table, but the owner never gets to see it. Use the part "inbox", send the form to /api/inbox and leave this route and its table out.`
+      );
     if (!/\.(tsx|jsx|html?|mdx?)$/.test(path) && path !== PLANS_FILE) continue;
-    for (const sentence of sentences(text))
+    // Buttons promise as well, in two words.
+    const labels = [...text.matchAll(/>\s*([^<>{}=;]{4,40}?)\s*(?=<)/g)].map(([, one]) => one);
+    for (const sentence of new Set([...sentences(text), ...labels]))
       for (const { says, can, but } of RULES)
         if (says.test(sentence) && !can(code))
           found.push(`${path.slice(1)} says "${sentence.slice(0, 160)}", but ${but}.`);

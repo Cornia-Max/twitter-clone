@@ -225,7 +225,7 @@ function chargeWith(
         ? [
             {
               title: `Report of ${officer.rank} ${officer.name}`,
-              text: `Arrest: ${custody.reason}.\n\n${custody.facts.join('\n\n')}`
+              text: `Arrest: ${custody.reason.replace(/[.\s]+$/, '')}.\n\n${custody.facts.join('\n\n')}`
             }
           ]
         : []),
@@ -275,14 +275,16 @@ function bail(custody: Custody, dollars: number, text: string): string {
   const [offence, ...rest] = text.split('|').map((part) => part.trim());
   const conditions = rest.join(' ').trim();
   const terms = `${word(dollars)}${conditions ? `. Conditions: ${conditions}` : ''}`;
+  const now = custodyOf(custody.id) ?? custody;
+  // Free first: the letters about the hearing say how the player gets there.
+  finish({ ...custody, caseId: undefined }, 'bail');
   chargeWith(
-    custody,
+    now,
     offence || custody.reason,
     terms,
     clock.now() + chaos.int(3, 8) * DAY,
     Math.round(dollars * 100)
   );
-  finish({ ...custody, caseId: undefined }, 'bail');
   return `${playerName()} was charged with ${offence || custody.reason} and let go until the hearing: ${terms}`;
 }
 
@@ -372,7 +374,7 @@ function stationOutcomes(visit: Visit): Ability[] {
         ]),
     {
       id: 'charge_and_bail',
-      what: `The sergeant charges the player and lets them go until the hearing: ${law.bail} amount: the sum in US dollars, 0 for their own word. text: the offence as the law here names it, then | and the conditions, if any.`,
+      what: `The sergeant charges the player and lets them go until the hearing: ${law.bail} amount: the sum in US dollars, 0 for their own word. text: the offence as the law here names it, then | and the conditions, if any, without repeating that they are let go.`,
       allow: ({ amount = 0, text }) =>
         amount < 0 || amount > 20_000 ? 'between 0 and 20000 dollars' : said({ text }),
       run: ({ amount = 0, text = '' }) => bail(custody, amount, text)
@@ -413,7 +415,7 @@ function stationDirection(visit: Visit, so: SceneSoFar): Direction {
     }
 - ${law.hold} Silence is allowed and is not held against them more than the rights read out say.
 - Whoever asks for a lawyer gets one, and until the lawyer is there nobody asks about the matter.${mine ? '' : ` The list of lawyers hangs on the wall: the player can ring one themselves, or the sergeant rings the free one (call_duty_lawyer).`}${custody.coming ? ` ${getActor(custody.coming.lawyerId)?.name ?? 'A lawyer'} has been called and comes in by themselves within minutes: do not let them enter, do not speak for them.` : ''}
-${mine ? `- For the player: ${mine.how} They want to speak to their client first, stop questions that go too far, and bargain with the sergeant for release. What only the client may hear: "do" is "whispers to you", "say" the whispered words, at most 20.` : ''}
+${mine ? `- For the player: ${mine.how} There is only this one: any other lawyer of the player who is still in the room has been replaced and leaves now (leaves). They want to speak to their client first, stop questions that go too far, and bargain with the sergeant for release. What only the client may hear: "do" is "whispers to you", "say" the whispered words, at most 20.` : ''}
 - The player keeps their phone on the counter: one call to a lawyer or family is allowed.
 - The sergeant decides from the file and from how the player behaves here. Nobody is hurt, nobody is kept for show. A decision only counts through its ability, used in the same moment in which it is spoken.
 The file on this person:
@@ -448,6 +450,21 @@ export function sitAndWait(): void {
   );
 }
 
+/** The first words tell the price: who has all day, who has six more of these, and whom the whole building knows. */
+function firstWords(lawyerId: Id, name: string): string {
+  const { hourlyCents = 0 } =
+    tryService('law')
+      ?.defenders?.()
+      .find(({ id }) => id === lawyerId) ?? {};
+  if (!hourlyCents)
+    return `Hello. ${name}, I am the free lawyer today. You are my fifth today, so quickly: what do they say you did?`;
+  if (hourlyCents < 20_000)
+    return `${name}, sorry, I came as fast as I could. ${playerName()}? Good. Has anybody asked you anything yet?`;
+  if (hourlyCents < 60_000)
+    return `Good day. ${name}, for ${playerName()}. Before anybody asks another question I would like the file and five minutes with my client.`;
+  return `${name}. I believe we know each other here. ${playerName()} says nothing from now on, and I would like to hear in one sentence why this is not over yet.`;
+}
+
 function lawyerComes(lawyerId: Id, place: Place): void {
   const actor = getActor(lawyerId);
   const outside = tryService('outside');
@@ -463,10 +480,10 @@ function lawyerComes(lawyerId: Id, place: Place): void {
     place,
     until: clock.now() + HOUR,
     withIds: [lawyerId],
-    situation: `${actor.name}, ${actor.headline ?? 'lawyer'}, has just come in for ${playerName()} and speaks for them from now on.`,
+    situation: `${actor.name}, ${actor.headline ?? 'lawyer'}, has just come in for ${playerName()} and speaks for them from now on. A lawyer who was here for them before has been replaced: they hand over what they know in one sentence, take their coat and leave at once.`,
     arrival: {
       sign: `The door opens. ${actor.name} comes in with a folder under one arm.`,
-      says: `Good. ${actor.name}, I am here for ${playerName()}. Nobody asks anything until I have had a word with my client.`,
+      says: firstWords(lawyerId, actor.name),
       by: lawyerId,
       people: {
         [lawyerId]: {
@@ -1035,6 +1052,8 @@ export function startCustody(): Unsubscribe[] {
     holdTime('custody', () => {
       const now = held();
       if (!now?.next || now.next.at <= clock.now()) return null;
+      // On the drive there it is the drive that lasts: two things to sit through at once would let nobody skip either.
+      if (tryService('outside')?.whereabouts().travellingTo) return null;
       return { why: now.why.replace(/\.$/, ''), until: now.next.at, offer: now.next.label, mayRunFast: true };
     })
   ];

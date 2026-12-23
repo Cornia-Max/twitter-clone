@@ -61,7 +61,8 @@ export function Market({ navigate }: { navigate: (path: string) => void }): Reac
   const [open, setOpen] = useState(false);
   useEffect(openMarketplace, []);
   const live = useMemo(
-    () => Object.values(items).filter((l) => l.status === 'live' || l.status === 'under_offer'),
+    () =>
+      Object.values(items).filter((l) => !l.direct && (l.status === 'live' || l.status === 'under_offer')),
     [items]
   );
   const shown = live.filter((l) => fits(l, filter)).sort(SORTS[sort][1]);

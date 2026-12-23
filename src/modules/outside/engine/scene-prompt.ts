@@ -63,13 +63,16 @@ export function openingSchema(expected: string[], spots: string[]) {
       .array(
         z.object({
           who: oneOf([...expected, 'new']).describe('listed people keep their id, everybody else is new'),
-          name: z.string().describe('invented full name for new people'),
           role: z
             .string()
             .describe(
               'what one would call them at a glance, nobody the same as another: "the barista", "the man with the newspaper"'
             ),
           ...looks,
+          // After the looks, so that a man is not called Carmen.
+          name: z
+            .string()
+            .describe('invented full name for new people, one that this man or woman would really have'),
           spot: oneOf(spots),
           agenda: z.string().describe('what they want right now, unspoken, under 15 words')
         })
@@ -107,9 +110,9 @@ export function turnSchema(people: string[], spots: string[], abilities: string[
     enters: z
       .array(
         z.object({
-          name: z.string(),
           role: z.string().describe('what one would call them at a glance'),
           ...looks,
+          name: z.string().describe('one that this man or woman would really have'),
           spot: oneOf(spots),
           agenda: z.string(),
           say: z.string().nullable()

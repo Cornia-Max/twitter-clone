@@ -1,6 +1,7 @@
 import { brainAvailable, BrainError } from '@/brain';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { actors, converse, getActor } from '@/world/actors';
 import { handleSmsTo, receiveSms, sendSms, sms, smsHandlerFor } from '@/world/comms';
 import { grantPowers } from '@/world/powers';
@@ -83,6 +84,13 @@ function townOf(actor: Actor, { city }: GeoPlace): string {
     : ` in ${city}`;
 }
 
+/**
+ * Whoever decides or prosecutes a case sees the player in the courtroom, on the day the court sets, and nowhere else.
+ * Who signs for a sentence sees them when the office writes.
+ */
+export const byOrderOnly = (actorId: Id): boolean =>
+  /^(prosecutor|duty)_/.test(actorId) || !!tryService('law')?.roleOf?.(actorId)?.startsWith('the judge');
+
 /** Asks for a meeting in person. Used in conversations, by themselves, and at the end of a scene for "next time". */
 export const invitePower = (actor: Actor, near: GeoPlace = homePlace()): Power => {
   const shared = sharedPlaces(actor.id);
@@ -129,7 +137,7 @@ const doorOf = (actor: Actor): GeoPlace =>
 function powersOver(actor: Actor): Power[] {
   const [visit] = openWith(actor.id);
   const invitation: Power[] =
-    actor.kind === 'service' || actor.relation.blockedPlayer
+    actor.kind === 'service' || actor.relation.blockedPlayer || byOrderOnly(actor.id)
       ? []
       : // Nobody proposes that to a stranger out of the blue; asked for a coffee, they can say yes.
         [

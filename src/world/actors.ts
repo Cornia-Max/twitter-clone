@@ -95,8 +95,8 @@ export function noteAbout(
     const { relation } = s.byId[actorId];
     relation.sentiment = clamp(relation.sentiment + sentimentDelta, -100, 100);
     relation.familiarity = clamp(relation.familiarity + familiarityDelta, 0, 100);
-    relation.lastContactAt = at;
-    if (text) relation.notes = [...relation.notes.slice(-14), { at, text }];
+    relation.lastContactAt = Math.max(relation.lastContactAt ?? 0, at);
+    if (text) relation.notes = [...relation.notes.slice(-14), { at, text }].toSorted((a, b) => a.at - b.at);
   });
 }
 
@@ -156,6 +156,12 @@ const standing = ({ sentiment, familiarity }: Actor['relation']): string =>
     )
   ].join(', ');
 
+/** "This afternoon" in a note means the afternoon of that day. Without the distance it is read as today's. */
+function howLongAgo(at: Ms): string {
+  const days = Math.round((clock.now() - at) / DAY);
+  return days < 1 ? '' : `, ${days === 1 ? '1 day' : `${days} days`} ago`;
+}
+
 /** Prompt block describing who someone is, including what they remember. */
 export function actorCard(actor: Actor): string {
   const { traits: t, relation } = actor;
@@ -189,7 +195,7 @@ export function actorCard(actor: Actor): string {
       .slice(-8)
       .map(
         (note) =>
-          `Remembers (${inHomeTime(note.at, { month: 'numeric', day: 'numeric', year: 'numeric' })}): ${note.text}`
+          `Remembers (${inHomeTime(note.at, { month: 'numeric', day: 'numeric', year: 'numeric' })}${howLongAgo(note.at)}): ${note.text}`
       )
   ];
   return lines
@@ -338,6 +344,8 @@ onTask('actor.unblock', ({ actorId }) =>
 /** One mind, one conversation turn, any channel. Updates memory, mood and patience as a side effect. */
 export async function converse(request: ConverseRequest, lane: Lane = 'react'): Promise<ConverseResult> {
   const actor = getActor(request.actorId);
+  // Days may be skipped while they think. What they remember of it happened now.
+  const began = clock.now();
   const blocked = actor?.relation.blockedPlayer && canBlock(actor, request.channel);
   if (!actor || !actor.simulatable || (blocked && !request.mustReply))
     return { decision: 'ignore', delayMs: 0, messages: [] };
@@ -369,7 +377,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     ? ''
     : await lookUp({ who: actor, transcript: request.transcript, channel: request.channel, lane });
   // Whoever has the player as a customer works in the record first and says afterwards what was done there.
-  const desk = await deskWork(actor, request, lane);
+  const desk = request.owners ? undefined : await deskWork(actor, request, lane);
   if (!desk?.engaged) await thinkFirst(actor, request.transcript);
   const lastLine = request.transcript.filter(({ from }) => from === 'player').at(-1);
   const lastWords = lastLine?.text;
@@ -433,7 +441,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   const letGo = leaveIt(actor, request.place);
   const powers = powersOf(actor, 'talk').filter(
     ({ id, byHand }) =>
-      !(byHand && computer) && !desk?.taken(id) && !offered.some((ability) => ability.id === id)
+      !(byHand && computer) &&
+      !desk?.taken(id) &&
+      !offered.some((ability) => ability.id === id) &&
+      // What they write there already is their answer in public; done as a deed too, it would stand there twice.
+      !(id === 'answer_on_x' && request.channel === 'x_public')
   );
   let abilities = [...offered, ...(computer ? [computer] : []), ...(letGo ? [letGo] : []), ...powers];
   const refusals: string[] = [];
@@ -500,7 +512,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   const memory = plans
     ? `${PROMISED} ${(plans.args.text ?? '').split('\n')[0].slice(0, 160)}`
     : newToThem(actor, answer.memory);
-  noteAbout(actor.id, memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
+  noteAbout(actor.id, memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1, began);
   addStrike(actor.id, answer.conduct);
   const thought = clamp(answer.delayMinutes, 0, 4320) * MINUTE;
   const delayMs = Math.max(2 * SECOND, request.leaves?.(thought) ?? thought);
@@ -522,8 +534,12 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   if (letGo && planned.some(({ abilityId }) => abilityId === letGo.id)) letGo.run({});
   if (plans) sitDown(actor.id, plans.args, delayMs, request.place);
   // Their own powers take effect by themselves; what the caller offered is the caller's to carry out.
+  const bare = (text = ''): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  // Under a post they have just said it to everybody: a deed with the very same words would be a second copy of it.
+  const isSaid = (text?: string): boolean =>
+    request.channel === 'x_public' && !!bare(text) && messages.some((one) => bare(one) === bare(text));
   for (const { abilityId, args } of planned)
-    if (powers.some(({ id }) => id === abilityId))
+    if (powers.some(({ id }) => id === abilityId) && !isSaid(args.text))
       schedule('actor.act', { actorId: actor.id, powerId: abilityId, args }, { in: delayMs });
   desk?.settle(delayMs);
 

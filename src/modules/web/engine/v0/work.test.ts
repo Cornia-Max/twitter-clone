@@ -5,7 +5,7 @@ import { clock } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { createAccount } from '@/world/accounts';
-import { setAuto, wiring } from '@/world/connect';
+import { offerConnection, setAuto, wiring } from '@/world/connect';
 import { openDoor } from '@/world/hands/doors';
 import { setEsbuild } from '../builder/esbuild';
 import { fakeEsbuild } from '../builder/fake-esbuild';
@@ -17,9 +17,9 @@ import { webService } from '../index';
 import { domainConfig } from '../resolve';
 import { web } from '../state';
 import { mayPay } from './actions/domains';
-import { chatForProject } from './project';
+import { chatForProject, saveVersion } from './project';
 import { chatOf, v0 } from './state';
-import { ask, newChat, setDoAll, stop, take, undo } from './work';
+import { ask, goBack, goLive, newChat, setDoAll, stop, take, undo } from './work';
 import type { SimRequest } from '@/contracts/web';
 import type { Message } from './state';
 
@@ -270,6 +270,11 @@ describe('v0 at work', () => {
     expect(web.get().projects[from].domains.map(({ name }) => name)).toEqual(names);
     expect(web.get().domains[domain].dns.map(({ type, value }) => [type, value])).toEqual(records);
     expect(domainConfig(web.get().projects[from], 'ferncove.com').status).toBe('valid');
+    // Claude hears of it with the next question.
+    questions.length = 0;
+    answers.push('Yes.<end why="done"/>');
+    await ask(a, 'is it still online?');
+    expect(questions[0]).toContain('the person tapped "Undo"');
   });
 
   it('keeps a price on offer after the next question', async () => {
@@ -280,6 +285,75 @@ describe('v0 at work', () => {
     answers.push('It means a village.<end why="answer"/>');
     await ask(chatId, 'what does it mean?');
     expect(chatOf(chatId)!.messages.find(({ id }) => id === first.id)!.offers![0].state).toBe('open');
+  });
+
+  it('brings an earlier version back for visitors too, without asking Claude', async () => {
+    const projectId = await site();
+    const { volume } = web.get().projects[projectId];
+    const chatId = chatForProject(projectId)!;
+    await saveVersion(chatId, 'Hello');
+    await vfs.write(volume, '/index.html', '<h1>Goodbye</h1>');
+    await saveVersion(chatId, 'Goodbye');
+    answers.push('<do action="publish"/>', 'Online.<end why="done"/>');
+    await ask(chatId, 'publish it');
+    questions.length = 0;
+
+    await goBack(chatId, 1);
+    expect(questions).toEqual([]);
+    expect(await vfs.readText(volume, '/index.html')).toBe('<h1>Hello</h1>');
+    expect(web.get().projects[projectId].deployments[0]).toMatchObject({ message: 'Back to version 1' });
+    expect(chatOf(chatId)).toMatchObject({ current: 1, published: 1 });
+    expect(last(chatId)).toMatchObject({ state: 'done', outcome: { items: [{ what: 'site', ok: true }] } });
+
+    setAuto(projectId, false);
+    await goBack(chatId, 2);
+    expect(chatOf(chatId)).toMatchObject({ current: 2, published: 1 });
+    expect(last(chatId).offers).toMatchObject([{ label: 'Publish', state: 'open' }]);
+  });
+
+  it('tests before it says that all is well, and knows how old a test is', async () => {
+    const chatId = chatForProject(await site())!;
+    answers.push('<do action="publish"/>', 'Online.<end why="done"/>');
+    await ask(chatId, 'publish it');
+    clock.advance(5 * 24 * 60 * 60_000);
+    questions.length = 0;
+    answers.push('<do action="test-site"/>', 'All of it works.<end why="done"/>');
+    await ask(chatId, 'does everything work?');
+    expect(questions[0]).toContain('Tested 5 days ago, not since,');
+    expect(questions[1]).toContain('Tested just now');
+    expect(last(chatId).steps!.map(({ label }) => label)).toEqual(['Tested the site']);
+    expect(last(chatId).outcome!.items[0]).toMatchObject({ what: 'site', ok: true });
+  });
+
+  it('leaves the way to real payments in reach, once, until Stripe has said yes', async () => {
+    const withdraw = offerConnection({
+      id: 'stripe',
+      order: 1,
+      reads: () => false,
+      wanted: () => false,
+      account: () => ({ id: 'a', name: 'Ada' }),
+      open: {},
+      activate: () =>
+        Promise.resolve({ ok: false, text: 'A birthday is missing.', open: 'https://stripe.test' })
+    } as never);
+    const chatId = chatForProject(await site())!;
+    const open = (): number[] =>
+      chatOf(chatId)!.messages.flatMap(({ offers }, i) =>
+        offers?.some((o) => o.state === 'open') ? [i] : []
+      );
+    answers.push('<do action="activate-payments"/>', 'One thing is missing.<end why="done"/>');
+    await ask(chatId, 'I want real payments');
+    expect(last(chatId).steps!.filter(({ state }) => state === 'fail')).toHaveLength(1);
+    expect(open()).toEqual([1]);
+    answers.push('Blue.<end why="answer"/>');
+    await ask(chatId, 'what colour is the button?');
+    expect(open()).toEqual([1]);
+    answers.push('<do action="activate-payments"/>', 'Still the same.<end why="done"/>');
+    await ask(chatId, 'try it again');
+    expect(open()).toEqual([5]);
+    await goLive();
+    expect(open()).toEqual([]);
+    withdraw();
   });
 });
 

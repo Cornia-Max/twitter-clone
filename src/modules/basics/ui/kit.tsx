@@ -1,6 +1,8 @@
 import { createContext, use, useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ask } from './root';
+import { Avatar } from '@/ui/avatar';
+import { siteOfIcon } from '@/ui/brands';
 import { Dialog } from '@/ui/dialog';
 import { Menu } from '@/ui/menu';
 import { hash } from '@/kernel/rng';
@@ -681,6 +683,8 @@ export function Face({
   const [broken, setBroken] = useState<string>();
   const [back, front] = FACES[hash(`face:${name}`) % FACES.length];
   const letter = name.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase();
+  if (src && !spam && siteOfIcon(src))
+    return <Avatar src={src} name={name} size={size} className={className} />;
   if (src && broken !== src && !spam)
     return (
       <img

@@ -44,7 +44,8 @@ export class Session implements PythonSession {
       this.host,
       this.options.cwd,
       () => this.status !== 'dead' && this.epoch === epoch,
-      this.options.venv
+      this.options.venv,
+      () => this.show('loading', 'Too many Pythons open: close one')
     ).then((taken) => {
       if (!taken) return null;
       if (this.status === 'dead' || this.epoch !== epoch) {

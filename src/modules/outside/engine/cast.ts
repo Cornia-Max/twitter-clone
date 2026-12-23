@@ -79,13 +79,22 @@ export function playerSeen(): string {
 }
 
 /** How the player looks: dressed as they chose, and of about their own age. */
-export function playerLook({ outfit, presents }: Pick<Look, 'outfit' | 'presents'> = looks.get()): Look {
+export function playerLook(
+  {
+    outfit,
+    presents,
+    skin,
+    hair
+  }: Pick<ReturnType<typeof looks.get>, 'outfit' | 'presents' | 'skin' | 'hair'> = looks.get()
+): Look {
   const me = getPlayer();
   const years = me ? (clock.now() - Date.parse(me.birthday)) / (365.25 * 86_400_000) : 30;
   return {
     seed: `player:${me?.createdAt ?? 0}`,
     outfit,
     presents,
+    ...(skin !== null && { skin }),
+    ...(hair && { hair }),
     age: years < 32 ? 'young' : years < 55 ? 'middle' : 'older'
   };
 }

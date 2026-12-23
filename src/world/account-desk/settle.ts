@@ -291,7 +291,9 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
   const file = changeFile(
     actorId,
     (f) => {
-      if (decision.subject?.trim() && !(f.subject && isMailLine(actorId, decision.subject)))
+      // A bill belongs to the matter and is not what it is about.
+      const ofBill = f.invoices.some(({ number }) => decision.subject?.includes(number));
+      if (decision.subject?.trim() && !(f.subject && (ofBill || isMailLine(actorId, decision.subject))))
         f.subject = matterTitle(decision.subject);
       const company = currentCompany();
       if (decision.holder === 'company' && company) f.holder = company.legalName || company.name;
@@ -329,9 +331,13 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
           label: label.trim().slice(0, 60),
           value: clip(value, 140),
           at,
-          // "Net 30" says when a bill is due, not that the term ends in 30 days.
+          // "Net 30" says when a bill is due, not that the term ends in 30 days. "Six months from January" is no
+          // six months from today either: a line that is itself a stretch of time has its days in its words.
           ...(days &&
             days > 0 &&
+            !/^(?:(?:contract |lease )?(?:term|length|duration|period)|start\w*(?: date)?|from|begins?)$/i.test(
+              label.trim()
+            ) &&
             !new RegExp(`\\bnet[ -]?${days}\\b`, 'i').test(value) && { until: inDays(days, at) })
         };
         f.terms = [...f.terms.filter((one) => !sameTerm(one, term)), term];
@@ -376,6 +382,11 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
           f.decidedAt = at;
           if (decision.status === 'approved') {
             f.approvedAt ??= at;
+            // A yes without something means that it is not needed any more. Only money that is billed stays to be paid.
+            const billed = decision.invoices.length > 0 || f.invoices.some((one) => one.status === 'open');
+            f.requirements = f.requirements.filter(
+              (one) => one.state !== 'missing' || (one.kind === 'money' && billed)
+            );
             // An offer that was taken is no offer any more.
             f.terms = f.terms.filter(({ label, at: set }) => set === at || !/\bquot/i.test(label));
           }

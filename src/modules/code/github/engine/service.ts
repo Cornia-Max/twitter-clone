@@ -4,7 +4,7 @@ import { gitStore } from '../../git/store';
 import { allRepos, findRepo, fullNameOf } from './state';
 import { commitFiles, onPushed } from './commits';
 import { heldBack, refusal } from './protection';
-import { myRepos, rightsIn } from './repos';
+import { createRepo, myRepos, rightsIn } from './repos';
 import { verifyToken } from './tokens';
 import type { GitHubService } from '@/contracts/runtime';
 import type { RepoRecord } from './types';
@@ -41,6 +41,10 @@ export const githubService: GitHubService = {
     return repo && !repo.removal
       ? commitFiles(repo.key, input)
       : { ok: false, error: `${fullName} is not one of your repositories.` };
+  },
+  create: async (input) => {
+    const made = await createRepo(input);
+    return made.ok ? { ok: true, fullName: fullNameOf(made.repo) } : made;
   },
   mayUse: (login, fullName) => {
     const repo = findRepo(fullName);

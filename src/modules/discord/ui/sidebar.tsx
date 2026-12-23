@@ -39,6 +39,7 @@ import {
   NitroIcon
 } from './icons';
 import { DropMenu, IconButton, PointMenu, SCROLL, Tip, useShell } from './kit';
+import { EventsRow } from './events';
 import { AnyEmoji } from './markup';
 import { Badge } from './rail';
 import { FOREVER, setChannelNotify } from './server-actions';
@@ -253,6 +254,11 @@ export function ServerSidebar({
             </span>
           </button>
         )}
+        <EventsRow
+          serverId={server.id}
+          manage={permissionsIn(server, myId()).has('manage_server')}
+          onOpen={() => shell.open({ kind: 'events', serverId: server.id })}
+        />
         {entry?.real && (
           <>
             <button

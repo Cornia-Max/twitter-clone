@@ -1,4 +1,5 @@
 import type { Cents, Id, Ms } from './common';
+import type { Email } from './comms';
 
 /** What an invented company earns, as its new owner finds it in the books after closing. */
 export interface BusinessFacts {
@@ -94,4 +95,8 @@ export interface MarketService {
    * time, or not at all. Any other way to reach them (mail, X, a dinner) works as well.
    */
   approach(input: { companyId: Id; share: number; bidCents?: Cents; message: string; buyerId?: Id }): Id;
+  /** A mail of the player that offers to buy the company it goes to is read there by the owners' people. True: it was. */
+  offerByMail?(mail: Email, address: string): boolean;
+  /** Whether that is what it says, before anybody knows whose address it is. */
+  readsAsOffer?(mail: Email, address: string): boolean;
 }

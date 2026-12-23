@@ -25,10 +25,10 @@ function momentText(at: number, now: number): string {
 }
 
 const MORNING = 7;
-function nextMorning(now: number): number {
+export function nextMorning(now: number): number {
   const at = new Date(now);
-  // Who is still up at two means the morning that is about to come.
-  if (at.getHours() >= 5) at.setDate(at.getDate() + 1);
+  // Who is still up at two, or awake at half past five, means the morning that is about to come.
+  if (at.getHours() >= MORNING) at.setDate(at.getDate() + 1);
   return at.setHours(MORNING, 0, 0, 0);
 }
 /** The same day next month, or its last one. */

@@ -1511,9 +1511,10 @@ function ring(input: IncomingCall, mine = false): void {
       s.unreached = [...(s.unreached ?? []), { input, at: input.at ?? now }].slice(-20);
     });
   const running = current();
+  const away = !sos && !mine && !!tryService('justice')?.phoneAway?.();
   // A recording needs nobody behind it.
   const speaks = brainAvailable('live') || !!kindOfCall(matter)?.recording;
-  const picksUp = !!getPlayer()?.setupComplete && speaks && !skipping();
+  const picksUp = !!getPlayer()?.setupComplete && speaks && !skipping() && !away;
   // Two at once: the second one knocks, if it is somebody the player waits for or something with a deadline. While
   // Autopilot has the line everybody does, and is next.
   if (

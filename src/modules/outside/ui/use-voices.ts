@@ -76,7 +76,8 @@ export function useVoices(scene: Scene, { skip, to }: { skip: boolean; to?: stri
   const shown = Math.min(count, all.length);
   const next = all[shown];
   const last = all[shown - 1];
-  const busy = scene.status !== 'over' && (sound || microphone);
+  // The last words, a sentence above all, are heard to their end even when the scene is over with them.
+  const busy = (scene.status !== 'over' || shown < all.length || !!speaking) && (sound || microphone);
 
   useEffect(() => {
     if (!next || current.current) return;
@@ -160,6 +161,8 @@ export function useVoices(scene: Scene, { skip, to }: { skip: boolean; to?: stri
     stayAwake(true);
     return () => {
       current.current = null;
+      // Nobody will report the end of this sentence any more, and the next line waits for it.
+      setSpeaking(undefined);
       holdFloor(false);
       leaveRoom(room);
       stayAwake(false);

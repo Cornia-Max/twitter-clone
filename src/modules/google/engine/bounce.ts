@@ -10,7 +10,9 @@ export type BounceReason =
   | 'no_domain'
   /** The domain exists but takes no mail. */
   | 'no_mx'
-  | 'limit';
+  | 'limit'
+  /** Gmail takes nothing from this sender any more. */
+  | 'blocked';
 
 export const DAEMON: EmailAddress = {
   name: 'Mail Delivery Subsystem',
@@ -59,6 +61,12 @@ export function bounceMail(
       lead: ['There was a problem delivering your message to ', '. See the technical details below.'],
       more: 'https://support.google.com/mail/answer/7720',
       response: `The recipient server did not accept our requests to connect. For more information, go to https://support.google.com/mail/answer/7720 [${domain} ${ip}: timed out]`
+    },
+    blocked: {
+      title: 'Message blocked',
+      lead: ['Your message to ', ' has been blocked. See technical details below for more information.'],
+      more: 'https://support.google.com/mail/?p=UnsolicitedMessageError',
+      response: `550 5.7.1 [${ip}] Our system has detected that this message is likely unsolicited mail. To reduce the amount of spam sent to Gmail, this message has been blocked. For more information, go to https://support.google.com/mail/?p=UnsolicitedMessageError ${id} - gsmtp`
     },
     limit: {
       title: 'Message not delivered',

@@ -1,6 +1,7 @@
 import { oneLine } from '@/brain/quote';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
+import { tryService } from '@/kernel/services';
 import { handOver, rightsOf } from './doors';
 import { callOff, isOpenJob, isPlan, jobNow, jobsOf, nudge, restsUntil, startJob } from './jobs';
 import { inHomeTime } from '../brief';
@@ -33,6 +34,19 @@ export const PROMISED = 'Said they would do this at their computer:';
 export const WHAT_HANDS_DO =
   'sit down at their own computer and really do it: look into a repo, page or file, change something online, run or test code, find a bug, write or fix something, make or find a picture, take screenshots of a page or of their own terminal and send them here, try a model. The machine has a shell, a browser, the internet and the keys they were given. Only this makes it happen: whoever writes that they are on it, or will do, read, look at or check something, now or at another time ("tonight", "after my shift", "will have a look tomorrow"), has to choose this as well with that time, also when it is only reading, otherwise nothing gets done and the player waits for nothing. Only when they really want to, for a reason of their own (it is their job, they like the player, they are curious, bored, paid, or they see something in it for themselves). What can be found out by looking (what is in a repo, a licence, what a file says) they look up there and do not ask the player for it first. Not when they only talk about it, would rather not, or want an answer or money first. Their messages then say at most that they are on it, never a result';
 
+/** The company somebody works for, when the player runs it. */
+export const employerOf = (actorId: Id): { id: Id; name: string } | undefined => {
+  const hq = tryService('hq');
+  return hq?.firms().find(({ id }) => hq.staff(id).some((person) => person.actorId === actorId));
+};
+/** What a colleague does for the boss is done in the accounts of the company, wherever they were asked. */
+const forTheCompany = (actorId: Id): string => {
+  const firm = employerOf(actorId);
+  return firm
+    ? `. The player is their boss at ${oneLine(firm.name)}: from that computer they also do everything on its accounts and pages (post, pin, edit and delete on X, Hugging Face, GitHub, Discord, LinkedIn, YouTube and in the app store, change its website). What the boss tells them to do there is their job, and it happens only through this`
+    : '';
+};
+
 /** The offer to do it, for whoever could: they are somebody, there is a place to come back to, and they are not busy. */
 export function atComputer(actor: Actor, place?: Place): Ability | null {
   if (!place || !hasHands(actor) || !roomOf(place.app)) return null;
@@ -43,7 +57,7 @@ export function atComputer(actor: Actor, place?: Place): Ability | null {
   if (!free) return null;
   return {
     id: AT_COMPUTER,
-    what: `${WHAT_HANDS_DO}. text: what exactly they set out to do, with every name, address and wish from the conversation that it takes, and what the player wants to get to see; nothing that nobody said: which repository, name or place they will use is left open where the player named none. amount: in how many minutes they start: 0 for right away; when they say another time ("tonight at eight", "tomorrow"), the minutes from now until then, so that they really do it at that time`,
+    what: `${WHAT_HANDS_DO}${forTheCompany(actor.id)}. text: what exactly they set out to do, with every name, address and wish from the conversation that it takes, and what the player wants to get to see; nothing that nobody said: which repository, name or place they will use is left open where the player named none. amount: in how many minutes they start: 0 for right away; when they say another time ("tonight at eight", "tomorrow"), the minutes from now until then, so that they really do it at that time`,
     allow: ({ text }) => (text ? true : 'it has to be said what they set out to do'),
     run: () => ''
   };

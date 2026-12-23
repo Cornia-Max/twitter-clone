@@ -168,7 +168,7 @@ async function change(
         return outcome(opened, { num: opened?.ok ? opened.num : 0, pullRequest: false });
       }
       if (route.action === 'comment') {
-        const done = hub.comment?.({ ...at, num: route.num, text: text('comment') ?? '' });
+        const done = await hub.comment?.({ ...at, num: route.num, text: text('comment') ?? '' });
         const said = hub.discussions(at.repoId, at.type).find(({ num }) => num === route.num);
         const events = said ? (discussionOf(said) as { events: unknown[] }).events : [];
         return outcome(done, { newMessage: events.at(-1) });

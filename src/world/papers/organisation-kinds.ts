@@ -4,6 +4,7 @@ import { playerName } from '@/world/player';
 import { knownFacts } from '@/world/public-facts';
 import { longDay } from './dates';
 import {
+  abroadIn,
   boardOf,
   cashText,
   figuresOf,
@@ -28,6 +29,9 @@ const signed = (company: Company): string => {
   const role = roleIn(company.id);
   return `${playerName()}, ${role?.title ?? 'Owner'}`;
 };
+/** A line without an answer is what a careful reader sends back: it is left out. */
+const headOffice = (company: Company): [string, string][] =>
+  company.address ? [['Head office', company.address]] : [];
 const seated = (company: Company): boolean => !!roleIn(company.id)?.seated;
 const officers = (company: Company): Block => ({
   table: {
@@ -53,7 +57,7 @@ export const ORGANISATION_KINDS: Kind[] = [
             ['Company', c.name],
             ['File number', c.fileNumber ?? ''],
             ['Founded', knownFacts(c.id)?.facts.founded ?? ''],
-            ['Head office', c.address ?? ''],
+            ...headOffice(c),
             ['What it does', c.description],
             ['Status', 'Active']
           ]
@@ -133,11 +137,7 @@ export const ORGANISATION_KINDS: Kind[] = [
       date: longDay(at),
       blocks: [
         {
-          rows: [
-            ['Company', c.name],
-            ['Tax number', gameTaxNumber(c.id)],
-            ['Head office', c.address ?? '']
-          ]
+          rows: [['Company', c.name], ['Tax number', gameTaxNumber(c.id)], ...headOffice(c)]
         },
         GAME
       ]
@@ -158,7 +158,7 @@ export const ORGANISATION_KINDS: Kind[] = [
         blocks: [
           {
             rows: [
-              ['Head office', c.address ?? ''],
+              ...headOffice(c),
               ...(file?.facts.offices ?? [])
                 .slice(0, 12)
                 .map((o, i): [string, string] => [`Office ${i + 1}`, o])
@@ -277,21 +277,24 @@ export const ORGANISATION_KINDS: Kind[] = [
   {
     id: 'tax',
     group: 'money',
-    title: () => 'Tax form W-9',
+    title: (c) => (abroadIn(c.id) ? 'Tax form W-8BEN-E' : 'Tax form W-9'),
     why: 'Whoever in America pays the company asks for this.',
     by: 'self',
     signs: true,
     print: (c, at) => ({
-      title: 'Taxpayer details, substitute for form W-9',
+      title: abroadIn(c.id)
+        ? 'Certificate of foreign status, substitute for form W-8BEN-E'
+        : 'Taxpayer details, substitute for form W-9',
       date: longDay(at),
       blocks: [
         {
           rows: [
             ['Name', c.name],
             ['Classification', 'Corporation'],
-            ['Address', c.address ?? ''],
-            ['Tax number', gameTaxNumber(c.id)],
-            ['Subject to backup withholding', 'No']
+            ...(abroadIn(c.id) ? [['Country', abroadIn(c.id)!] as [string, string]] : []),
+            ...(c.address ? [['Address', c.address] as [string, string]] : []),
+            [abroadIn(c.id) ? 'Foreign tax number' : 'Tax number', gameTaxNumber(c.id)],
+            abroadIn(c.id) ? ['U.S. taxpayer number', 'None'] : ['Subject to backup withholding', 'No']
           ]
         },
         {

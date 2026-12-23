@@ -8,6 +8,8 @@ import { mirror } from '@/mirror';
 import { wikidataAbout } from '@/mirror/wikidata';
 import { worldBrief } from './brief';
 import { hostOf } from './employers';
+import { ABOUT_PER_USD, inDollars } from './exchange';
+import { usd } from './money';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
 import type { WikidataCompany } from '@/mirror/wikidata';
@@ -16,8 +18,8 @@ import type { WikidataCompany } from '@/mirror/wikidata';
 
 const FACTS = `You prepare the opening file of an organisation for the person who is about to run it. You get what is publicly known, or the books of the sale.
 Keep apart what somebody published and what you work out. kind is "public" only when one of the numbered sources says the number; everything else is "estimate" and basis says in one sentence how it was worked out (staff on a public page times usual pay, prices times users, comparable companies). Never pass an estimate off as a fact, and never invent a source. Without the books of a sale you have not seen any: do not speak of internal figures. Estimates fit what the sources do say: a quarter's revenue is three months of it, and what is worth hundreds of billions does not live on a few millions.
-numbers describe an ordinary month today, in US dollars. revenue is what the organisation itself books, never the sales of its franchisees, merchants or drivers. Revenue and costs together give a result that an organisation of this trade really has. costs is everything the company spends in a month. cash is what it could spend today; for a company that only reports a valuation, estimate from its funding and its costs.
-unit names, in the plural, exactly what the number under customers counts: monthly active users, paying teams, guests a month, season ticket holders.
+numbers describe the organisation today. Write each amount the way it is known and say what it is: "about 1.8 trillion yen a year" is value 1.8, scale trillion, currency JPY, per year; 127.5 billion dollars in a quarter is 127.5, billion, USD, quarter. Do not convert or divide anything, that is done for you, and use the same form in basis. revenue is what the organisation itself books, never the sales of its franchisees, merchants or drivers. Revenue and costs together give a result that an organisation of this trade really has. costs is everything the company spends in the same time. cash is what it could spend today; for a company that only reports a valuation, estimate from its funding and its costs.
+unit names, in the plural, exactly what the number under customers counts: monthly active users, paying teams, guests a month, season ticket holders. People or things, never a currency.
 departments are how such a company of that size is really organised, with head counts that add up to its staff.
 platform: ai_model when people type into a model it runs, user_content when users publish or sell things on it, none otherwise.
 rules are what its users have to follow, as its own trust and safety staff would have them pinned up: six to nine short numbered lines, from what is known about its terms. Empty for platform none.
@@ -28,11 +30,18 @@ people lists real people known to work there or to have founded it, so that nobo
 export const NUMBERS = ['customers', 'revenue', 'costs', 'staff', 'cash', 'growthPercent'] as const;
 export type NumberKey = (typeof NUMBERS)[number];
 
+const SCALES = ['one', 'thousand', 'million', 'billion', 'trillion'] as const;
+const PERIODS = ['month', 'quarter', 'year', 'once'] as const;
 const Numbers = z
   .array(
     z.object({
       of: z.enum(NUMBERS),
       value: z.number(),
+      scale: z.enum(SCALES).describe('one when value is the whole number'),
+      currency: z
+        .string()
+        .describe('three letters, USD or whatever the amount is in; empty for what is not money'),
+      per: z.enum(PERIODS).describe('the time the value is for; once for customers, staff and cash'),
       kind: z.enum(['public', 'estimate']),
       basis: z.string().describe('under 25 words'),
       source: z.number().nullable().describe('number of the source')
@@ -72,7 +81,87 @@ const Facts = z.object({
   head: z.object({ name: z.string(), title: z.string() }).nullable(),
   people: z.array(z.string())
 });
-export type Facts = z.infer<typeof Facts>;
+type Written = z.infer<typeof Facts>;
+/** A number as everybody here reads it: whole, in US dollars, for a month. */
+export type FactNumber = Pick<Written['numbers'][number], 'of' | 'value' | 'kind' | 'basis' | 'source'>;
+export type Facts = Omit<Written, 'numbers'> & { numbers: FactNumber[] };
+
+const TIMES: Record<(typeof SCALES)[number], number> = {
+  one: 1,
+  thousand: 1e3,
+  million: 1e6,
+  billion: 1e9,
+  trillion: 1e12
+};
+const MONTHS: Record<(typeof PERIODS)[number], number> = { month: 1, quarter: 3, year: 12, once: 1 };
+const SHORT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const MONEY: NumberKey[] = ['revenue', 'costs', 'cash'];
+
+/**
+ * Companies report in the money of their country, by the quarter or by the year, in millions or billions. The arithmetic
+ * is done here and not by whoever recalls the number. Undefined when nobody knows that currency.
+ */
+export function readNumber(n: Written['numbers'][number]): FactNumber | undefined {
+  // What an answer without a unit means is what used to be asked for: dollars, a month.
+  const { of, value, scale = 'one', currency = 'USD', per = 'month', kind, basis, source } = n;
+  // Written out and with its word as well: 'trillion' beside twelve zeros. No organisation counts in numbers like that.
+  const whole = value * TIMES[scale] > 1e17 ? value : value * TIMES[scale];
+  const read = (result: number, how = ''): FactNumber => ({
+    of,
+    value: result,
+    kind,
+    basis: how ? `${basis.trim().replace(/[.\s]*$/, '')}. ${how}` : basis,
+    source
+  });
+  if (of === 'growthPercent')
+    return read(MONTHS[per] > 1 ? ((1 + value / 100) ** (1 / MONTHS[per]) - 1) * 100 : value);
+  if (!MONEY.includes(of)) return read(whole);
+  const dollars = inDollars(whole, currency || 'USD');
+  if (dollars === undefined) return undefined;
+  const months = of === 'cash' ? 1 : MONTHS[per];
+  const from = `${currency.toUpperCase()} ${SHORT.format(whole)}${months > 1 ? ` a ${per}` : ''}`;
+  return read(
+    dollars / months,
+    currency && currency.toUpperCase() !== 'USD' ? `Worked out from ${from}.` : ''
+  );
+}
+
+/** Dollars that come in or go out for each person on the payroll in a month. Outside of this something is misread. */
+const PER_HEAD = { least: 100, most: 20_000_000 };
+export const isTooMuch = (dollarsAMonth: number, staff: number): boolean =>
+  dollarsAMonth > PER_HEAD.most * Math.max(1, staff);
+
+/** Numbers that cannot be right for a company of that size: '1' as a placeholder, billions written as ones, yen as dollars. */
+export function unlikely(numbers: FactNumber[]): NumberKey[] {
+  const of = (key: NumberKey): number => numbers.find((n) => n.of === key)?.value ?? 0;
+  const staff = Math.max(1, of('staff'));
+  const spent = Math.max(of('costs'), of('revenue'));
+  return [
+    ...(['revenue', 'costs'] as const).filter(
+      (key) => of(key) > 0 && (of(key) < PER_HEAD.least * staff || isTooMuch(of(key), staff))
+    ),
+    ...(of('cash') > 0 && (of('cash') < spent / 100 || of('cash') > PER_HEAD.most * 100 * staff)
+      ? (['cash'] as const)
+      : [])
+  ];
+}
+const CURRENCY_WORD =
+  /^(?:(?:us|japanese|chinese|korean|indian|british|swiss) )?(?:dollars?|yen|euros?|pounds?|won|yuan|renminbi|rupees?|francs?|kron[aeou]r?)$/i;
+const isCurrency = (unit: string): boolean => CURRENCY_WORD.test(unit) || unit in ABOUT_PER_USD;
+
+/** For a prompt: every amount says what it is. */
+export const numbersText = ({ numbers, unit }: Facts): string =>
+  numbers
+    .map(({ of, value }) =>
+      of === 'cash'
+        ? `cash: ${usd(value * 100, { compact: true })}`
+        : MONEY.includes(of)
+          ? `${of}: ${usd(value * 100, { compact: true })} a month`
+          : of === 'growthPercent'
+            ? `growth: ${value.toFixed(1)}% a month`
+            : `${of}: ${Math.round(value).toLocaleString('en-US')}${of === 'customers' ? ` ${unit}` : ''}`
+    )
+    .join(', ');
 
 export interface Source {
   title: string;
@@ -165,7 +254,7 @@ export const publicFacts = createSlice('publicFacts', () => ({ byId: {} as Recor
 const FRESH = 10 * DAY;
 export const knownFacts = (id: Id): Known | undefined => {
   const known = publicFacts.get().byId[id];
-  return known && clock.now() - known.at < FRESH ? known : undefined;
+  return known && clock.now() - known.at < FRESH && !unlikely(known.facts.numbers).length ? known : undefined;
 };
 
 const ESSENTIAL: NumberKey[] = ['revenue', 'costs', 'staff', 'cash'];
@@ -182,7 +271,7 @@ export function factsAbout(actor: Subject, lane: 'live' | 'react', books?: strin
       books !== undefined || !actor.real
         ? { text: books ?? actor.bio ?? actor.headline ?? '', sources: [] }
         : await whatIsKnown(actor);
-    const facts = await brain.json({
+    const answer = await brain.json({
       task: 'hq.facts',
       lane,
       effort: 'medium',
@@ -190,22 +279,35 @@ export function factsAbout(actor: Subject, lane: 'live' | 'react', books?: strin
       prompt: `${worldBrief({ only: ['market'], news: 3 })}\n<company>\n${actor.name}${actor.website ? `, ${hostOf(actor.website)}` : ''}${actor.real ? '' : ' (exists only in this world)'}\n</company>\n<sources>\n${found.text || 'Nothing was found.'}\n</sources>`,
       schema: Facts
     });
-    // The books of a company cannot run on nothing: what was left out is asked for once more, by itself.
-    const open = ESSENTIAL.filter((key) => !facts.numbers.some((n) => n.of === key && n.value > 0));
+    const numbers = answer.numbers.flatMap((n) => readNumber(n) ?? []);
+    const facts: Facts = {
+      ...answer,
+      unit: isCurrency(answer.unit.trim()) ? 'customers' : answer.unit,
+      numbers
+    };
+    // The books of a company cannot run on nothing: what was left out, or cannot be right, is asked for once more.
+    const wrong = actor.real ? unlikely(numbers) : [];
+    const open = ESSENTIAL.filter(
+      (key) => wrong.includes(key) || !numbers.some((n) => n.of === key && n.value > 0)
+    );
     if (open.length && actor.real) {
       const more = await brain
         .json({
           task: 'hq.facts.numbers',
           lane,
-          system: `${FACTS}\nThis time only the numbers that are missing in the file: ${open.join(', ')}. The file belongs to a game and is shown as an estimate, so none may stay empty and none may be zero: work each one out from what the sources say, from the staff, the prices, the valuation or comparable organisations, and say how in basis.`,
-          prompt: `<company>\n${actor.name}: ${facts.description}\n${facts.numbers.map((n) => `${n.of}: ${n.value}`).join(', ')}\n${facts.others.map((o) => `${o.label}: ${o.value}`).join(', ')}\n</company>\n<sources>\n${found.text || 'Nothing was found.'}\n</sources>`,
+          system: `${FACTS}\nThis time only the numbers that are missing in the file, or that cannot be right for an organisation of that size: ${open.join(', ')}. The file belongs to a game and is shown as an estimate, so none may stay empty and none may be zero: work each one out from what the sources say, from the staff, the prices, the valuation or comparable organisations, and say how in basis.`,
+          prompt: `<company>\n${actor.name}: ${facts.description}\n${numbersText({ ...facts, numbers: numbers.filter(({ of }) => !open.includes(of)) })}\n${facts.others.map((o) => `${o.label}: ${o.value}`).join(', ')}\n</company>\n<sources>\n${found.text || 'Nothing was found.'}\n</sources>`,
           schema: z.object({ numbers: Numbers })
         })
         .catch(() => null);
-      facts.numbers = [
+      const again = [
         ...facts.numbers.filter(({ of }) => !open.includes(of)),
-        ...(more?.numbers.filter(({ of, value }) => open.includes(of) && value > 0) ?? [])
+        ...(more?.numbers.flatMap((n) => readNumber(n) ?? []) ?? []).filter(
+          ({ of, value }) => open.includes(of) && value > 0
+        )
       ];
+      const still = unlikely(again);
+      facts.numbers = again.filter(({ of }) => !still.includes(of));
     }
     const file: Known = { at: clock.now(), facts, sources: found.sources };
     if (books === undefined) publicFacts.set((s) => void (s.byId[actor.id] = file));

@@ -479,13 +479,13 @@ export function SignIn({
         >
           <div className={cn('space-y-4 text-[14px] leading-5', QUIET)}>
             <p>
-              Your new account <span className={cn('font-medium break-all', INK)}>{account!.email}</span> gives
-              you access to {domain} services like Gmail, Calendar and Drive.
+              Your new account <span className={cn('font-medium break-all', INK)}>{account!.email}</span>{' '}
+              gives you access to {domain} services like Gmail, Calendar and Drive.
             </p>
             <p>
               This account is managed by <span className={cn('font-medium', INK)}>{domain}</span>. Its
-              administrator has access to everything in it, decides which services you can use with it, and can
-              change or delete it at any time.
+              administrator has access to everything in it, decides which services you can use with it, and
+              can change or delete it at any time.
             </p>
             <p>
               Your organization may ask you to keep private things in another account. You can switch between
@@ -517,7 +517,15 @@ export function SignIn({
               if (password !== confirm)
                 return setConfirmError('Those passwords didn\u2019t match. Try again.');
               setBusy(true);
-              void changePassword(account!, password).then(() => finish(account!));
+              void passwordMatches(account!, password).then(async (same) => {
+                // The first one is known to whoever set the account up.
+                if (same && profileOf(account!).firstPassword) {
+                  setBusy(false);
+                  return setError('Choose a password that is not the one you were given.');
+                }
+                await changePassword(account!, password);
+                finish(account!);
+              });
             }
           }}
         >

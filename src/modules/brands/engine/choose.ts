@@ -11,6 +11,8 @@ export interface Heard {
   text: string;
   /** Handles it is directed at: with an @, or whose post it answers or quotes. */
   addressed: string[];
+  /** The player turned to them, and they answer that by themselves: they do not drop by here a second time. */
+  answering?: string[];
   /** Who has already said something in this thread, and how often. */
   spoke: Record<string, number>;
   /** An answer below somebody's post: nobody new drops by there. */
@@ -138,9 +140,10 @@ export function guestsFor(heard: Heard, moments: { at: Ms; handle: string }[]): 
   const random = rng(`brands:${heard.id}`);
   const guests = new Map<string, Guest>();
   const isOwn = (handle: string): boolean => own.some((one) => sameHouse(one, handle));
+  const answering = new Set(heard.answering?.map((handle) => handle.toLowerCase()));
   const add = (handle: string, why: Guest['why'], speaks = false): void => {
     const key = handle.toLowerCase();
-    if (guests.has(key) || guests.size >= MOST) return;
+    if (guests.has(key) || answering.has(key) || guests.size >= MOST) return;
     const listener = listenerOf(handle);
     guests.set(key, { handle, listener, why, turn: (spoke[key] ?? 0) + 1, ...(speaks && { speaks }) });
   };
@@ -194,7 +197,12 @@ export function guestsFor(heard: Heard, moments: { at: Ms; handle: string }[]): 
   const lately = new Set(moments.filter((one) => at - one.at < 3 * DAY).map(({ handle }) => handle));
   const fits = LISTENERS.filter(
     (one) =>
-      !one.silent && lines.includes(one.line) && !lately.has(one.handle) && country(one) && !isOwn(one.handle)
+      !one.silent &&
+      lines.includes(one.line) &&
+      !lately.has(one.handle) &&
+      !answering.has(one.handle.toLowerCase()) &&
+      country(one) &&
+      !isOwn(one.handle)
   );
   // Of what a company says about its own trade the people of that trade take notice, not every firm in it.
   const strangers = author ? fits.filter((one) => one.person || one.line !== listenerOf(author)?.line) : fits;
@@ -211,7 +219,7 @@ export function guestsFor(heard: Heard, moments: { at: Ms; handle: string }[]): 
   };
   const [first] = lines;
   // Whoever is named already and speaks has the floor; then a passer-by may join in and does not have to.
-  const free = ![...guests.values()].some(({ speaks }) => speaks);
+  const free = !answering.size && ![...guests.values()].some(({ speaks }) => speaks);
   if (first === 'those who govern' && heard.leader && !AMERICA.test(text)) add(heard.leader, 'passing', free);
   const passing = [
     ...from(first, isProud(first) ? 2 : 1),

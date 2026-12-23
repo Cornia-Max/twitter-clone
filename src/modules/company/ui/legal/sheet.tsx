@@ -150,7 +150,9 @@ export function PaperSheet({
           (plan?.by === 'issued'
             ? plan.check
             : made
-              ? 'On file, and in Files and Drive too.'
+              ? itself
+                ? 'On file. Gmail attaches it by itself when somebody asks for it.'
+                : 'On file, and in Files and Drive too.'
               : 'Written for you from what is true about your company.')}
       </p>
 

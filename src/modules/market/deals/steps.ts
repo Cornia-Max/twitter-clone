@@ -34,7 +34,16 @@ import { addJump } from '../engine/jumps';
 import { setListing } from './listings';
 import { drawUp, listingOf, watchTerms } from './papers';
 import { diligenceTime, monthlyPayment, requirements, tendered } from './rules';
-import { boardCard, buyerMail, buyerName, buyerPerson, buyerRole, purse } from './buyer';
+import {
+  boardAgreed,
+  boardCard,
+  boardNeeded,
+  buyerMail,
+  buyerName,
+  buyerPerson,
+  buyerRole,
+  purse
+} from './buyer';
 import { accepted, booksOf, filingOf, situationOf } from './situation';
 import {
   change,
@@ -43,8 +52,10 @@ import {
   factsOf,
   getPursuit,
   isRunning,
+  onMarket,
   ownedBefore,
   percent,
+  priceOf,
   startPursuit,
   urlOf
 } from './state';
@@ -62,6 +73,8 @@ declare module '@/kernel/scheduler' {
     'market.findings': { id: Id };
     'market.diligence': { id: Id };
     'market.approval': { id: Id; approvalId: Id };
+    /** The buyer's own board, asked before anything is signed. */
+    'market.ownBoard': { id: Id };
     'market.tender': { id: Id };
     'market.board': { id: Id };
     'market.repay': { agreementId: Id; obligationId: Id };
@@ -104,7 +117,7 @@ export function openTalks(id: Id, line?: string): void {
   const p = change(id, (d) => void (d.stage = first ? 'talks' : d.stage), line ?? first);
   if (!p.worthCents) schedule('market.worth', { id }, { in: 0, key: `worth:${id}` });
   checkLater(id);
-  if (!p.listingId && first) invite(p);
+  if (!onMarket(p) && first) invite(p);
 }
 
 /** The founder of a small company lets the buyer see who they are and what is in the books. */
@@ -220,8 +233,9 @@ async function investigate(id: Id): Promise<void> {
     prompt: `${worldBrief({ only: [], news: 4 })}\n${await booksOf(p)}\nFindings go to ${buyerName(p)}, who wants to buy ${percent(p.share)}.`,
     schema: Findings
   });
-  // The end of the reading time may have asked for the same report while this one was written.
-  if (getPursuit(id)?.findings.length) return;
+  // The end of the reading time may have asked for the same report while this one was written, or the deal is over.
+  const still = getPursuit(id);
+  if (still?.stage !== 'diligence' || still.findings.length) return;
   const most = (p.agreedCents ?? 0) * 0.3;
   const at = now();
   change(
@@ -246,8 +260,8 @@ async function investigate(id: Id): Promise<void> {
 function tell(p: Pursuit, subject: string, text: string, at?: Ms): void {
   deliverEmail({
     to: buyerMail(p),
-    from: p.listingId ? { name: 'Acquire.com', email: 'deals@acquire.com' } : ADVISER,
-    brand: p.listingId ? 'acquire' : undefined,
+    from: onMarket(p) ? { name: 'Acquire.com', email: 'deals@acquire.com' } : ADVISER,
+    brand: onMarket(p) ? 'acquire' : undefined,
     subject: `${p.name}: ${subject}`,
     text: `${text}\n\n${urlOf(p)}`,
     category: 'updates',
@@ -305,6 +319,16 @@ function startApprovals(p: Pursuit, at: Ms): void {
   const approvals: Approval[] = needed.map((need) => {
     const org = need.domain ? findOrg(need.domain) : undefined;
     const r = rng(`${p.id}:${need.body}`);
+    // The own board has decided before anything was signed: nobody asks it twice.
+    if (need.kind === 'own' && boardAgreed(p, p.agreedCents ?? 0))
+      return {
+        ...need,
+        id: newId('apv'),
+        dueAt: at,
+        status: p.board!.status === 'conditions' ? 'conditions' : 'approved',
+        statement: p.board!.statement,
+        decidedAt: p.board!.decidedAt
+      };
     return {
       ...need,
       id: newId('apv'),
@@ -319,12 +343,24 @@ function startApprovals(p: Pursuit, at: Ms): void {
       d.stage = 'approvals';
       d.approvals = approvals;
     },
-    `Purchase agreement signed. ${approvals.length} approvals needed`,
+    `Purchase agreement signed. ${approvals.length === 1 ? '1 approval' : `${approvals.length} approvals`} needed`,
     at
   );
-  for (const { id, dueAt } of approvals)
-    schedule('market.approval', { id: p.id, approvalId: id }, { at: dueAt, key: `approval:${id}` });
+  for (const { id, dueAt, status } of approvals)
+    if (status === 'waiting')
+      schedule('market.approval', { id: p.id, approvalId: id }, { at: dueAt, key: `approval:${id}` });
   goPublic(p.id, at);
+  settled(p.id, at);
+}
+
+/** All of them have agreed, and nobody has ended the deal meanwhile. */
+function settled(id: Id, at: Ms): void {
+  const p = getPursuit(id);
+  if (
+    p?.stage === 'approvals' &&
+    p.approvals.every(({ status }) => status === 'approved' || status === 'conditions')
+  )
+    readyToClose(p, at);
 }
 
 const Verdict = z.object({
@@ -339,13 +375,151 @@ const VERDICT = `You are the body that has to approve the purchase of a company,
 A board looks at price, certainty of the money, staff and its own future. Investors look at the price against what they paid and hope for. A competition authority asks whether customers lose a choice; when one of the few large companies of a field wants to buy another of them, it looks for months and mostly forbids it. Foreign investment control asks who gets the technology, the data and the people, and states that guard their champions usually say no to foreign control, or take years; small stakes and harmless businesses pass quickly. A buyer nobody has heard of, or one with a record of broken deals or safety problems, is looked at much harder.
 "longer" opens a second, deeper look and is possible once. "conditions" lets it pass with something the buyer must accept.`;
 
+/* ------------------------------------------------- the own board ------------------------------------------------- */
+
+const Resolution = z.object({
+  finance: z
+    .string()
+    .describe(
+      'the head of finance, in the first person: what this price does to the books and whether it is worth it, two sentences'
+    ),
+  legal: z
+    .string()
+    .describe(
+      'the general counsel, in the first person: what stands in the way of closing and what must be in the contract, two sentences'
+    ),
+  decision: z.enum(['approve', 'conditions', 'reject']),
+  statement: z
+    .string()
+    .describe('the resolution in their own words, two to four sentences, with the reason that decided it'),
+  condition: z.string().nullable().describe('with "conditions": what the head has to see to, one sentence'),
+  upToUsd: z
+    .number()
+    .nullable()
+    .describe(
+      'the highest price in dollars this yes covers, when it is another one than was asked for; otherwise null'
+    )
+});
+
+const RESOLVES = `You are the board of a company. Its head wants it to buy another company and asks for your resolution, because the price is above what they may decide alone. First your head of finance and your general counsel tell you what they think, each from their own desk and not always of one mind; then you decide.
+Weigh the price against what the company to be bought is worth and against the money that is there, what the purchase brings, what it distracts from, and how far you trust the head. You may say yes, no, yes under a condition, or yes only up to another price. You are neither against buying nor for it: most boards approve a sensible purchase that the company can pay, and turn down one that eats its reserves or that nobody has explained.`;
+
+/** Its own board votes on a price. `at` is the price the yes may cover at most when they name none. */
+async function resolve(
+  p: Pursuit,
+  cents: Cents
+): Promise<Omit<NonNullable<Pursuit['board']>, 'askedAt' | 'dueAt'>> {
+  const { finance, legal, decision, statement, condition, upToUsd } = await brain.json({
+    task: 'market.approval',
+    lane: 'react',
+    system: RESOLVES,
+    effort: 'medium',
+    prompt: [
+      worldBrief(),
+      `<body>\nBoard of ${buyerName(p)}.\n${boardCard(p)}\n</body>`,
+      situationOf({ ...p, approvals: [], board: undefined }),
+      `The head asks for a resolution to buy ${percent(p.share)} of ${p.name} for ${usd(cents)}. ${buyerName(p)} has ${big(purse(p))}.${p.planned ? ' It would be a public offer to all shareholders, over the head of the board there.' : ''}`
+    ].join('\n'),
+    schema: Resolution
+  });
+  const limit = upToUsd && upToUsd > 0 ? Math.round(upToUsd * 100) : cents;
+  return {
+    cents,
+    status:
+      decision === 'reject'
+        ? 'rejected'
+        : decision === 'conditions' || limit < cents
+          ? 'conditions'
+          : 'approved',
+    limitCents: limit,
+    statement: [statement.trim(), condition?.trim()].filter(Boolean).join(' Condition: '),
+    finance: finance.trim(),
+    legal: legal.trim(),
+    decidedAt: now()
+  };
+}
+
+/** The head asks before anybody signs. The board meets within two days. */
+export function askOwnBoard(id: Id): void {
+  const p = getPursuit(id);
+  const cents = p && (p.planned ? p.bidCents : priceOf(p));
+  if (!p || !cents || !isRunning(p) || p.board?.status === 'waiting' || !boardNeeded(p, cents)) return;
+  const dueAt = now() + (14 + 24 * rng(`board:${id}:${cents}`).next()) * HOUR;
+  change(
+    id,
+    (d) => void (d.board = { cents, askedAt: now(), dueAt, status: 'waiting' }),
+    `The board of ${buyerName(p)} was asked for ${usd(cents)}`
+  );
+  schedule('market.ownBoard', { id }, { at: dueAt, key: `ownBoard:${id}` });
+}
+
+async function ownBoardDecides(id: Id, at: Ms): Promise<void> {
+  const p = getPursuit(id);
+  if (!p?.board || p.board.status !== 'waiting' || !isRunning(p)) return;
+  const verdict = await resolve(p, p.board.cents);
+  const still = getPursuit(id);
+  // Somebody else sits in the chair by now, or the talks have ended.
+  if (!still?.board || still.board.status !== 'waiting' || !isRunning(still) || !buyerRole(still)) return;
+  const limit = verdict.limitCents ?? verdict.cents;
+  const said =
+    verdict.status === 'rejected'
+      ? 'said no'
+      : limit < verdict.cents
+        ? `agrees up to ${usd(limit)}`
+        : 'agrees';
+  change(
+    id,
+    (d) => void (d.board = { ...d.board!, ...verdict, decidedAt: at }),
+    `The board of ${buyerName(p)} ${said}`,
+    at
+  );
+  tell(
+    still,
+    `Your board ${said}`,
+    `${verdict.statement}\n\nThe finance chief: ${verdict.finance}\n\nThe general counsel: ${verdict.legal}`,
+    at
+  );
+  const after = getPursuit(id)!;
+  if (after.planned && after.stage !== 'tender') {
+    if (!boardAgreed(after, after.board!.cents))
+      return over(id, `The board of ${buyerName(p)} ${said}. The offer was not published.`, at);
+    const { perShare, share } = after.planned;
+    const result = launchTender({
+      companyId: after.companyId,
+      share,
+      perShare,
+      buyerId: after.buyer?.companyId
+    });
+    if (!result.ok) over(id, result.message, at);
+    return;
+  }
+  // The seller sees the resolution, not how far it would have gone.
+  if (boardAgreed(after, verdict.cents) && after.stage !== 'opening')
+    addLine(id, {
+      from: 'note',
+      at,
+      text: `The board of ${buyerName(p)} has resolved on the purchase for ${usd(verdict.cents)}. The resolution is in the deal room.`
+    });
+}
+
 async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
   const p = getPursuit(id);
   const approval = p?.approvals.find((a) => a.id === approvalId);
   if (p?.stage !== 'approvals' || approval?.status !== 'waiting') return;
   const own = approval.kind === 'own';
   const actor = own ? undefined : getActor(approval.actorId ?? p.companyId);
-  const verdict =
+  const resolution = own ? await resolve(p, p.agreedCents ?? 0) : undefined;
+  const verdict: z.infer<typeof Verdict> =
+    (resolution && {
+      decision:
+        resolution.status === 'rejected' || resolution.limitCents! < (p.agreedCents ?? 0)
+          ? 'reject'
+          : resolution.status === 'conditions'
+            ? 'conditions'
+            : 'approve',
+      statement: resolution.statement!,
+      condition: null
+    }) ??
     (await holdersVote(p, approval)) ??
     (await brain.json({
       task: 'market.approval',
@@ -354,7 +528,7 @@ async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
       effort: 'medium',
       prompt: [
         worldBrief(),
-        `<body>\n${approval.body}. Why it is asked: ${approval.why}.\n${actor ? actorCard(actor) : ''}${own ? `${boardCard(p)}\nIt decides whether its own company buys. It weighs the price against what is there, what the purchase brings its company, what the finance and the legal side say, and how far it trusts the head. It may ask for conditions.` : ''}\n</body>`,
+        `<body>\n${approval.body}. Why it is asked: ${approval.why}.\n${actor ? actorCard(actor) : ''}\n</body>`,
         approval.kind === 'competition' || approval.kind === 'investment'
           ? await filingOf(p)
           : situationOf({ ...p, approvals: [] }),
@@ -364,6 +538,10 @@ async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
       ].join('\n'),
       schema: Verdict
     }));
+  // They think for a while. Whoever was voted out or called it off meanwhile has no deal any more to decide on.
+  const still = getPursuit(id);
+  if (still?.stage !== 'approvals' || still.approvals.find((a) => a.id === approvalId)?.status !== 'waiting')
+    return;
   const statement = [verdict.statement.trim(), verdict.condition?.trim()]
     .filter(Boolean)
     .join(' Condition: ');
@@ -393,6 +571,7 @@ async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
     (d) => {
       const target = d.approvals.find((a) => a.id === approvalId);
       if (target) Object.assign(target, { status, statement, decidedAt: at });
+      if (resolution) d.board = { askedAt: approval.dueAt, dueAt: approval.dueAt, ...resolution };
     },
     `${approval.body}: ${status}`,
     at
@@ -412,9 +591,7 @@ async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
       });
     return over(id, `${approval.body} said no: ${verdict.statement.trim()}`, at);
   }
-  const after = getPursuit(id);
-  if (after?.approvals.every((a) => a.status === 'approved' || a.status === 'conditions'))
-    readyToClose(after, at);
+  settled(id, at);
 }
 
 /** Holders of a listed company are a crowd: what they do follows from the premium. */
@@ -434,6 +611,7 @@ async function holdersVote(p: Pursuit, approval: Approval): Promise<z.infer<type
 }
 
 function readyToClose(p: Pursuit, at: Ms): void {
+  if (!isRunning(getPursuit(p.id) ?? p)) return;
   change(p.id, (d) => void (d.stage = 'closing'), 'All approvals are in. The price is due', at);
   const contract = getAgreement(p.contractId ?? '');
   const duty = contract?.obligations.find(({ check }) => check?.kind === 'payment');
@@ -773,7 +951,7 @@ export function launchTender(input: {
   perShare: number;
   /** The company the player buys for. */
   buyerId?: Id;
-}): { ok: true; id: Id } | { ok: false; message: string } {
+}): { ok: true; id: Id; waits?: boolean } | { ok: false; message: string } {
   const { companyId, share, perShare, buyerId } = input;
   const buyer = roleIn(buyerId);
   const actor = listedActor(companyId);
@@ -791,17 +969,22 @@ export function launchTender(input: {
       message: `The offer costs up to ${big(cost)}. The money has to be there before it is published, and ${buyer?.name ?? 'you'} ${buyer ? 'has' : 'have'} ${big(cash)}.`
     };
   const at = now();
-  const p = startPursuit({
-    companyId,
-    share,
-    buyerId,
-    stage: 'tender',
-    bidCents: cost,
-    name: org?.name ?? actor.name
-  });
+  const p = startPursuit({ companyId, share, buyerId, bidCents: cost, name: org?.name ?? actor.name });
+  // What is published binds. Above what the head may decide alone the board comes first, also here.
+  if (boardNeeded(p, cost) && !boardAgreed(p, cost)) {
+    change(p.id, (d) => {
+      d.planned = { perShare, share };
+      d.worthCents = Math.round(shares * quote.price * 100);
+      if (d.board?.status !== 'waiting') delete d.board;
+    });
+    askOwnBoard(p.id);
+    return { ok: true, id: p.id, waits: true };
+  }
   change(
     p.id,
     (d) => {
+      delete d.planned;
+      d.share = share;
       d.stage = 'tender';
       d.known = true;
       d.worthCents = Math.round(shares * quote.price * 100);
@@ -859,6 +1042,7 @@ async function boardSpeaks(id: Id, at: Ms): Promise<void> {
     ].join('\n'),
     schema: Board
   });
+  if (getPursuit(id)?.stage !== 'tender') return;
   const bidder = rival && findOrg(rival.bidder);
   const better =
     bidder && rival.perShareUsd > p.tender.perShare && rival.perShareUsd < p.tender.perShare * 1.4;
@@ -994,6 +1178,7 @@ function onAgreement(at: Ms, id: Id, agreementId: Id, event: string): void {
     // Holders have answered a tender offer by tendering, and nobody asked the board.
     if (p.tender) {
       change(id, (d) => void (d.approvals = d.approvals.filter(({ kind }) => FOR_TENDER.has(kind))));
+      settled(id, at);
     }
   } else if (event === 'met') complete(id, at);
   else if (event === 'declined' || event === 'expired') {
@@ -1051,6 +1236,9 @@ function check(id: Id): void {
   if (!p || !isRunning(p) || ['approvals', 'closing', 'tender', 'letter', 'signing'].includes(p.stage))
     return;
   if (p.stage === 'diligence' && (p.diligenceEndsAt ?? 0) > now()) return;
+  // They have said that they will bring something: until then nobody waits for the buyer.
+  if (p.owes) return checkLater(id, Math.max(0, p.owes.by - now()) + 4 * DAY);
+  if (p.board?.status === 'waiting') return checkLater(id);
   const last = p.messages.findLast(({ from }) => from !== 'note');
   if (last?.from === 'player') return checkLater(id);
   // Four quiet days count from the last word, whoever set this clock.
@@ -1100,6 +1288,10 @@ export const startSteps = (): Unsubscribe[] => [
   onTask(
     'market.board',
     withBrain<{ id: Id }>(({ id }, at) => boardSpeaks(id, at), 6 * HOUR)
+  ),
+  onTask(
+    'market.ownBoard',
+    withBrain<{ id: Id }>(({ id }, at) => ownBoardDecides(id, at), 3 * HOUR)
   ),
   onTask('market.tender', ({ id }, task) => endTender(id, task.at)),
   onTask('market.check', ({ id }) => check(id)),

@@ -42,7 +42,7 @@ export function Role({ next, back }: StepProps): React.JSX.Element {
           <label
             key={choice.role}
             className={cn(
-              'flex cursor-pointer gap-4 rounded-[4px] p-5 outline-(--m-accent) transition-[background-color,border-radius] first:rounded-t-[24px] last:rounded-b-[24px] has-[:focus-visible]:outline-2',
+              'flex cursor-pointer gap-4 rounded-[4px] p-5 short:px-4 short:py-3 outline-(--m-accent) transition-[background-color,border-radius] first:rounded-t-[24px] last:rounded-b-[24px] has-[:focus-visible]:outline-2',
               role === choice.role ? 'bg-(--m-tonal) text-(--m-on-tonal)' : 'bg-(--m-card)'
             )}
           >

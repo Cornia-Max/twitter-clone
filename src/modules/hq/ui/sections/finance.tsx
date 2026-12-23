@@ -13,7 +13,8 @@ import { accountsOf, cashOf, periodOf, profitOf, startOfMonth, comparable } from
 import { monthName } from '../../engine/life';
 import { dividendPreview, payIn, payOut, setBudget } from '../../engine/money';
 import { payYourself } from '../../engine/seat';
-import { nameOf, playersPart } from '../../engine/state';
+import { nameOf, ownersPart, parentFor } from '../../engine/state';
+import { Group } from './group';
 import { CashChart, Numbers } from './home';
 import {
   Badge,
@@ -90,6 +91,7 @@ function PayIn({ onClose }: { onClose: () => void }): React.JSX.Element {
   const [amount, setAmount] = useState('');
   const [source, setSource] = useState<PaySource | null>(null);
   const [error, setError] = useState('');
+  const parent = parentFor(firm);
   return (
     <Modal
       open
@@ -98,9 +100,9 @@ function PayIn({ onClose }: { onClose: () => void }): React.JSX.Element {
       footer={
         <Button
           look='main'
-          disabled={!source || parse(amount) < 100}
+          disabled={(!source && !parent) || parse(amount) < 100}
           onClick={() => {
-            const result = payIn(firm.id, source!, parse(amount));
+            const result = payIn(firm.id, source, parse(amount));
             if (result.ok) onClose();
             else setError(result.message);
           }}
@@ -120,20 +122,24 @@ function PayIn({ onClose }: { onClose: () => void }): React.JSX.Element {
           setError('');
         }}
         hint={
-          playersPart(firm) < 1
-            ? 'Your part of the company stays the same; the others get this for free.'
+          ownersPart(firm) < 1
+            ? `${parent ? `The part of ${parent.name}` : 'Your part of the company'} stays the same; the others get this for free.`
             : undefined
         }
       />
-      <PayWith
-        label='From'
-        value={source}
-        onChange={setSource}
-        variant='select'
-        autoSelect
-        allowNew={false}
-        showBalance
-      />
+      {parent ? (
+        <p>It comes from the books of {parent.name}.</p>
+      ) : (
+        <PayWith
+          label='From'
+          value={source}
+          onChange={setSource}
+          variant='select'
+          autoSelect
+          allowNew={false}
+          showBalance
+        />
+      )}
     </Modal>
   );
 }
@@ -148,6 +154,7 @@ function PayOut({ onClose }: { onClose: () => void }): React.JSX.Element {
   const [to, setTo] = useState(receivingAccount({})?.id ?? '');
   const cents = parse(amount);
   const { mine, others, monthsLeft } = dividendPreview(firm, cents);
+  const parent = parentFor(firm);
   return (
     <Modal
       open
@@ -156,7 +163,7 @@ function PayOut({ onClose }: { onClose: () => void }): React.JSX.Element {
       footer={
         <Button
           look='main'
-          disabled={cents < 100 || !to}
+          disabled={cents < 100 || (!to && !parent)}
           onClick={() => {
             const result = payOut(
               firm.id,
@@ -183,7 +190,11 @@ function PayOut({ onClose }: { onClose: () => void }): React.JSX.Element {
         }}
         hint={`The company has ${usd(cashOf(firm) ?? 0)}.`}
       />
-      {accounts.length ? (
+      {parent ? (
+        <p>
+          It goes into the books of {parent.name}, which owns {firm.name}.
+        </p>
+      ) : accounts.length ? (
         <Choice
           label='To'
           value={to}
@@ -196,7 +207,7 @@ function PayOut({ onClose }: { onClose: () => void }): React.JSX.Element {
       {cents >= 100 && (
         <dl className={cn('space-y-1 rounded-[5px] border p-3', LINE)}>
           <div className='flex justify-between'>
-            <dt>You get</dt>
+            <dt>{parent ? `${parent.name} gets` : 'You get'}</dt>
             <dd className='font-semibold tabular-nums'>{usd(mine)}</dd>
           </div>
           {others > 0 && (
@@ -375,6 +386,7 @@ export function Finance(): React.JSX.Element {
       )}
       <div className='grid items-start gap-4 @4xl/console:grid-cols-[minmax(0,1fr)_340px]'>
         <div className='min-w-0 space-y-4'>
+          <Group />
           <Block title='Cash'>
             <CashChart days={180} />
           </Block>

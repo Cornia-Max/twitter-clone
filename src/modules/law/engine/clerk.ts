@@ -2,12 +2,16 @@ import { BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
-import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
+import { clockWaits } from '@/kernel/time';
 import { getActor } from '@/world/actors';
+import { receivingAccount } from '@/world/agreements';
 import { deliverEmail, handleMailTo, mail } from '@/world/comms';
+import { debit, usd } from '@/world/money';
 import { enter, isAuthority, meet, openDeadlines, opponentOf } from './docket';
 import { nudge, objection, senderOf, submit, tellOpponent } from './filing';
 import { readPaper } from './minds';
+import { feeOf } from './money';
 import { allCases, courtOf, law } from './state';
 import type { Email } from '@/contracts/comms';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -102,14 +106,50 @@ async function read(mailId: Id, courtId: string, at: Ms): Promise<void> {
   const type = answer.type as FilingType;
   const problem = objection(file, file.playerIs, type);
   if (problem) return respond(problem);
-  if (type === 'appeal' && court.appealDays && court.feeCents)
+  const fee = feeOf(file, type);
+  if (fee && court.host)
     return respond(
-      `${answer.reply}\n\nAn appeal is only registered with its fee. It can be filed and paid${court.host ? ` at ${court.host}` : ' at the counter of the registry'}.`
+      `${answer.reply}\n\nAn appeal is only registered with its fee. It can be filed and paid at ${court.host}.`
     );
+  if (fee) {
+    // A court without a website said in its decision what an appeal costs and that it takes the fee by itself.
+    const account = receivingAccount({ companyId: file.companyId });
+    if (!account || account.balanceCents < fee)
+      return respond(
+        `The appeal has arrived, but the fee of ${usd(fee)} could not be collected from your account. It is not registered without the fee. Write again when the money is there${
+          due.some(({ kind }) => kind === 'appeal') ? '; the last day stays the same' : ''
+        }.`
+      );
+    debit({
+      accountId: account.id,
+      amountCents: fee,
+      merchant: court.name,
+      memo: `Filing fee: ${answer.title}`,
+      category: 'legal',
+      ref: `case:${file.id}`,
+      at
+    });
+  }
   const target = due.find(({ id }) => answer.ref?.includes(id))?.entryId;
-  submit(file.id, file.playerIs, { type, title: answer.title, text, replyTo: target, exhibits, at });
-  if (courtOf(file).system !== 'ecf') respond(answer.reply);
+  const taken = submit(file.id, file.playerIs, {
+    type,
+    title: answer.title,
+    text,
+    replyTo: target,
+    exhibits,
+    at
+  });
+  // The file may have moved on while the clerk was reading.
+  if (!taken.ok) respond(taken.message);
+  else if (courtOf(file).system !== 'ecf') respond(answer.reply);
 }
+
+/** Courts where a clerk is reading this moment. */
+const reading: string[] = [];
+/** Something the player sent lies at this registry and has not been read: it came in time, whenever it is entered. */
+export const onDesk = (courtId: string): boolean =>
+  reading.includes(courtId) ||
+  pendingTasks('law.registry').some(({ payload }) => payload.courtId === courtId);
 
 const toRegistry = (email: Email, courtId: string): void =>
   void schedule('law.registry', { mailId: email.id, courtId }, { in: rng(email.id).float(1.5, 9) * HOUR });
@@ -187,8 +227,9 @@ export function startClerk(): Unsubscribe[] {
     law.subscribe(() => listen()),
     bus.on('mail.sent', correspondence),
     onTask('law.registry', async ({ mailId, courtId }, task) => {
+      reading.push(courtId);
       try {
-        await read(mailId, courtId, task.at);
+        await clockWaits(read(mailId, courtId, task.at));
       } catch (error) {
         if (!(error instanceof BrainError) || error.problem === 'refused' || waitedFor(task) > 20 * DAY)
           throw error;
@@ -214,6 +255,8 @@ export function startClerk(): Unsubscribe[] {
           return;
         }
         return { retryIn: 2 * HOUR };
+      } finally {
+        reading.splice(reading.indexOf(courtId), 1);
       }
     })
   ];

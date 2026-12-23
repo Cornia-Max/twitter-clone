@@ -11,6 +11,7 @@ import {
   useXNotifications,
   XError
 } from '../../engine';
+import { useOnScreen } from '@/os/api';
 import { useActions } from '../core/act';
 import { Icon } from '../core/icons';
 import { useNav } from '../core/nav';
@@ -22,7 +23,7 @@ import { XLink } from '../parts/link';
 import { Empty, PageHeader, XTabs } from '../parts/page';
 import { PostCard } from '../post/post-card';
 import { Drawer } from '../shell/drawer';
-import { AccountNotice } from '../shell/notices';
+import { AccountNotice, PhoneNotice } from '../shell/notices';
 import { fullDate, RelativeTime } from '@/ui/format';
 import type { IconName } from '../core/icons';
 import type { Id } from '@/contracts/common';
@@ -277,9 +278,10 @@ export function Notifications({ tab }: { tab: XNotificationTab }): React.JSX.Ele
   const [fresh, setFresh] = useState<Id[]>([]);
   const news = useMemo(() => items.filter(({ read }) => !read).map(({ id }) => id), [items]);
   if (news.some((id) => !fresh.includes(id))) setFresh([...fresh, ...news]);
+  const onScreen = useOnScreen('x');
   useEffect(() => {
-    if (unread) markNotificationsRead();
-  }, [unread]);
+    if (unread && onScreen) markNotificationsRead();
+  }, [unread, onScreen]);
   const current = cases.find(({ id }) => id === chosen);
   const latest = cases.find(({ decision }) => decision && decision.sanction !== 'none');
 
@@ -322,6 +324,7 @@ export function Notifications({ tab }: { tab: XNotificationTab }): React.JSX.Ele
         </IconButton>
       </PageHeader>
       <AccountNotice />
+      {me && <PhoneNotice />}
       {items.length ? (
         items.map((item) => (
           <Row

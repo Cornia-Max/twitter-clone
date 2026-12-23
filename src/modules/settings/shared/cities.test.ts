@@ -19,6 +19,7 @@ describe('cities', () => {
   it('finds cities without accents and names them once', () => {
     expect(findCities('sao')[0].city).toBe('São Paulo');
     expect(placeDetail(findCities('sing')[0])).toBe('');
+    expect(findCities('new yrok')[0].city).toBe('New York');
     expect(placeDetail(findCities('new y')[0])).toBe('United States');
   });
 });

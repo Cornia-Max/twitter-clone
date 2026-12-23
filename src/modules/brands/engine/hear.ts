@@ -133,11 +133,12 @@ export async function hear(postId: Id, at: Ms, waited: Ms = 0): Promise<boolean>
       spoke[key] = (spoke[key] ?? 0) + 1;
     }
   const above = thread.at(-2);
-  const addressed = [
+  const turnedTo = [
     above && !mine.has(above.authorId) ? handleOf(above.authorId) : '',
     ...handlesIn(post.text),
     quote && !mine.has(quote.authorId) ? handleOf(quote.authorId) : ''
-  ].filter(
+  ];
+  const addressed = turnedTo.filter(
     (handle) =>
       handle &&
       // Those who govern answer by themselves when somebody turns to them.
@@ -156,6 +157,7 @@ export async function hear(postId: Id, at: Ms, waited: Ms = 0): Promise<boolean>
       id: postId,
       text,
       addressed: [...new Set(addressed)],
+      answering: turnedTo.filter((handle) => handle && officialOf(handle)),
       spoke,
       isReply: !!above && !mine.has(above.authorId),
       followers: author.followers,

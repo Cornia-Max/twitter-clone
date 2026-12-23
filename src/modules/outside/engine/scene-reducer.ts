@@ -19,8 +19,14 @@ const clean = (text: string | null | undefined, max = 280): string | undefined =
     .replace(/^["“](.*)["”]$/s, '$1')
     .slice(0, max) || undefined;
 
+/** A tap says it out loud. "Ask the lawyer for a date" is about the player and would be spoken as it stands. */
+const ORDER =
+  /^((ring|call|phone) (a|the|your)|ask (?!me|us|your)|tell (?!me|us)|say (nothing|that you|you|the|your|yes|no\b)|nod|keep (quiet|silent)|stay (quiet|silent)|remain|thank (the|her|him|them)|refuse|insist|admit|deny|request|whisper|wait for (the|your))\b.*[^?]$/i;
+
 export const ideas = (suggestions: string[]): string[] =>
-  [...new Set(suggestions.map((text) => clean(text, 90) ?? '').filter(Boolean))].slice(0, 4);
+  [
+    ...new Set(suggestions.map((text) => clean(text, 90) ?? '').filter((text) => text && !ORDER.test(text)))
+  ].slice(0, 4);
 
 export interface Newcomer {
   name: string;
@@ -32,12 +38,20 @@ export interface Newcomer {
   agenda: string;
 }
 
-export function personFrom(id: string, who: Newcomer, seed: string): ScenePerson {
+export function personFrom(id: string, who: Newcomer, seed: string, country?: string): ScenePerson {
+  const role = clean(who.role, 60) ?? 'someone';
   return {
     id,
     name: clean(who.name, 60) ?? who.role,
-    role: clean(who.role, 60) ?? 'someone',
-    look: { seed, outfit: who.outfit, presents: who.presents, age: who.age },
+    role,
+    look: {
+      seed,
+      outfit: who.outfit,
+      presents: who.presents,
+      age: who.age,
+      words: role,
+      ...(country && { country })
+    },
     spotId: who.spot,
     gesture: 'none',
     agenda: clean(who.agenda, 200) ?? '',
@@ -81,7 +95,8 @@ function hearNames(people: ScenePerson[], lines: SceneLine[]): void {
 function deed(text: string | null, name: string): string | null {
   const called = [name, name.split(' ')[0]].find((one) => text?.startsWith(`${one} `));
   const bare = text && called ? text.slice(called.length + 1) : text;
-  const act = bare?.replace(/(?<!\.)\.$/, '');
+  // Now and then the name of a gesture slips in: 'hand_over the clipboard'.
+  const act = bare?.replace(/(?<!\.)\.$/, '').replace(/(?<=\p{L})_(?=\p{L})/gu, ' ');
   return act && /^\p{Lu}\p{Ll}/u.test(act) ? act[0].toLowerCase() + act.slice(1) : (act ?? null);
 }
 
@@ -106,7 +121,8 @@ export function open(scene: Scene, answer: Opening, expected: Record<string, Sce
     }
     const id = known?.id ?? `p${Object.keys(expected).length + order.length + 1}`;
     seen.add(id);
-    const person = personFrom(id, who, known ? known.look.seed : `${scene.id}:${id}`);
+    const seed = known ? known.look.seed : `${scene.id}:${id}`;
+    const person = personFrom(id, who, seed, known ? known.look.country : scene.place.countryCode);
     order.push(known ? { ...person, name: known.name, actorId: known.actorId, known: known.known } : person);
   }
   // Somebody with an appointment does not vanish because the model forgot to list them.
@@ -171,7 +187,7 @@ export function play(scene: Scene, answer: Turn, now: Ms, spots: Set<string>): P
   for (const [i, who] of answer.enters.slice(0, 2).entries()) {
     if (present.size + i >= MOST_PEOPLE) break;
     const id = freshId(next.people);
-    const person = personFrom(id, who, `${scene.id}:${id}`);
+    const person = personFrom(id, who, `${scene.id}:${id}`, scene.place.countryCode);
     if (!spots.has(person.spotId)) person.spotId = [...spots][0] ?? 'door';
     next.people.push(person);
     add(next, [line(now + 10 + i, id, person.name, who.say, who.say ? null : 'comes in')]);

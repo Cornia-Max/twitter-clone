@@ -8,12 +8,14 @@ import { journal, secretsOf } from '@/world/journal';
 import { money, openAccount } from '@/world/money';
 import { findOrg, orgActor } from '@/world/orgs';
 import { perform } from '@/world/deeds';
-import { player } from '@/world/player';
-import { affect, book, cashOf, levelsNow, setPlatform } from './books';
+import { isoThere } from '@/world/governments/seats';
+import { getPlayer, player } from '@/world/player';
+import { grantPowers, NOT_DONE } from '@/world/powers';
+import { affect, book, cashOf, groupLine, groupOf, levelsNow, setPlatform } from './books';
 import { acceptBid, merge, putUpForSale, windDown, spinOff } from './exit';
 import { isTooClose, settleFacts } from './opening';
 import { dividendPreview, payIn, payOut } from './money';
-import { allHands, approve, giveOrder } from './talk';
+import { allHands, approve, giveOrder, titleOf, workAbilities } from './talk';
 import { changePolicy, decide, fillQueue, getAccount, lookInside } from './trust';
 import { activePeople, edit, getFirm, getThread, hq, runs, staff, talks, trust } from './state';
 import { HOSTS, startHq } from './index';
@@ -383,6 +385,45 @@ describe('money', () => {
     expect(balance() - before).toBe(7_000_000_00);
   });
 
+  it('of a company another one owns is money of that one, never of the player', async () => {
+    own('org:parent.com', 'Parent');
+    await flush(5000);
+    await flush(1000);
+    setHolding({
+      companyId: DEEP,
+      name: 'DeepSeek',
+      domain: 'deepseek.com',
+      share: 0,
+      costCents: 1,
+      since: 1,
+      control: true,
+      parent: { companyId: 'org:parent.com', name: 'Parent', share: 0.8 }
+    });
+    const parent = getFirm('org:parent.com')!;
+    const had = (): number => cashOf(getFirm('org:parent.com')!)!;
+    const [mine, theirs] = [balance(), had()];
+    const group = groupOf(parent)!;
+    expect(group.parts).toMatchObject([{ firm: { id: DEEP }, share: 0.8 }]);
+    expect(group.total.cashCents).toBe(theirs + cashOf(getFirm(DEEP)!)!);
+    expect(groupLine(parent)).toContain('DeepSeek (80%');
+
+    expect(payOut(DEEP, 1000_00).ok).toBe(true);
+    expect(had() - theirs).toBe(800_00);
+    expect(payIn(DEEP, null, 500_00).ok).toBe(true);
+    expect(had() - theirs).toBe(300_00);
+
+    const bid = { id: 'bid', name: 'Buyer', cents: 7_000_000_00, words: '', status: 'open' as const };
+    edit(DEEP, (f) => void f.bids.push({ ...bid, at: clock.now(), until: clock.now() + 10 * DAY }));
+    const agreement = acceptBid(DEEP, 'bid')!;
+    expect(agreement.valueCents).toBe(5_600_000_00);
+    expect(agreement.text).toContain('**Parent** (the Seller)');
+    signAgreement(agreement.id, 'Me');
+    await flush(11 * DAY);
+    expect(getFirm(DEEP)?.endReason).toBe('Sold to Buyer');
+    expect(getFirm('org:parent.com')!.ledger.some(({ cents }) => cents === 5_600_000_00)).toBe(true);
+    expect(balance()).toBe(mine);
+  });
+
   it('pays the staff before the owner when the lights go out', async () => {
     windDown(DEEP, '');
     const before = balance();
@@ -506,6 +547,85 @@ describe('orders', () => {
     await flush(4 * HOUR);
     expect(getThread(thread.id)!.order).toMatchObject({ stage: 'done' });
     expect(getThread(thread.id)!.messages.at(-1)?.text).toBe('It is up.');
+  });
+
+  it('happen at the moment the boss named, the parts for later too, and can be changed until then', async () => {
+    const zone = getPlayer()?.home.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const nine = clock.now() + 20 * HOUR;
+    const plan = { what: 'We post it.', costUsd: 0, days: 0.02, atOnce: true, startAt: isoThere(nine, zone) };
+    brain.answers['hq.assign'] = () => ({ ...planned(), plan });
+    brain.answers['hq.outcome'] = () => ({
+      ...pageUp(),
+      later: [{ at: isoThere(nine + 3 * HOUR, zone), deed: 'Deletes the page again' }]
+    });
+    const deeds: string[] = [];
+    brain.answers['world.referee'] = (prompt) => {
+      deeds.push(/<deed>\n(.*)\n<\/deed>/.exec(prompt)![1]);
+      return ruled();
+    };
+    const thread = giveOrder(DEEP, 'Tomorrow at nine, not before, put the page up. Take it down at noon.')!;
+    await flush(10 * HOUR);
+    expect(deeds).toEqual([]);
+    expect(getThread(thread.id)!.order!.stage).toBe('running');
+    await flush(10.5 * HOUR);
+    expect(deeds).toEqual(['Publishes a page']);
+    expect(getThread(thread.id)!.order!.stage).toBe('running');
+    // Whoever skips the days in between finds it done.
+    await flush(3 * DAY);
+    expect(deeds).toEqual(['Publishes a page', 'Deletes the page again']);
+    expect(getThread(thread.id)!.order!.stage).toBe('done');
+
+    const second = giveOrder(DEEP, 'Put the page up tomorrow')!;
+    brain.answers['hq.assign'] = () => ({
+      ...planned(),
+      plan: { ...plan, startAt: isoThere(clock.now() + 20 * HOUR, zone) }
+    });
+    await flush(HOUR);
+    const stop = workAbilities(getFirm(DEEP)!, getThread(second.id)!).find(({ id }) => id === 'call_it_off');
+    await stop!.run({});
+    await flush(3 * DAY);
+    expect(deeds).toHaveLength(2);
+    expect(getThread(second.id)!.order!.stage).toBe('dropped');
+  });
+
+  it('are looked at once more when a page asks which one was meant, and what is done stays done', async () => {
+    const asked: string[] = [];
+    const stop = grantPowers('toy', () => [
+      {
+        id: 'toy_pin',
+        when: 'ordered',
+        what: 'pins',
+        run: ({ text = '' }) => {
+          asked.push(text);
+          return text === 'the first' ? `${NOT_DONE}which one? there are Alpha and Beta` : `Pinned ${text}.`;
+        }
+      }
+    ]);
+    brain.answers['hq.assign'] = planned;
+    brain.answers['hq.outcome'] = pageUp;
+    const pins = (...texts: string[]) => ({
+      ...ruled(),
+      effects: texts.map((text) => ({ id: 'toy_pin', amount: null, text }))
+    });
+    brain.answers['world.referee'] = (prompt) =>
+      prompt.includes('<second_try>') ? pins('Alpha') : pins('the first', 'Gamma');
+    const thread = giveOrder(DEEP, 'Pin the first and Gamma')!;
+    await flush(3000);
+    approve(thread.id);
+    await flush(8 * DAY);
+    stop();
+    expect(asked).toEqual(['the first', 'Gamma', 'Alpha']);
+    expect(getThread(thread.id)!.order).toMatchObject({
+      stage: 'done',
+      result: 'Pinned Gamma. Pinned Alpha.'
+    });
+  });
+
+  it('have titles that do not stop inside a quotation', () => {
+    expect(titleOf('Post on X: "We are hiring. Come by." and pin it. Then tell me.')).toBe(
+      'Post on X: "We are hiring. Come by." and pin it'
+    );
+    expect(titleOf('Put this on LinkedIn:\n\nWe are hiring.')).toBe('Put this on LinkedIn');
   });
 
   it('cannot be approved without the money', async () => {

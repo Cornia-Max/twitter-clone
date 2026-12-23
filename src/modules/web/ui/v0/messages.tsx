@@ -250,7 +250,7 @@ function Answer({
               {chat.current === version && ', shown now'}
             </span>
           )}
-          {version && chat.current !== version && (
+          {version && chat.current !== version && !busy && (
             <button type='button' className='min-h-9 text-(--blue-ink)' onClick={() => onRestore(version)}>
               Go back to this version
             </button>

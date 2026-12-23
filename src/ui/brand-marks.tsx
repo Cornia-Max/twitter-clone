@@ -1,15 +1,40 @@
 import { useId } from 'react';
-import { clock } from '@/kernel/clock';
+import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { ICON_PATHS } from './brand-icons';
 import type { ReactNode } from 'react';
 
 interface Mark {
   viewBox: string;
   art: ReactNode;
+  /** In one colour, as Android wants it for the status bar. Without it the outline of `art` is filled. */
+  mono?: ReactNode;
+  /** On the launcher tile, where the colour of the brand fills the whole tile instead of a box inside it. */
+  tile?: ReactNode;
 }
 
-/** The Calendar icon shows today's date on Android. */
-const Today = (): string => String(clock.date().getDate());
+const INK = 'currentColor';
+
+/** A solid shape with lines cut out of it, so that what is behind shows through. */
+function Cut({ shape, children }: { shape: string; children: ReactNode }): React.JSX.Element {
+  const id = useId();
+  return (
+    <>
+      <mask id={id} maskUnits='userSpaceOnUse' x={0} y={0} width={24} height={24}>
+        <path d={shape} fill='#fff' />
+        <g stroke='#000' strokeLinecap='round'>
+          {children}
+        </g>
+      </mask>
+      <path d={shape} fill={INK} mask={`url(#${id})`} />
+    </>
+  );
+}
+
+/** The Calendar icon shows today's date on Android, also after midnight and after days that were skipped. */
+const Today = (): string => {
+  useNow(MINUTE);
+  return String(clock.date().getDate());
+};
 
 /** Blue star with red, yellow and green light on three of its tips. */
 function GeminiStar(): React.JSX.Element {
@@ -35,8 +60,80 @@ function GeminiStar(): React.JSX.Element {
   );
 }
 
+const SPHERON =
+  'M53.71 1.21V17.41C53.71 17.83 53.6 18.24 53.4 18.61C53.19 18.97 52.9 19.28 52.54 19.5L52.43 19.56L48.65 21.74L26.61 34.41L23.93 35.95C23.89 35.97 23.84 36 23.8 36.03C23.64 36.14 23.5 36.29 23.41 36.47C23.31 36.64 23.26 36.84 23.26 37.04C23.26 37.24 23.31 37.44 23.41 37.62C23.5 37.79 23.64 37.94 23.8 38.06L23.91 38.11L26.92 39.86L37.23 45.8L37.41 45.9C37.58 46.02 37.71 46.16 37.8 46.34C37.89 46.51 37.94 46.71 37.94 46.9C37.94 47.1 37.89 47.29 37.8 47.47C37.71 47.64 37.58 47.79 37.41 47.9L37.24 48L18.4 58.85L18.3 58.91C17.94 59.11 17.54 59.21 17.13 59.21C16.77 59.21 16.41 59.12 16.08 58.97L15.98 58.91L15.82 58.82L4.9 52.54L1.28 50.46C1.25 50.44 1.21 50.42 1.18 50.4C0.83 50.19 0.54 49.89 0.34 49.53C0.12 49.17 0 48.75 2.16e-06 48.32V31.42C-0 31 0.1 30.59 0.31 30.23C0.51 29.87 0.8 29.57 1.15 29.35C1.16 29.34 1.17 29.33 1.18 29.33C1.22 29.3 1.26 29.28 1.3 29.26L1.32 29.25L4.89 27.19L16.96 20.25L31.51 11.88L51.81 0.21C51.84 0.19 51.87 0.17 51.91 0.15C52.09 0.05 52.29 -7.66e-05 52.49 1.81e-06C52.65 -0 52.81 0.03 52.96 0.09C53.11 0.15 53.24 0.24 53.36 0.36C53.47 0.47 53.56 0.6 53.62 0.75C53.68 0.9 53.72 1.06 53.72 1.22L53.71 1.21ZM70.68 35.82V52.72C70.68 53.14 70.57 53.55 70.36 53.92C70.15 54.28 69.86 54.59 69.5 54.81L69.39 54.87L65.78 56.95L61.21 59.58L53.72 63.89L39.17 72.25L18.87 83.93C18.84 83.95 18.81 83.97 18.77 83.99C18.59 84.09 18.39 84.14 18.19 84.14C18.03 84.14 17.87 84.1 17.72 84.04C17.57 83.98 17.43 83.89 17.32 83.78C17.21 83.67 17.12 83.53 17.06 83.38C16.99 83.23 16.96 83.08 16.96 82.92V66.72C16.96 66.3 17.07 65.89 17.28 65.52C17.48 65.16 17.78 64.85 18.14 64.63C18.19 64.6 18.24 64.58 18.29 64.55L22.03 62.39L44.07 49.72L46.71 48.2L46.88 48.1L46.89 48.09C47.06 47.98 47.19 47.83 47.28 47.66C47.37 47.48 47.42 47.29 47.42 47.09C47.42 46.89 47.37 46.7 47.27 46.52C47.18 46.34 47.04 46.19 46.88 46.08C46.84 46.05 46.8 46.03 46.76 46.01L43.75 44.27L33.44 38.34L33.25 38.22C33.09 38.11 32.96 37.96 32.87 37.79C32.78 37.62 32.74 37.43 32.74 37.23C32.74 37.04 32.78 36.85 32.87 36.68C32.96 36.51 33.09 36.36 33.25 36.25L33.46 36.13C33.47 36.12 33.48 36.12 33.49 36.11L52.28 25.3L52.42 25.22C52.77 25.03 53.16 24.94 53.56 24.94C53.95 24.94 54.34 25.03 54.69 25.22L54.85 25.31L65.8 31.61L69.42 33.69C69.45 33.71 69.49 33.73 69.52 33.75C69.87 33.96 70.16 34.26 70.36 34.61C70.58 34.98 70.69 35.4 70.69 35.83L70.68 35.82Z';
+
+const LINKEDIN_IN =
+  'M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452z';
+
+const RACK =
+  'M4 2.5h16A1.5 1.5 0 0 1 21.5 4v3.5H2.5V4A1.5 1.5 0 0 1 4 2.5ZM2.5 9.5h19v5h-19Zm0 7h19V20a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 20ZM5 4.200v1.600h1.600V4.200Zm0 7v1.600h1.600v-1.600Zm0 7v1.600h1.600v-1.600ZM8 4.200v1.600h1.600V4.200Zm0 7v1.600h1.600v-1.600Zm0 7v1.600h1.600v-1.600Z';
+
+const SMILE =
+  'M1.6 8.7c.3-.4.7-.4 1.2-.1 2.9 1.7 6 2.6 9.3 2.6 2.6 0 5.1-.5 7.5-1.5.8-.3 1.3.4.7 1-2.2 1.9-5.3 2.9-8.3 2.9-3.9 0-7.5-1.5-10.2-4-.3-.3-.4-.6-.2-.9ZM22.9 7.1c.5.7-.1 3.3-1.6 4.7-.3.2-.6.1-.5-.2.4-.9 1-2.7.7-3.1-.3-.4-2-.3-3-.1-.3 0-.4-.3-.1-.5 1.5-1 4.1-1.3 4.5-.8Z';
+
 /** Marks that need more than one colour. Everything else is a single path in brand-icons.ts. */
 export const MARKS: Record<string, Mark> = {
+  linkedin: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <rect width={24} height={24} rx={1.8} fill='#0A66C2' />
+        <path fill='#fff' d={LINKEDIN_IN} />
+      </>
+    ),
+    tile: <path fill='#fff' d={LINKEDIN_IN} />,
+    mono: (
+      <Cut shape='M1.8 0h20.4A1.8 1.8 0 0 1 24 1.8v20.4a1.8 1.8 0 0 1-1.8 1.8H1.8A1.8 1.8 0 0 1 0 22.2V1.8A1.8 1.8 0 0 1 1.8 0Z'>
+        <path fill='#000' stroke='none' d={LINKEDIN_IN} />
+      </Cut>
+    )
+  },
+  amazon: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <rect width={24} height={24} rx={5.4} fill='#FF6200' />
+        <g transform='translate(12 12) scale(.84) translate(-12 -10)'>
+          <path fill='#fff' d={SMILE} />
+        </g>
+      </>
+    ),
+    tile: (
+      <g transform='translate(-3.6 -1) scale(1.3)'>
+        <path fill='#fff' d={SMILE} />
+      </g>
+    ),
+    mono: (
+      <g transform='translate(0 2)'>
+        <path fill={INK} d={SMILE} />
+      </g>
+    )
+  },
+  news: {
+    viewBox: '0 0 24 24',
+    mono: <path fill={INK} d={ICON_PATHS.googlenews} />,
+    art: (
+      <>
+        <path fill='#34A853' d='M5.6 1.5h13a1 1 0 0 1 1 1V12h-15V2.5a1 1 0 0 1 1-1Z' />
+        <path fill='#FBBC04' d='m1.9 5.6 11.8-3a.9.9 0 0 1 1.1.6L17 12H3.5L1.3 6.7a.9.9 0 0 1 .6-1.1Z' />
+        <path fill='#EA4335' d='m22.6 5-9.3-1.7a.9.9 0 0 0-1 .7L10.8 12H22l1.3-5.9a.9.9 0 0 0-.7-1.1Z' />
+        <path
+          fill='#4285F4'
+          d='M1 7h22a1 1 0 0 1 1 1v13a1.5 1.5 0 0 1-1.5 1.5h-21A1.5 1.5 0 0 1 0 21V8a1 1 0 0 1 1-1Z'
+        />
+        <path
+          fill='#fff'
+          d='M13.7 11h6.6v1.7h-6.6Zm0 3h7.6v1.7h-7.6Zm0 3h6.6v1.7h-6.6ZM7.3 14v1.7h2.4c-.2 1-1.1 1.8-2.4 1.8a2.7 2.7 0 1 1 1.7-4.7l1.3-1.3A4.5 4.5 0 1 0 7.3 19.3c2.6 0 4.3-1.8 4.3-4.4 0-.3 0-.6-.1-.9Z'
+        />
+      </>
+    )
+  },
+  datacenter: {
+    viewBox: '0 0 24 24',
+    mono: <path fill={INK} fillRule='evenodd' d={RACK} />,
+    art: <path fill='#FF9830' fillRule='evenodd' d={RACK} />
+  },
   slack: {
     viewBox: '-14 -14 150.8 150.8',
     art: (
@@ -64,6 +161,13 @@ export const MARKS: Record<string, Mark> = {
   /* An open notebook with its red margin. */
   story: {
     viewBox: '0 0 24 24',
+    mono: (
+      <path
+        fill={INK}
+        fillRule='evenodd'
+        d='M4.5 2.5H18a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H4.5ZM7 2.5v19h1.3v-19ZM10.8 7.2v1.8h6.2V7.2Zm0 4v1.8h6.2v-1.8Zm0 4v1.8h4v-1.8Z'
+      />
+    ),
     art: (
       <>
         <path d='M4.5 2.500H18a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H4.500Z' fill='#1F2A44' />
@@ -80,6 +184,15 @@ export const MARKS: Record<string, Mark> = {
   },
   inpublic: {
     viewBox: '0 0 24 24',
+    mono: (
+      <>
+        <path
+          d='M4.2 13.4c0-4 1.9-6.9 5.50-8.20l.9 1.90c-2 .9-3 2.20-3.10 3.70h2.60v5.20H4.20Zm8.90 0c0-4 1.90-6.90 5.50-8.20l.9 1.90c-2 .9-3 2.20-3.10 3.70H19v5.20h-5.90Z'
+          fill={INK}
+        />
+        <path d='M3.8 20.2c4-1.30 10.50-1.50 16.40-.5' stroke={INK} strokeWidth={2.2} strokeLinecap='round' />
+      </>
+    ),
     art: (
       <>
         <path
@@ -102,6 +215,12 @@ export const MARKS: Record<string, Mark> = {
   },
   partners: {
     viewBox: '0 0 24 24',
+    mono: (
+      <>
+        <circle cx={8.3} cy={12} r={6.2} stroke={INK} strokeWidth={2.6} />
+        <circle cx={15.7} cy={12} r={6.2} stroke={INK} strokeWidth={2.6} />
+      </>
+    ),
     art: (
       <>
         <circle cx={8.3} cy={12} r={6.2} stroke='#ffffff' strokeWidth={2.6} />
@@ -112,6 +231,12 @@ export const MARKS: Record<string, Mark> = {
   },
   admin: {
     viewBox: '0 0 24 24',
+    mono: (
+      <>
+        <path d='M3 4h18v16H3zM9.5 4v16M9.5 9.5H21' stroke={INK} strokeWidth={2.2} strokeLinejoin='round' />
+        <path d='M13.30 16.7v-3M16.80 16.7v-4.2' stroke={INK} strokeWidth={2} />
+      </>
+    ),
     art: (
       <>
         <path d='M3 4h18v16H3z' fill='none' stroke='#ffffff' strokeWidth={2} strokeLinejoin='round' />
@@ -123,6 +248,13 @@ export const MARKS: Record<string, Mark> = {
   /* The rosette that certificates are sealed with. */
   company: {
     viewBox: '0 0 24 24',
+    mono: (
+      <path
+        fill={INK}
+        fillRule='evenodd'
+        d='M12 1.5a8.2 8.2 0 1 0 0 16.4 8.2 8.2 0 0 0 0-16.4Zm0 4.2a4 4 0 1 1 0 8 4 4 0 0 1 0-8ZM6.8 17.6V23.5l5.2-2 5.2 2v-5.9a9.9 9.9 0 0 1-10.4 0Z'
+      />
+    ),
     art: (
       <>
         <path d='M7.2 14.5 5.2 23l4-1.7 2.8 2.9V14Z' fill='#8FA3F5' />
@@ -137,17 +269,11 @@ export const MARKS: Record<string, Mark> = {
   },
   spheron: {
     viewBox: '-20 -13 110 110',
+    mono: <path fill={INK} d={SPHERON} />,
     art: (
       <>
         <rect x={-20} y={-13} width={110} height={110} rx={24} fill='#0A0F1F' />
-        <path
-          fill='#ffffff'
-          d='M53.71 1.21V17.41C53.71 17.83 53.6 18.24 53.4 18.61C53.19 18.97 52.9 19.28 52.54 19.5L52.43 19.56L48.65 21.74L26.61 34.41L23.93 35.95C23.89 35.97 23.84 36 23.8 36.03C23.64 36.14 23.5 36.29 23.41 36.47C23.31 36.64 23.26 36.84 23.26 37.04C23.26 37.24 23.31 37.44 23.41 37.62C23.5 37.79 23.64 37.94 23.8 38.06L23.91 38.11L26.92 39.86L37.23 45.8L37.41 45.9C37.58 46.02 37.71 46.16 37.8 46.34C37.89 46.51 37.94 46.71 37.94 46.9C37.94 47.1 37.89 47.29 37.8 47.47C37.71 47.64 37.58 47.79 37.41 47.9L37.24 48L18.4 58.85L18.3 58.91C17.94 59.11 17.54 59.21 17.13 59.21C16.77 59.21 16.41 59.12 16.08 58.97L15.98 58.91L15.82 58.82L4.9 52.54L1.28 50.46C1.25 50.44 1.21 50.42 1.18 50.4C0.83 50.19 0.54 49.89 0.34 49.53C0.12 49.17 0 48.75 2.16e-06 48.32V31.42C-0 31 0.1 30.59 0.31 30.23C0.51 29.87 0.8 29.57 1.15 29.35C1.16 29.34 1.17 29.33 1.18 29.33C1.22 29.3 1.26 29.28 1.3 29.26L1.32 29.25L4.89 27.19L16.96 20.25L31.51 11.88L51.81 0.21C51.84 0.19 51.87 0.17 51.91 0.15C52.09 0.05 52.29 -7.66e-05 52.49 1.81e-06C52.65 -0 52.81 0.03 52.96 0.09C53.11 0.15 53.24 0.24 53.36 0.36C53.47 0.47 53.56 0.6 53.62 0.75C53.68 0.9 53.72 1.06 53.72 1.22L53.71 1.21Z'
-        />
-        <path
-          fill='#ffffff'
-          d='M70.68 35.82V52.72C70.68 53.14 70.57 53.55 70.36 53.92C70.15 54.28 69.86 54.59 69.5 54.81L69.39 54.87L65.78 56.95L61.21 59.58L53.72 63.89L39.17 72.25L18.87 83.93C18.84 83.95 18.81 83.97 18.77 83.99C18.59 84.09 18.39 84.14 18.19 84.14C18.03 84.14 17.87 84.1 17.72 84.04C17.57 83.98 17.43 83.89 17.32 83.78C17.21 83.67 17.12 83.53 17.06 83.38C16.99 83.23 16.96 83.08 16.96 82.92V66.72C16.96 66.3 17.07 65.89 17.28 65.52C17.48 65.16 17.78 64.85 18.14 64.63C18.19 64.6 18.24 64.58 18.29 64.55L22.03 62.39L44.07 49.72L46.71 48.2L46.88 48.1L46.89 48.09C47.06 47.98 47.19 47.83 47.28 47.66C47.37 47.48 47.42 47.29 47.42 47.09C47.42 46.89 47.37 46.7 47.27 46.52C47.18 46.34 47.04 46.19 46.88 46.08C46.84 46.05 46.8 46.03 46.76 46.01L43.75 44.27L33.44 38.34L33.25 38.22C33.09 38.11 32.96 37.96 32.87 37.79C32.78 37.62 32.74 37.43 32.74 37.23C32.74 37.04 32.78 36.85 32.87 36.68C32.96 36.51 33.09 36.36 33.25 36.25L33.46 36.13C33.47 36.12 33.48 36.12 33.49 36.11L52.28 25.3L52.42 25.22C52.77 25.03 53.16 24.94 53.56 24.94C53.95 24.94 54.34 25.03 54.69 25.22L54.85 25.31L65.8 31.61L69.42 33.69C69.45 33.71 69.49 33.73 69.52 33.75C69.87 33.96 70.16 34.26 70.36 34.61C70.58 34.98 70.69 35.4 70.69 35.83L70.68 35.82Z'
-        />
+        <path fill='#ffffff' d={SPHERON} />
       </>
     )
   },
@@ -346,6 +472,11 @@ export const MARKS: Record<string, Mark> = {
   },
   safety: {
     viewBox: '0 0 24 24',
+    mono: (
+      <Cut shape='M12 1.6 3 5v6.4c0 5.4 3.8 9.4 9 11 5.2-1.6 9-5.6 9-11V5z'>
+        <path d='M12 7.2v9.6M7.85 9.6l8.3 4.8M16.15 9.6l-8.3 4.8' strokeWidth={2.4} />
+      </Cut>
+    ),
     art: (
       <>
         <path fill='#4285F4' d='M12 1.6 3 5v6.4c0 5.4 3.8 9.4 9 11V1.6z' />
@@ -361,6 +492,13 @@ export const MARKS: Record<string, Mark> = {
   },
   clock: {
     viewBox: '0 0 24 24',
+    mono: (
+      <path
+        fill={INK}
+        fillRule='evenodd'
+        d='M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-1.1 5.2h2.2v5.3l4.2 2.5-1.1 1.9-5.3-3.2Z'
+      />
+    ),
     art: (
       <>
         <circle cx={12} cy={12} r={12} fill='#4285F4' />
@@ -373,6 +511,13 @@ export const MARKS: Record<string, Mark> = {
   },
   wallet: {
     viewBox: '0 -2 34 34',
+    mono: (
+      <path
+        fill={INK}
+        fillRule='evenodd'
+        d='M6 0h22a6 6 0 0 1 6 6v18a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6ZM0 10.5v2.5h34v-2.5ZM0 17v2.5c5 0 7 .8 10.5 2.4 5.600 2.5 9.2 2.4 13-.4L34 14.5v-1.5L23 19c-3 1.8-5.5 1.8-10 0-4.5-1.7-7-2-13-2Z'
+      />
+    ),
     art: (
       <>
         <rect width={34} height={30} rx={6} fill='#34A853' />
@@ -398,6 +543,13 @@ export const MARKS: Record<string, Mark> = {
   },
   notes: {
     viewBox: '0 0 24 24',
+    mono: (
+      <path
+        fill={INK}
+        fillRule='evenodd'
+        d='M5 1h9.5L20 6.5V21a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2ZM11.5 8.5A4.2 4.2 0 0 0 9.3 16.2V17.2h4.4v-1A4.2 4.2 0 0 0 11.5 8.5ZM9.3 18.2v1.4h4.4v-1.4Z'
+      />
+    ),
     art: (
       <>
         <path fill='#FBBC04' d='M5 0h9.5L21 6.5V22a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2z' />
@@ -411,6 +563,9 @@ export const MARKS: Record<string, Mark> = {
   },
   files: {
     viewBox: '0 0 24 24',
+    mono: (
+      <path fill={INK} d='M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8Z' />
+    ),
     art: (
       <>
         <path fill='#1967D2' d='M2 3h7.2l2.6 2.8H22A2 2 0 0 1 24 7.8V12H0V5a2 2 0 0 1 2-2z' />
@@ -421,6 +576,13 @@ export const MARKS: Record<string, Mark> = {
   },
   camera: {
     viewBox: '0 0 24 24',
+    mono: (
+      <path
+        fill={INK}
+        fillRule='evenodd'
+        d='M9 3 7.2 5H4a2.5 2.5 0 0 0-2.5 2.5v11A2.5 2.5 0 0 0 4 21h16a2.5 2.5 0 0 0 2.5-2.5v-11A2.5 2.5 0 0 0 20 5h-3.2L15 3ZM12 8a5 5 0 1 1 0 10 5 5 0 0 1 0-10Zm0 2.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z'
+      />
+    ),
     art: (
       <>
         <path

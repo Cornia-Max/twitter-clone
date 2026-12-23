@@ -6,7 +6,8 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { getActor } from '@/world/actors';
 import { perform } from '@/world/deeds';
-import { handOver, isPlan, jobsOf, keysIn, nudge, offerTools, openRoom } from '@/world/hands';
+import { employerOf, handOver, isPlan, jobsOf, keysIn, nudge, offerTools, openRoom } from '@/world/hands';
+import { overlap } from '@/world/journal';
 import { noticeWallets } from '@/world/pay';
 import { powersOf } from '@/world/powers';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
@@ -16,9 +17,9 @@ import { nameOf } from './notify';
 import { userOf } from './people';
 import { typingMs, enqueue } from './plan';
 import { textOf } from './prompt';
-import { channelOf, messagesIn, slack, open, wsOf } from './state';
+import { channelOf, messagesIn, open, wsOf } from './state';
 import { ME } from './types';
-import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
+import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { AbilityArgs } from '@/contracts/actors';
 import type { DeskFile, Job, Room, Tool, ToolResult, Worker } from '@/contracts/hands';
 import type { Message, UserId } from './types';
@@ -154,18 +155,19 @@ function onWords(message: Message): void {
     }
 }
 
-/** The company somebody works for, when the player runs it. */
-const firmOf = (actorId: Id): Id | undefined =>
-  Object.keys(slack.get().byId).find((id) =>
-    tryService('hq')
-      ?.staff(id)
-      .some((s) => s.actorId === actorId)
-  );
+/** What was done in the name of a company a moment ago. Whoever is not sure does it again, and it would stand there twice. */
+const lately = new Map<Id, { action: string; words: string; done: string; at: Ms }[]>();
+const TWICE = 15 * MINUTE;
+const numbersIn = (text: string): string => (text.match(/\d+/g) ?? []).join();
+/** Issue 12 is not issue 13, however alike the rest is. */
+const sameWords = (a: string, b: string): boolean =>
+  a === b || (b.length > 60 && numbersIn(a) === numbersIn(b) && overlap(a, b) > 0.8);
+const TAKES_BACK = /\b(?:delete|unpin|hide|remove|close|archive)\b/i;
 
 const no = (text: string) => ({ text, failed: true });
 
 function toolsOf({ actor }: Worker): Tool[] {
-  const firm = firmOf(actor.id);
+  const firm = employerOf(actor.id)?.id;
   const inside = firm ? tryService('hq')?.inside(firm) : undefined;
   if (!firm || !inside) return [];
   const { domain } = inside;
@@ -214,9 +216,17 @@ function toolsOf({ actor }: Worker): Tool[] {
   const account = tryService('social')?.companyAccount(firm);
   /** They do it as the company, with the same means its head can order it with in the console. */
   const as = async (action: string, args: AbilityArgs, minutes: number): Promise<ToolResult> => {
-    const result = await perform(company!.id, action, args, clock.now(), true);
+    const now = clock.now();
+    const words = `${args.text ?? ''} ${args.amount ?? ''}`;
+    const before = (lately.get(firm) ?? []).filter(({ at }) => now - at < TWICE);
+    const same = before.find((one) => one.action === action && sameWords(one.words, words));
+    if (same)
+      return { text: `This stands there already and was not done a second time. ${same.done}`, minutes: 1 };
+    const result = await perform(company!.id, action, args, now, true);
     if ('refused' in result) return no(result.refused);
     const text = result.done || 'Done.';
+    // Once something was taken back, the same words may go up again.
+    lately.set(firm, [...(TAKES_BACK.test(words) ? [] : before), { action, words, done: text, at: now }]);
     return { text, did: text, minutes };
   };
   if (company && account)
@@ -234,7 +244,7 @@ function toolsOf({ actor }: Worker): Tool[] {
   if (orders.length)
     tools.push({
       name: 'as_company',
-      what: `Does one of the following as ${inside.name}, in its own accounts, pages and products. It is live for everybody at once. Only what the boss wants or your job allows. The names, numbers and dates below are read live from those accounts and right: no page has to be opened for them first. What the boss has decided is done here at once, whatever a colleague still asks about it. A card, a post or a page is written by the action itself from what stands there now and from your text: a draft, a document or a file that was only talked about is never waited for.\n${orders.map(({ id, what }) => `  ${id}: ${what}`).join('\n')}`,
+      what: `Does one of the following as ${inside.name}, in its own accounts, pages and products. It is live for everybody at once. Only what the boss wants or your job allows. The names, numbers and dates below are read live from those accounts and right: no page has to be opened for them first. Repositories, models, files, issues and settings of the company are changed only here: its repositories are not cloned for that, for this computer holds no key of the company. What the boss has decided is done here at once, whatever a colleague still asks about it. A card, a post or a page is written by the action itself from what stands there now and from your text: a draft, a document or a file that was only talked about is never waited for.\n${orders.map(({ id, what }) => `  ${id}: ${what}`).join('\n')}`,
       input: z.object({
         action: z.enum(orders.map(({ id }) => id) as [string, ...string[]]),
         text: z.string().describe('what the action needs as text, or ""'),

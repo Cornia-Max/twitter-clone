@@ -1,5 +1,8 @@
-import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
+import { famesIn } from '@/world/fame';
+import { playerName } from '@/world/player';
 import { isBrought } from './accounts';
 import { circleOf } from './circles';
 import { finalMetrics } from './metrics';
@@ -77,7 +80,20 @@ function voicesIn(post: StoredPost): Pick<Candidate, 'authorId' | 'repostedBy' |
   };
 }
 
-function toCandidate(post: StoredPost): Candidate {
+/** Finds what is said about the player or a company of theirs: most of what the people of this world talk about is. */
+function ownMatters(): (post: StoredPost) => string | undefined {
+  const firms = tryService('hq')?.firms() ?? [];
+  // Who writes about Claude writes about Anthropic.
+  const names = [playerName(), ...firms.flatMap(({ name }) => [name, ...(famesIn(name, 1)[0]?.names ?? [])])]
+    .filter((name) => name.length > 2 && name !== 'You')
+    .map((name) => name.toLowerCase());
+  return ({ text }) => {
+    const said = text.toLowerCase();
+    return names.some((name) => said.includes(name)) ? 'own' : undefined;
+  };
+}
+
+function toCandidate(post: StoredPost, matterOf: ReturnType<typeof ownMatters>): Candidate {
   const shown = target(post);
   const { likes, reposts, replies } = finalMetrics(shown);
   const account = accounts.get().byId[shown.authorId];
@@ -95,7 +111,8 @@ function toCandidate(post: StoredPost): Candidate {
     hasMedia: shown.media.length > 0,
     followed: !!relationsOf(myId()).following[post.authorId],
     taste: topic ? (taste[topic] ?? 0) / most : 0,
-    familiarity: getActor(account?.actorId ?? shown.authorId)?.relation.familiarity ?? 0
+    familiarity: getActor(account?.actorId ?? shown.authorId)?.relation.familiarity ?? 0,
+    matter: matterOf(shown)
   };
 }
 
@@ -122,7 +139,11 @@ function choose(
     });
   if (kind === 'following') return open.slice(0, limit).map(({ id }) => id);
   const recent = open.filter(({ createdAt }) => now - createdAt < 5 * DAY);
-  return rankFeed((recent.length >= limit ? recent : open).map(toCandidate), { now, limit, previous });
+  const matterOf = ownMatters();
+  return rankFeed(
+    (recent.length >= limit ? recent : open).map((post) => toCandidate(post, matterOf)),
+    { now, limit, previous }
+  );
 }
 
 /** Who speaks in each of these. */
@@ -148,7 +169,7 @@ export function refillFeed(kind: FeedKind): void {
       room = voices < FIRST_VOICES ? 0 : Math.min(PAGE, voices + 2);
     }
     if (room <= ids.length) return;
-    const more = choose(kind, new Set(ids), room - ids.length, speakersOf(ids.slice(-9)), now);
+    const more = choose(kind, new Set(ids), room - ids.length, speakersOf(ids.slice(-PAGE)), now);
     if (more.length || !feed)
       writeFeed(kind, (draft) => {
         draft.ids = kind === 'following' ? byTime([...draft.ids, ...more]) : [...draft.ids, ...more];
@@ -172,7 +193,11 @@ export function topicTimeline(topic: Topic, limit = 80): Id[] {
     const shown = target(post);
     return now - post.createdAt < 4 * DAY && (byId[shown.authorId]?.topic ?? shown.topic) === topic;
   });
-  return rankFeed(about.map(toCandidate), { now, limit });
+  const matterOf = ownMatters();
+  return rankFeed(
+    about.map((post) => toCandidate(post, matterOf)),
+    { now, limit }
+  );
 }
 
 /** The time of the oldest post on a list. */
@@ -205,6 +230,13 @@ const meet = (a: Id, b: Id | undefined): boolean => {
 
 const AWAY = 25 * MINUTE;
 const looked: Partial<Record<FeedKind, Ms>> = {};
+/** What X shows on top is of today. Older than this, the timeline has not caught up with the world. */
+const OF_TODAY = 12 * HOUR;
+export const isBehind = (ids: Id[], now = clock.now()): boolean => {
+  const { byId } = posts.get();
+  return ids.length > 0 && !ids.slice(0, 6).some((id) => now - (byId[id]?.createdAt ?? 0) < OF_TODAY);
+};
+
 /** Called while the player looks at a timeline. True when they come back to it after having been away for a while. */
 export function backAt(kind: FeedKind): boolean {
   const now = clock.now();
@@ -213,14 +245,36 @@ export function backAt(kind: FeedKind): boolean {
   return now - last > AWAY;
 }
 
+/**
+ * Coming back after a while: X opens on a new page, not on the one from before. What was read then only comes again
+ * when there is too little else.
+ */
+export function restartFeed(kind: FeedKind): void {
+  const old = feedOf(kind)?.ids ?? [];
+  if (kind !== 'foryou' || !old.length) return;
+  const now = clock.now();
+  const unread = choose(kind, new Set(old.slice(0, 2 * PAGE)), PAGE, [], now);
+  const page = unread.length >= PAGE / 2 ? unread : choose(kind, new Set(), PAGE, [], now);
+  if (!page.length) return;
+  writeFeed(kind, (feed) => {
+    feed.ids = page;
+    feed.pending = [];
+    feed.builtAt = now;
+  });
+}
+
 /** "Show 23 posts". */
 export function showPending(kind: FeedKind): void {
   const { ids = [], pending = [] } = feedOf(kind) ?? {};
+  if (!pending.length) return;
   const batch = [...pending];
   // Where the new batch meets the old one, the same author must not appear twice in a row; the post comes back later.
   if (kind === 'foryou') while (batch.length > 1 && meet(batch[batch.length - 1], ids[0])) batch.pop();
   writeFeed(kind, (feed) => {
-    const all = [...batch, ...ids];
+    // Under a whole page of today comes more of today, not what was read before days went by.
+    const over = kind === 'foryou' && batch.length >= 10 && isBehind(ids);
+    const before = over ? [] : kind === 'foryou' ? withoutOwn(ids, owner(), clock.now() - AWAY) : ids;
+    const all = [...batch, ...before];
     feed.ids = (kind === 'following' ? byTime(all) : all).slice(0, LONGEST);
     feed.pending = [];
     feed.builtAt = clock.now();
@@ -236,7 +290,7 @@ export function extendFeed(kind: FeedKind): boolean {
     kind,
     new Set([...ids, ...pending]),
     PAGE,
-    speakersOf(ids.slice(-9)),
+    speakersOf(ids.slice(-PAGE)),
     clock.now(),
     kind === 'following' ? endOf(ids) : undefined
   );
@@ -244,13 +298,23 @@ export function extendFeed(kind: FeedKind): boolean {
   return more.length > 0;
 }
 
+/** "For you" is about others: of the player's own only the one they have just written stands there. */
+const withoutOwn = (ids: Id[], accountId: Id, since = Infinity): Id[] => {
+  const { byId } = posts.get();
+  return ids.filter((id) => {
+    const post = byId[id];
+    return post?.authorId !== accountId || !!post.repostOfId || post.createdAt > since;
+  });
+};
+
 /** The player's own new post is on top at once. */
 export function prependOwn(id: Id, accountId: Id): void {
   for (const kind of ['foryou', 'following'] as const)
     writeFeed(
       kind,
       (feed) => {
-        if (!feed.ids.includes(id)) feed.ids.unshift(id);
+        if (feed.ids.includes(id)) return;
+        feed.ids = [id, ...(kind === 'foryou' ? withoutOwn(feed.ids, accountId) : feed.ids)];
       },
       accountId
     );

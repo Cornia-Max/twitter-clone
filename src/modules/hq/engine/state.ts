@@ -235,9 +235,15 @@ export function mayRun(id: Id, kind: Firm['kind']): boolean {
   return !all || mine / all >= 0.5;
 }
 
-/** Part of the company that is the player's, 0..1. */
-export function playersPart(firm: Firm): number {
-  if (firm.kind === 'held') return holdingOf(firm.id)?.share ?? 0;
+/** The company it belongs to, when the player runs it as the head of that one and does not own it. */
+export const parentFor = (firm: Firm): Holding['parent'] =>
+  firm.kind === 'held' ? holdingOf(firm.id)?.parent : undefined;
+/** Who gets the price, the dividend and the vote: that company, or the player. */
+export const ownerName = (firm: Firm): string => parentFor(firm)?.name ?? playerName();
+
+/** Part of the company that belongs to this owner, 0..1. */
+export function ownersPart(firm: Firm): number {
+  if (firm.kind === 'held') return parentFor(firm)?.share ?? holdingOf(firm.id)?.share ?? 0;
   const holders = companies.get().items[firm.id]?.holders ?? [];
   const all = holders.reduce((sum, h) => sum + h.shares, 0);
   return all ? holders.reduce((sum, h) => sum + (h.name === playerName() ? h.shares : 0), 0) / all : 1;
@@ -367,6 +373,8 @@ export interface Plan {
   cents: Cents;
   days: number;
   at: Ms;
+  /** The boss said when: nobody begins before that. */
+  startAt?: Ms;
 }
 
 export interface Message {

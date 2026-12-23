@@ -73,6 +73,14 @@ export interface Searchable {
   verified: boolean;
 }
 
+/** "pie" is in "pies" but not in "copied". Languages that write without spaces are searched anywhere. */
+function says(text: string, word: string): boolean {
+  if (/[^\u0000-\u024f]/.test(word)) return text.includes(word);
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1))
+    if (!at || !/[\p{L}\p{N}]/u.test(text[at - 1])) return true;
+  return false;
+}
+
 export function matches(q: ParsedQuery, post: Searchable): boolean {
   const text = `${post.text} ${post.handle}`.toLowerCase();
   const handle = post.handle.toLowerCase();
@@ -93,6 +101,6 @@ export function matches(q: ParsedQuery, post: Searchable): boolean {
   }
   if (q.tags.some((tag) => !text.includes(tag))) return false;
   if (q.phrases.some((phrase) => !text.includes(phrase))) return false;
-  if (q.without.some((word) => text.includes(word))) return false;
-  return q.words.every((word) => text.includes(word));
+  if (q.without.some((word) => says(text, word))) return false;
+  return q.words.every((word) => says(text, word) || handle.includes(word));
 }

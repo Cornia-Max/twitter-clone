@@ -380,6 +380,10 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
   );
 }
 
+/** The font of a real site is not on every phone. What stands in for it is plain, not a book font. */
+const withFallback = (font: string | undefined): string | undefined =>
+  font && !/\b(?:serif|monospace|system-ui)\s*$/i.test(font) ? `${font}, system-ui, sans-serif` : font;
+
 /** What the customer of an organisation sees behind "Sign in" on its website, in the colours and type of that website. */
 export default function CustomerArea({
   url,
@@ -402,11 +406,11 @@ export default function CustomerArea({
   const style = {
     background: look.background,
     color: look.text,
-    fontFamily: look.font,
+    fontFamily: withFallback(look.font),
     '--accent': look.accent,
     '--on-accent': look.accentText,
     '--round': look.radius,
-    '--heading': look.headingFont
+    '--heading': withFallback(look.headingFont)
   } as CSSProperties;
   return (
     <div className='h-full overflow-y-auto' style={style} data-page-title={`${title} - ${actor.name}`}>

@@ -21,6 +21,7 @@ import {
 } from './posts';
 import { matches, parseQuery } from './query';
 import { accounts, isOut, posts, relationsOf, searches, setBusy, setTrouble, myId } from './state';
+import { isMisspelt } from './spelling';
 import { lookup } from './sync';
 import type { Id } from '@/contracts/common';
 import type { ParsedQuery } from './query';
@@ -46,9 +47,11 @@ export function matchAccounts(query: string, limit = 20): StoredAccount[] {
               ? 2
               : wanted.length > 2 && (name.includes(wanted) || handle.includes(wanted))
                 ? 1
-                : wanted.length > 3 && account.bio.toLowerCase().includes(wanted)
-                  ? 0.4
-                  : 0;
+                : account.followers > 5000 && (isMisspelt(wanted, name) || isMisspelt(wanted, handle))
+                  ? 0.8
+                  : wanted.length > 3 && account.bio.toLowerCase().includes(wanted)
+                    ? 0.4
+                    : 0;
       return {
         account,
         score: governing.includes(handle)
@@ -60,6 +63,25 @@ export function matchAccounts(query: string, limit = 20): StoredAccount[] {
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map(({ account }) => viewAccount(account));
+}
+
+/** The name somebody meant and did not spell right. `undefined` when there is something by what they typed. */
+export function spelledRight(query: string): string | undefined {
+  const { words, plain } = parseQuery(query);
+  // With an operator, a tag or quotes somebody knows what they are looking for.
+  if (!words.length || words.join(' ') !== searchKey(query) || words.length > 3) return undefined;
+  // A short one is easily another word altogether: "ample". The account then only stands among the people.
+  if (plain.length < 6) return undefined;
+  // Nearly every misspelling is also the name of some account that nobody has heard of.
+  const { following } = relationsOf(myId());
+  const isThere = Object.values(accounts.get().byId).some(
+    ({ id, name, handle, followers, provenance }) =>
+      (provenance !== 'mirrored' || followers > 2000 || following[id]) &&
+      [name, handle].some((one) => ` ${one.toLowerCase()}`.includes(` ${plain}`))
+  );
+  if (isThere) return undefined;
+  const [best] = searchCatalogue(plain, 1);
+  return best && [best.name, best.handle].some((one) => isMisspelt(plain, one)) ? best.name : undefined;
 }
 
 const searchable = (post: StoredPost): Parameters<typeof matches>[1] => {
@@ -111,7 +133,7 @@ export function searchPosts(query: string, tab: XSearchTab, limit = 60): Id[] {
 
 const SEARCH_SYSTEM = `Someone searches X. You write what regular, fictional people have posted about that subject in the last days.
 Only subjects ordinary people would post about: opinions, questions, jokes, experiences, small arguments. If the query is about a real person or company, people react to what is publicly known and in the lines you are given; they never report new facts, numbers, scandals or quotes.
-Every post must contain the words of the query or an obvious form of them. Different angles, lengths and moods. hoursAgo: 0 to 96. appeal: 0 to 10, mostly 1 to 5.`;
+Every post is about what was searched for. Whoever searches types in small letters and in any order; the people here never saw that: they name the thing the way they themselves would in the middle of their sentence, a name spelled as it is spelled, in their own grammar, and not twice. Different angles, lengths and moods. hoursAgo: 0 to 96. appeal: 0 to 10, mostly 1 to 5.`;
 
 /**
  * Looks further than what is already here: the exact handle, names in the catalogue, X pages found on the web, the
@@ -127,31 +149,32 @@ export async function runSearch(query: string): Promise<void> {
   setBusy(busy, true);
   setTrouble(busy);
   const q = parseQuery(query);
+  // What is found first stands there first.
+  const add = (found: { accountIds?: Id[]; postIds?: Id[]; written?: boolean }): void =>
+    searches.set((s) => {
+      const { accountIds = [], postIds = [], written = false } = s.cache[key] ?? {};
+      s.cache[key] = {
+        at: now,
+        accountIds: found.accountIds ?? accountIds,
+        postIds: [...new Set([...postIds, ...(found.postIds ?? [])])],
+        written: found.written ?? written
+      };
+    });
   try {
     const outcome = await Promise.allSettled([
-      findPeople(q),
-      findRealPosts(query, q),
+      findPeople(q).then((accountIds) => add({ accountIds })),
+      findRealPosts(query, q).then((postIds) => add({ postIds })),
       cached?.written ? Promise.resolve(cached.postIds) : writeResults(query, q)
     ]);
-    const [people, real, written] = outcome;
+    const written = outcome[2];
     // The same question would be refused, and paid for, again.
     const refused =
       written.status === 'rejected' &&
       written.reason instanceof BrainError &&
       written.reason.problem === 'refused';
-    searches.set((s) => {
-      s.cache[key] = {
-        at: now,
-        accountIds: people.status === 'fulfilled' ? people.value : (cached?.accountIds ?? []),
-        postIds: [
-          ...new Set([
-            ...(cached?.postIds ?? []),
-            ...(real.status === 'fulfilled' ? real.value : []),
-            ...(written.status === 'fulfilled' ? written.value : [])
-          ])
-        ],
-        written: written.status === 'fulfilled' || refused
-      };
+    add({
+      postIds: written.status === 'fulfilled' ? written.value : [],
+      written: written.status === 'fulfilled' || refused
     });
     if (written.status === 'rejected') setTrouble(busy, troubleText(written.reason));
   } finally {
@@ -191,10 +214,9 @@ async function writeResults(query: string, q: ParsedQuery): Promise<Id[]> {
   if (q.from || q.to || !q.plain || (q.mentioning && !q.words.length)) return [];
   if (/^\w{4,15}$/.test(q.plain) && searchCatalogue(q.plain, 1)[0]?.handle.toLowerCase() === q.plain)
     return [];
-  await peopleKnown();
-  const cast = pickCast({ text: q.plain, count: 13, random: chaos });
+  const [news] = await Promise.all([mirror.news({ query: q.plain, limit: 5 }), peopleKnown()]);
+  const cast = pickCast({ text: q.plain, count: 10, random: chaos });
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
-  const news = await mirror.news({ query: q.plain, limit: 5 });
   const known = searchPosts(query, 'top', 5).map((id) => posts.get().byId[id]);
   const Results = z.object({
     posts: z
@@ -206,7 +228,7 @@ async function writeResults(query: string, q: ParsedQuery): Promise<Id[]> {
           appeal: z.number()
         })
       )
-      .describe('8 to 11 posts')
+      .describe('6 to 8 posts')
   });
   const answer = await brain.json({
     task: 'x.search',

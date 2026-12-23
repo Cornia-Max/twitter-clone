@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import cn from 'clsx';
 import { ArrowLeft } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { onSetupBack } from '@/os/api';
@@ -39,7 +40,7 @@ export function Frame({
   return (
     <form
       noValidate
-      className='flex h-full flex-col'
+      className='relative flex h-full flex-col'
       onSubmit={(event) => {
         event.preventDefault();
         if (!primary.disabled && !primary.busy) onSubmit();
@@ -48,7 +49,7 @@ export function Frame({
         if (event.key === 'Escape' && onBack && !event.defaultPrevented) onBack();
       }}
     >
-      <div className='flex h-14 shrink-0 items-center px-3'>
+      <div className='flex h-14 shrink-0 items-center px-3 short:absolute short:top-1 short:left-0 short:z-10 short:h-12 short:px-1'>
         {onBack && (
           <button
             type='button'
@@ -64,23 +65,30 @@ export function Frame({
         initial={{ opacity: 0, x: 36 }}
         animate={{ opacity: 1, x: 0 }}
         transition={{ duration: 0.32, ease: [0.2, 0, 0, 1] }}
-        className='thin-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-6 pb-6'
+        className='thin-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-6 pb-6 short:pt-3 short:pb-3'
       >
-        <div className='mx-auto max-w-[560px]'>
-          <span className='flex h-12 items-center text-(--m-accent)'>{icon}</span>
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className='mt-3 text-[34px] leading-[42px] font-normal tracking-[-0.01em] outline-none'
-          >
-            {title}
-          </h1>
-          {lead && <div className='mt-3 text-[16px] leading-6 text-(--m-sub)'>{lead}</div>}
-          {children && <div className='mt-7'>{children}</div>}
+        {/* On its side the question stands next to its answers, or none of them would be seen. */}
+        <div className='mx-auto max-w-[560px] short:grid short:max-w-[960px] short:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] short:gap-x-8'>
+          <div className={cn('short:sticky short:top-0 short:self-start', onBack && 'short:pl-7')}>
+            <span className='flex h-12 items-center text-(--m-accent) short:hidden'>{icon}</span>
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className='mt-3 text-[34px] leading-[42px] font-normal tracking-[-0.01em] outline-none short:mt-0 short:text-[24px] short:leading-8'
+            >
+              {title}
+            </h1>
+            {lead && (
+              <div className='mt-3 text-[16px] leading-6 text-(--m-sub) short:mt-2 short:text-[14px] short:leading-5'>
+                {lead}
+              </div>
+            )}
+          </div>
+          {children && <div className='mt-7 min-w-0 short:mt-0'>{children}</div>}
         </div>
       </motion.div>
-      <div className='shrink-0 px-6 pt-3 pb-4'>
-        <div className='mx-auto flex max-w-[560px] items-center justify-between gap-3'>
+      <div className='shrink-0 px-6 pt-3 pb-4 short:py-1.5'>
+        <div className='mx-auto flex max-w-[560px] short:max-w-[960px] items-center justify-between gap-3'>
           {secondary ? (
             <Button look='text' className='-ml-4' disabled={secondary.disabled} onClick={secondary.onClick}>
               {secondary.label}

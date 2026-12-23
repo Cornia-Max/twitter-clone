@@ -259,13 +259,15 @@ async function compile(chatId: Id): Promise<string[] | null> {
 export async function lookAt(chatId: Id, paths: string[]): Promise<string[]> {
   const deployment = deploymentOf(chatId);
   if (!deployment) return [];
+  const least = chatOf(chatId)?.foreign ? 1 : 40;
   const wrong: string[] = [];
   for (const path of paths) {
     const { page, errors } = await peek(deployment, `https://${deployment.host}${path}`);
     for (const error of new Set(errors)) wrong.push(`${path}: ${error}`);
     if (!page) wrong.push(`${path}: the page did not finish loading`);
     else {
-      if (page.text.trim().length < 40) wrong.push(`${path}: the page is almost empty`);
+      // An imported tool may well be one field and a button. A page that v0 wrote may not.
+      if (page.text.trim().length < least) wrong.push(`${path}: the page is almost empty`);
       if (page.overflow) wrong.push(`${path}: the content is wider than the screen`);
       if (page.brokenImages) wrong.push(`${path}: ${page.brokenImages} pictures do not load`);
     }

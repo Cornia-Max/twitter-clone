@@ -197,12 +197,13 @@ export class NextResponse extends Response {
 export const after = (task) => { void Promise.resolve(typeof task === 'function' ? task() : task).catch(console.error); };`,
   'next/headers': `
 import { line, NextRequest } from 'next/server';
-const request = () => new NextRequest(globalThis.__mwRequest);
+// Without the body: a route that has read it already could not be copied any more.
+const request = (from = globalThis.__mwRequest) => new NextRequest(from.url, { headers: from.headers });
 export const headers = async () => request().headers;
 // Read while the request runs. What is set here is sent along with the answer.
 export const cookies = async () => {
   const from = globalThis.__mwRequest;
-  const read = new NextRequest(from).cookies;
+  const read = request(from).cookies;
   const now = new Map(read.getAll().map((one) => [one.name, one]));
   const put = (name, value, options) => { now.set(name, { name, value: String(value) }); from.__mwSet?.push(line(name, value, options)); };
   return {

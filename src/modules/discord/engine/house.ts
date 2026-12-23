@@ -1,12 +1,23 @@
 import { bus } from '@/kernel/bus';
-import { DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { getActor, noteAbout } from '@/world/actors';
+import { founded } from '@/world/company';
+import { atThere, whenNamed } from '@/world/governments/seats';
 import { controls, holdings } from '@/world/holdings';
 import { orgOf } from '@/world/orgs';
 import { fields, no, OFF, plain, report } from '@/world/orders';
 import { draw } from '@/world/pictures';
+import { getPlayer } from '@/world/player';
 import { grantPowers } from '@/world/powers';
 import { openPublic, publicServer } from './catalogue';
+import {
+  announceGathering,
+  callOffGathering,
+  changeGathering,
+  gatheringsOf,
+  whenOf,
+  whereOf
+} from './gatherings';
 import { LISTED } from './listed';
 import { deleteMessage, receive, togglePin } from './messages';
 import { actorOf, userOf } from './people';
@@ -29,7 +40,7 @@ import {
   updateChannel,
   updateServer
 } from './servers';
-import { channelOf, guilds, messagesIn, serverOf, setServer } from './state';
+import { channelOf, guilds, messagesIn, myId, serverOf, setServer } from './state';
 import { talkSoon } from './talk';
 import type { Actor } from '@/contracts/actors';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
@@ -50,6 +61,16 @@ const domainOf = (actor: Actor): string | undefined =>
 export function serverOfHouse(actor: Actor): Server | undefined {
   const domain = domainOf(actor);
   const all = Object.values(guilds.get().servers);
+  const own = founded(actor.id);
+  if (own) {
+    // Theirs is the one that was made for the company, or another one the player made and gave its name.
+    const mine = all.filter(({ kind }) => kind !== 'public');
+    return (
+      mine.find(({ companyId }) => companyId === own.id) ??
+      mine.find(({ name }) => plain(name).includes(plain(own.name))) ??
+      mine.find(({ ownerId }) => ownerId === myId())
+    );
+  }
   return (
     all.find(({ catalogueId }) => !!domain && publicServer(catalogueId)?.org === domain) ??
     all.find(({ companyId, kind }) => companyId === actor.id && kind !== 'public')
@@ -138,8 +159,8 @@ function memberNamed(server: Server, said: string): UserId | undefined {
 
 async function say(house: House, text: string): Promise<string> {
   const { actor, server } = house;
-  const wish = fields(text, ['channel', 'text', 'picture', 'ping', 'pin']);
-  const words = (wish.text ?? wish.head).trim();
+  const wish = fields(text, ['channel', 'text', 'picture', 'ping', 'pin'], ['text']);
+  const words = [wish.text, wish.head].filter(Boolean).join('\n\n').trim();
   if (!words && !wish.picture) return no('there is nothing to say yet');
   const place = wish.channel ? room(server, wish.channel) : newsroom(server);
   if (!place) return no(noRoom(server, wish.channel ?? ''));
@@ -179,7 +200,7 @@ async function say(house: House, text: string): Promise<string> {
       provenance: 'simulated'
     })
   );
-  if (wish.pin && !OFF.test(wish.pin)) togglePin(channelId, said[0].id);
+  if (wish.pin && !OFF.test(wish.pin)) togglePin(channelId, said[0].id, actor.id);
   react(house, channelId, `${actor.name} just wrote this: "${words.slice(0, 500)}"`);
   return `${actor.name} posted in #${place.name} on its Discord server ${server.name}${wish.pin && !OFF.test(wish.pin) ? ' and pinned it' : ''}: "${words.slice(0, 240)}"${wish.picture && !art ? ' (without the picture, which nobody could draw just now)' : ''} ${linkOf(house, channelId)}`;
 }
@@ -453,8 +474,68 @@ function span(said = ''): Ms {
   );
 }
 
+/** '2026-12-29T18:00', or "Friday at six", on the clock of the head of the company. */
+function moment(said: string | undefined): Ms | undefined {
+  if (!said) return undefined;
+  const zone = getPlayer()?.home.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return atThere(said, zone) ?? whenNamed([said], clock.now(), zone) ?? undefined;
+}
+
+function event(house: House, text: string): string {
+  const { actor, server } = house;
+  const wish = fields(text, ['when', 'until', 'where', 'about', 'rename', 'do'], ['about']);
+  const all = gatheringsOf(server.id);
+  const named = all.find(
+    ({ name }) => plain(name) === plain(wish.head) || (wish.head && plain(name).includes(plain(wish.head)))
+  );
+  const one = named ?? (!wish.head && all.length === 1 ? all[0] : undefined);
+  if (/cancel|delete|call/i.test(wish.do ?? '')) {
+    if (!one)
+      return no(
+        all.length
+          ? `it was not said which event. There are ${all.map(({ name }) => `"${name}"`).join(', ')}`
+          : 'there is no event on the server'
+      );
+    callOffGathering(one.id);
+    return `${actor.name} called off the event "${one.name}" on its Discord server ${server.name}. ${linkOf(house)}`;
+  }
+  const startAt = moment(wish.when);
+  if (wish.when && !startAt) return no('the day and the hour have to be there, like 2026-12-29T18:00');
+  if (startAt && startAt < clock.now()) return no('that hour has passed already');
+  const voice = wish.where
+    ? rooms(server).find(({ kind, name }) => kind === 'voice' && plain(name) === plain(wish.where ?? ''))
+    : undefined;
+  const until = moment(wish.until);
+  const patch = {
+    ...(wish.about && { about: wish.about }),
+    ...(startAt && { startAt }),
+    ...(until && until > (startAt ?? one?.startAt ?? 0) && { endAt: until }),
+    ...(voice ? { channelId: voice.id } : wish.where && { place: wish.where })
+  };
+  if (one) {
+    if (!Object.keys(patch).length && !wish.rename) return no('it was not said what changes about the event');
+    changeGathering(one.id, { ...patch, ...(wish.rename && { name: wish.rename }) });
+    const now = gatheringsOf(server.id).find(({ id }) => id === one.id)!;
+    return `${actor.name} changed the event "${now.name}" on its Discord server ${server.name}: ${whenOf(now.startAt)}, ${whereOf(now)}. ${linkOf(house)}`;
+  }
+  if (!wish.head) return no('the event needs a name');
+  if (!startAt) return no('the event needs a day and an hour, and none was said');
+  const made = announceGathering(server.id, actor.id, {
+    name: wish.head.split('\n')[0],
+    about: wish.about ?? '',
+    startAt,
+    ...patch
+  });
+  react(
+    house,
+    newsroom(server)?.id ?? '',
+    `${actor.name} just put the event "${made.name}" on the server: ${whenOf(startAt)}, ${whereOf(made)}. ${made.about.slice(0, 300)}`
+  );
+  return `${actor.name} put the event "${made.name}" on its Discord server ${server.name}: ${whenOf(startAt)}, ${whereOf(made)}. ${linkOf(house)}`;
+}
+
 export function housePowers(actor: Actor): Power[] {
-  if (!controls(actor.id)) return [];
+  if (!controls(actor.id) && !founded(actor.id)) return [];
   const known = serverOfHouse(actor);
   const name = known?.name ?? listedFor(actor)?.name;
   if (!name) return [];
@@ -481,10 +562,22 @@ export function housePowers(actor: Actor): Power[] {
   return [
     power({
       id: 'dc_post',
-      what: `write in the Discord server of ${actor.name}, "${name}", as the company: an announcement, or into any channel. text: the message in its final words; before it, if wanted, "channel: name" (without it the announcements), "picture: what is on it", "ping: everyone" or "here", "pin: yes", then "text: the message". An event is announced this way, with its day and hour. Channels: ${list}`,
+      what: `write in the Discord server of ${actor.name}, "${name}", as the company: an announcement, or into any channel. text: the message in its final words; before it, if wanted, "channel: name" (without it the announcements), "picture: what is on it", "ping: everyone" or "here", "pin: yes", then "text: the message". Channels: ${list}`,
       weight: 0.3,
       announces: true,
       run: within(say)
+    }),
+    power({
+      id: 'dc_event',
+      what: `put an event on the Discord server of ${actor.name}, change it or call it off: an office hour, a talk, a stream, a party, anything with a day and an hour. It stands above the channels, and members press "Interested". An event is this and not a message by dc_post. text: first line the name; then "when: 2026-12-29T18:00" on the clock of the head, "until:", "where: a voice channel, a place or a link", "about: what happens there". For one that is there: its name and what changes ("rename:" for the name), or "do: cancel". There now: ${
+        known && gatheringsOf(known.id).length
+          ? gatheringsOf(known.id)
+              .map((one) => `"${one.name}" ${whenOf(one.startAt)}`)
+              .join(', ')
+          : 'none'
+      }`,
+      announces: true,
+      run: within(event)
     }),
     power({
       id: 'dc_channel',
@@ -505,15 +598,20 @@ export function housePowers(actor: Actor): Power[] {
       id: 'dc_message',
       what: `take a message in the Discord server of ${actor.name} away, or pin it. text: first line some words out of it, or "our last one"; then "do: delete", "pin" or "unpin"`,
       run: within((house, text) => {
-        const wish = fields(text, ['do']);
-        const message = messageMeant(house, wish.head);
-        if (!message) return no(`no message there says "${wish.head.slice(0, 60)}"`);
+        const wish = fields(text, ['do', 'delete', 'pin', 'unpin']);
+        const verbs = (['delete', 'pin', 'unpin'] as const).filter((verb) => wish[verb] !== undefined);
+        const act = wish.do ?? (verbs.length === 1 ? verbs[0] : '');
+        const said = wish.head || (verbs[0] && wish[verbs[0]]) || '';
+        // What is taken away does not come back: it never happens because a word was missing.
+        if (!/pin|delete|remove|take/i.test(act))
+          return no('it was not said whether the message is deleted, pinned or unpinned');
+        const message = messageMeant(house, said);
+        if (!message) return no(`no message there says "${said.slice(0, 60)}"`);
         const place = channelOf(message.channelId)!;
-        const act = wish.do ?? 'delete';
         const quoted = `"${message.text.slice(0, 120)}"`;
         if (/pin/i.test(act)) {
           if (!!message.pinnedAt === !/unpin/i.test(act)) return no(`${quoted} is like that already`);
-          togglePin(place.id, message.id);
+          togglePin(place.id, message.id, actor.id);
           return `${actor.name} ${/unpin/i.test(act) ? 'unpinned' : 'pinned'} ${quoted} in #${place.name} on Discord. ${linkOf(house, place.id)}`;
         }
         deleteMessage(place.id, message.id);

@@ -137,26 +137,120 @@ export function pick<T extends Thing>(
     : `no repository there is called "${wanted.slice(0, 80)}"${some.length ? `. There are ${some.slice(0, 8).map(label).join(', ')}` : ''}`;
 }
 
-/** 'name: …' on lines of their own; what follows a key belongs to it. */
+/** Names in an order that nothing there has: "delete hh-rlhf and foo-bar" is not done when only one of them exists. */
+export function missing(items: Thing[], text: string): string[] {
+  const names = items.flatMap(({ id }) => [plain(id), plain(id.split('/')[1])]);
+  return text
+    .split(/[\n,;]|\band\b/i)
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^(?:(?:the|our|model|dataset|space|repo|repository)\s+)+/i, '')
+        .replace(/^https?:\/\/[\w.]+\/(datasets\/|spaces\/)?/, '')
+        .replace(/["'`.:]+$|^["'`]+/g, '')
+    )
+    .filter((part) => /^[\w./]+[-_/.][\w./-]+$/.test(part) && !names.includes(plain(part)));
+}
+
+export interface Talk {
+  num: number;
+  title: string;
+}
+const SMALL =
+  /\b(?:the|an?|our|its|of|in|on|at|to|for|with|by|about|that|which|and|is|it|this|issues?|discussions?|pull requests?|pulls?|prs?|threads?|questions?|titled|called|named|title|subject|number|open|repository|repo|model|dataset|space|please|ones?|two|three|four|five|newest|latest|last|most|recent|all|every|both)\b/gi;
+const WHICH = /\b(?:newest|latest|last|(?:most )?recent)\b/i;
+
+const listed = (talks: Talk[]): string =>
+  talks
+    .slice(0, 8)
+    .map(({ num, title }) => `#${num} "${title.slice(0, 80)}"`)
+    .join(', ');
+
+/**
+ * Which conversations are meant: by number, by words of the title, "the newest three", or the only one there is. Never
+ * just any of them: an answer under the wrong one stands there for everybody. `open`: the newest first.
+ */
+export function whichTalks(open: Talk[], said: string, noun = 'discussion'): number[] | string {
+  const numbers = [
+    ...said.matchAll(/#\s?(\d+)|\b(?:number|no\.|issue|discussion|pull request|pr)\s+(\d+)\b/gi)
+  ].map(([, a, b]) => Number(a ?? b));
+  if (numbers.length) return [...new Set(numbers)];
+  if (!open.length) return `no open ${noun} is known there`;
+  const quoted = [...said.matchAll(/["“”]([^"“”]{3,})["“”]|(?:^|\s)['‘]([^'’]{3,})['’](?=$|[\s.,;])/g)].map(
+    ([, a, b]) => plain(a ?? b)
+  );
+  const words = plain(said.replace(/["“”'‘’]/g, ' ').replace(SMALL, ' '))
+    .split(' ')
+    .filter((word) => word.length > 1);
+  const fits = open.filter(({ title }) => {
+    const name = plain(title);
+    return quoted.length
+      ? quoted.some((one) => name.includes(one) || one.includes(name))
+      : words.length > 0 && words.every((word) => name.includes(word));
+  });
+  if (fits.length && (fits.length === 1 || quoted.length > 1)) return fits.map(({ num }) => num);
+  if (fits.length) {
+    if (WHICH.test(said)) return [fits[0].num];
+    if (/\b(?:all|every|both)\b/i.test(said)) return fits.map(({ num }) => num);
+    return `several fit: ${listed(fits)}. Which one?`;
+  }
+  if (!quoted.length) {
+    if (WHICH.test(said)) return open.slice(0, Math.min(10, newest(said) ?? 1)).map(({ num }) => num);
+    if (/\b(?:all|every)\b/i.test(said)) return open.slice(0, 10).map(({ num }) => num);
+    const count = new RegExp(`^\\W*(${NUMBER})\\b`, 'i').exec(said)?.[1];
+    if (!words.length && open.length === 1 && !count) return [open[0].num];
+  }
+  return `${quoted.length || words.length ? `no open ${noun} there is called "${said.trim().slice(0, 80)}"` : `it was not said which ${noun} is meant`}. Open are ${listed(open)}`;
+}
+
+/**
+ * 'name: …' on lines of their own; what follows a key belongs to it. `long`: when given, only these go on over several
+ * lines, and what stands below another one is again part of the text itself.
+ */
 export function fields<K extends string>(
   text: string,
-  names: readonly K[]
+  names: readonly K[],
+  long: readonly K[] = names
 ): { head: string } & Partial<Record<K, string>> {
   const out: { head: string } & Partial<Record<string, string>> = { head: '' };
   let key: string | undefined;
-  const pattern = new RegExp(`^\\W{0,3}(${names.join('|')})\\W{0,2}\\s*:\\s*(.*)$`, 'i');
-  // Orders often arrive on one line: "hh-rlhf; visibility: private; gated: off".
-  const rows = text.includes('\n')
-    ? text.split('\n')
-    : text.split(new RegExp(`[;|]\\s*(?=(?:${names.join('|')})\\s*:)`, 'i'));
-  for (const row of rows) {
-    const [, name, rest] = pattern.exec(row) ?? [];
-    if (name) out[(key = name.toLowerCase())] = rest.trim();
-    else if (key) out[key] = `${out[key]}\n${row}`;
-    else out.head = `${out.head}\n${row}`.trim();
+  for (const row of rowsOf(text, names)) {
+    const [, name, rest] = keyed(names).exec(row) ?? [];
+    if (name) {
+      key = name.toLowerCase();
+      out[key] = rest.trim();
+    } else if (key && (!out[key] || long.some((one) => one.toLowerCase() === key))) out[key] += `\n${row}`;
+    else out.head = `${out.head}\n${row}`.replace(/^\n+/, '');
   }
   for (const name of Object.keys(out)) out[name] = out[name]?.trim();
   return out as { head: string } & Partial<Record<K, string>>;
+}
+const keyed = (names: readonly string[]): RegExp =>
+  new RegExp(`^\\W{0,3}(${names.join('|')})\\W{0,2}\\s*:\\s*(.*)$`, 'i');
+/** Orders often arrive on one line: "hh-rlhf; visibility: private; gated: off". */
+const rowsOf = (text: string, names: readonly string[]): string[] =>
+  text.includes('\n')
+    ? text.split('\n')
+    : text.split(new RegExp(`[;|]\\s*(?=(?:${names.join('|')})\\s*:)`, 'i'));
+
+/**
+ * Several things in one order, each with what changes about it: a line without a key below one with a key starts the
+ * next. Otherwise the second repository would get the settings of the first, and the first would keep its own.
+ */
+export function blocks<K extends string>(text: string, names: readonly K[]): ReturnType<typeof fields<K>>[] {
+  const parts: string[][] = [[]];
+  let set = false;
+  for (const row of rowsOf(text, names)) {
+    if (!row.trim()) continue;
+    const has = keyed(names).test(row);
+    if (!has && set) {
+      parts.push([]);
+      set = false;
+    }
+    parts.at(-1)!.push(row);
+    set ||= has;
+  }
+  return parts.filter((rows) => rows.length).map((rows) => fields(`${rows.join('\n')}\n`, names));
 }
 
 /* ---------------------------------------------------- carrying out ------------------------------------------------- */

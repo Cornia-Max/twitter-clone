@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
 import { accountsState, createAccount, restrictionOf } from './accounts';
-import { actorCard, actors, addStrike, converse, getActor, rememberActor } from './actors';
+import { actorCard, actors, addStrike, converse, getActor, noteAbout, rememberActor } from './actors';
 import { contributeBrief, worldBrief } from './brief';
 import { companies } from './company';
 import { actorOfDomain, askDesk, openDesk } from './desks';
 import { player } from './player';
+import { grantPowers } from './powers';
 import type { Ability, Actor, Channel } from '@/contracts/actors';
 import type { Employee } from '@/contracts/company';
 import type { Player } from '@/contracts/identity';
@@ -174,6 +175,24 @@ describe('the prompt', () => {
     expect(actorCard(mara)).toContain('Remembers (6/2/2027)');
   });
 
+  it('dates a memory by the talk, however long somebody thought about it while days were skipped', async () => {
+    const baker = someone('p:baker');
+    const rang = clock.now();
+    json.mockImplementationOnce(() => {
+      clock.advance(7 * DAY);
+      return Promise.resolve({
+        ...answer('reply', ['ok']),
+        memory: 'Asked about the order for Christmas Eve.'
+      });
+    });
+    await say(baker.id, 'who is this?');
+    noteAbout(baker.id, 'Came by about the oven.', 0, 0, rang - DAY);
+    const { notes, lastContactAt } = getActor(baker.id)!.relation;
+    expect(notes.map(({ at }) => at)).toEqual([rang - DAY, rang]);
+    expect(lastContactAt).toBe(rang);
+    expect(actorCard(getActor(baker.id)!)).toMatch(/Remembers \([\d/]+, 7 days ago\): Asked about the order/);
+  });
+
   it('tells the inside of the business only to those inside', async () => {
     contributeBrief('stripe', () => 'Payments: $900 in 30 days.');
     contributeBrief('x', () => 'Player on X: @alex.');
@@ -204,4 +223,27 @@ it('knows an organisation of the directory by its handle', () => {
     website: 'https://huggingface.co/join'
   });
   expect(actorOfDomain('huggingface.co')?.id).toBe(hf.id);
+});
+
+it('an answer everybody can read is not posted a second time with the same words', async () => {
+  const run = vi.fn(() => '');
+  const close = grantPowers('test-posts', () => [
+    { id: 'post_out_loud', what: 'say something in public', run }
+  ]);
+  const leader = someone('x_leader', { kind: 'public_figure', name: 'Lea Der' });
+  const posts = async (channel: Channel, text: string): Promise<number> => {
+    run.mockClear();
+    json.mockResolvedValueOnce(
+      answer('reply', ['Apple pie, believe me.'], [{ id: 'post_out_loud', amount: null, text }])
+    );
+    await say(leader.id, 'which pie?', channel);
+    clock.advance(DAY);
+    runDueTasks(clock.now());
+    await new Promise((done) => setTimeout(done, 20));
+    return run.mock.calls.length;
+  };
+  expect(await posts('x_public', 'Apple pie, believe me!')).toBe(0);
+  expect(await posts('x_public', 'Today is national pie day.')).toBe(1);
+  expect(await posts('x_dm', 'Apple pie, believe me.')).toBe(1);
+  close();
 });

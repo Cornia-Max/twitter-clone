@@ -25,7 +25,7 @@ import {
   AppWindow
 } from 'lucide-react';
 import { useSpeed } from '@/kernel/time';
-import { replyTimeInWords, setHurried, useMessagesOnTheWay, useReplyTime } from '@/world/pace';
+import { replyTimeInWords, setHurried, useMessagesOnTheWay, useNotReadYet, useReplyTime } from '@/world/pace';
 import { getApp, hasMobile, openApp, os, osUi, setMode, wifiState } from '../api';
 import { useMetrics } from './metrics';
 import { NotificationCard } from './notification-card';
@@ -140,6 +140,7 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
   const speed = useSpeed();
   const replyTime = useReplyTime();
   const onTheWay = useMessagesOnTheWay();
+  const unanswered = useNotReadYet();
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
 
   const toggleAirplane = (): void =>
@@ -180,7 +181,11 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     {
       key: 'hurry',
       label: 'Speed up',
-      detail: onTheWay ? `${onTheWay} on the way` : replyTimeInWords(replyTime),
+      detail: onTheWay
+        ? `${onTheWay} on the way`
+        : unanswered
+          ? `${unanswered} not answered yet`
+          : replyTimeInWords(replyTime),
       on: replyTime !== null,
       icon: <FastForward size={24} />,
       onClick: () => setHurried(replyTime === null),

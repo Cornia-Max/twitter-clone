@@ -109,6 +109,7 @@ function MoreMenu({
   return (
     <XMenu
       label='More'
+      sheet={false}
       trigger={
         <IconButton label='More' tone={tone} className={className}>
           <Icon name='more' />

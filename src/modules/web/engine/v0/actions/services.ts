@@ -4,6 +4,7 @@ import { playerEmail } from '@/world/comms';
 import { tryService } from '@/kernel/services';
 import { siteOfChat } from '../project';
 import type { Connector } from '@/contracts/connect';
+import { FINISH } from './types';
 import type { Action } from './types';
 
 const which = (word = ''): Connector | undefined => {
@@ -103,9 +104,11 @@ const activate: Action = {
     const { ok, text, open } = await stripe.activate(site);
     return {
       ok,
-      say: text,
+      say: open
+        ? `${text} The person types that in at Stripe itself, with the button "Finish at Stripe" that they see below your answer. Do not ask for it here. Where it is about a Social Security number, tell them to make four digits up and never to type their real ones.`
+        : text,
       label: ok ? 'Applied for live payments at Stripe' : text,
-      ...(open && { open: { url: open, label: 'Finish at Stripe' } })
+      ...(open && { open: { url: open, label: FINISH } })
     };
   }
 };

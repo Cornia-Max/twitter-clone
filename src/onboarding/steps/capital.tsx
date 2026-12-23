@@ -53,7 +53,7 @@ export function Capital({ next, back }: StepProps): React.JSX.Element {
           <label
             key={cents}
             className={cn(
-              'flex cursor-pointer gap-4 rounded-[4px] p-5 outline-(--m-accent) transition-[background-color,border-radius] first:rounded-t-[24px] last:rounded-b-[24px] has-[:focus-visible]:outline-2',
+              'flex cursor-pointer gap-4 rounded-[4px] p-5 short:px-4 short:py-2.5 outline-(--m-accent) transition-[background-color,border-radius] first:rounded-t-[24px] last:rounded-b-[24px] has-[:focus-visible]:outline-2',
               chosen === cents ? 'bg-(--m-tonal) text-(--m-on-tonal)' : 'bg-(--m-card)'
             )}
           >
@@ -68,8 +68,12 @@ export function Capital({ next, back }: StepProps): React.JSX.Element {
               <RadioMark on={chosen === cents} />
             </span>
             <span>
-              <span className='block text-[24px] leading-8 tabular-nums'>{title}</span>
-              <span className='mt-1 block text-[14px] leading-5 opacity-85'>{text}</span>
+              <span className='block text-[24px] leading-8 tabular-nums short:text-[20px] short:leading-7'>
+                {title}
+              </span>
+              <span className='mt-1 block text-[14px] leading-5 opacity-85 short:mt-0 short:text-[13px] short:leading-4'>
+                {text}
+              </span>
             </span>
           </label>
         ))}

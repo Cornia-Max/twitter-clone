@@ -11,17 +11,18 @@ import {
   USE_BILLING
 } from './billing';
 import { COMMENTS } from './comments';
+import { INBOX, INBOX_ROUTE } from './inbox';
 import { BUY_BUTTON, ORDERS, SHOP, SHOP_ROUTE, THANKS } from './shop';
 import { coreTables, CRYPTO, DB, MAIL, OWN_TABLES } from './data';
 
 /** Working parts a project can start from. `billing` and `admin` need accounts, accounts need the database. */
-export const KITS = ['database', 'auth', 'billing', 'mail', 'admin', 'comments', 'shop'] as const;
+export const KITS = ['database', 'auth', 'billing', 'mail', 'admin', 'comments', 'shop', 'inbox'] as const;
 export type Kit = (typeof KITS)[number];
 
 export function withParts(kits: readonly string[]): Kit[] {
   const wanted = new Set(kits);
   if (['billing', 'admin', 'shop'].some((one) => wanted.has(one))) wanted.add('auth');
-  if (wanted.has('auth')) for (const part of ['database', 'mail']) wanted.add(part);
+  if (wanted.has('auth') || wanted.has('inbox')) for (const part of ['database', 'mail']) wanted.add(part);
   return KITS.filter((kit) => wanted.has(kit));
 }
 
@@ -213,9 +214,10 @@ export function parts(kits: readonly Kit[], owner: string): Record<string, strin
       '/app/account/page.tsx': account(has('billing'))
     }),
     ...((has('billing') || has('shop')) && { '/lib/plans.ts': PLANS, '/lib/stripe.ts': STRIPE }),
-    ...((has('admin') || has('shop')) && {
+    ...(['admin', 'shop', 'inbox'].some((kit) => has(kit as Kit)) && {
       '/lib/owner.ts': `/** Whose sign-in opens the pages of the owner. Only read on the server. */\nexport const ownerEmail = ${JSON.stringify(owner.toLowerCase())};\n`
     }),
+    ...(has('inbox') && { '/lib/inbox.ts': INBOX, '/app/api/inbox/route.ts': INBOX_ROUTE }),
     ...(has('shop') && {
       '/lib/shop.ts': SHOP,
       '/app/api/shop/[action]/route.ts': SHOP_ROUTE,

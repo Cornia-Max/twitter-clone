@@ -1,5 +1,6 @@
 import { bus } from '@/kernel/bus';
 import { tryService } from '@/kernel/services';
+import { playerName } from '@/world/player';
 import { finalWarning, NEEDLESS } from './calls';
 import { want } from './chase';
 import { rankAndName } from './custody';
@@ -8,11 +9,14 @@ import type { Unsubscribe } from '@/contracts/common';
 import type { Direction, SceneSoFar, Visit } from '@/contracts/outside';
 
 let shut = false;
+/** They heard an answer through the shut door: somebody is at home and does not open. */
+let answered = false;
 
 /** What the officers at the door have with them: the file, and an order they cannot talk away. */
 function orderAtTheDoor(visit: Visit, so: SceneSoFar): Direction | undefined {
   if (!visit.situation.includes(NEEDLESS)) return undefined;
   shut = so.door === 'shut';
+  if (shut && so.said > 0) answered = true;
   const file = `The file on this person, which they have read in the car and quote from, with dates and exact words:\n${fileText('police', 8)}`;
   if (!finalWarning())
     return {
@@ -27,7 +31,7 @@ ${file}`
 - Only a real explanation changes that: a child had the phone, somebody else used the line, somebody is ill, there was an emergency after all. They check it before they believe it.
 - ${
       shut
-        ? 'The door is shut. They cannot break it for this, and nobody can be arrested through it. They say once, plainly, what happens if it stays shut: a judge signs a warrant and they come back with it. After the second refusal they go, and that is what happens.'
+        ? 'The door is shut. They cannot break it for this, and nobody can be arrested through it. They say once, plainly, what happens if it stays shut: a judge signs a warrant and they come back with it. After the second refusal they say so and go in the same moment (over), and that is what happens.'
         : 'The door is open. They come one step in and do not leave without the person, unless the explanation holds.'
     }
 ${file}`
@@ -43,8 +47,12 @@ function backAtTheStation(visit: Visit, summary: string): void {
       kind: 'visit',
       ref: visit.ref?.split(':')[0] ?? visit.id,
       by: rankAndName(visit.withIds[0]) ?? 'the officers who were there',
-      text: summary
+      text:
+        visit.status === 'missed' && answered
+          ? `${playerName()} answered through the shut door at ${visit.place.name} and did not open. ${summary.replace(/^Nobody answered.*?\.\s*/, '')}`.trim()
+          : summary
     });
+  answered = false;
   if (!visit.situation.includes(NEEDLESS) || !finalWarning() || justice.get().custody) return;
   if (visit.status === 'missed' || shut)
     want({ why: 'did not open to the police, who had come because of repeated calls without an emergency' });

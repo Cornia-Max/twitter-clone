@@ -79,6 +79,17 @@ describe('pkg', () => {
     expect((await $('pkg uninstall bash')).err).toContain('essential packages will be removed');
   });
 
+  it('sends whoever asks pip for PyTorch to the one Termux has', async () => {
+    getHost({ volume: 'phone', user: '', host: '' }).update((r) => {
+      Object.assign(r.packages, { python: '3.14.11', 'python-pip': '26.0' });
+    });
+    const { $ } = phone();
+    const { err, out, status } = await $('pip install torch');
+    expect(status).toBe(1);
+    expect(`${out}${err}`).toContain('No matching distribution found for torch');
+    expect(`${out}${err}`).toContain('pkg install python-torch');
+  });
+
   it('brings the packages of Python into Python', async () => {
     const { $ } = phone();
     await $('pkg install -y python');
@@ -93,7 +104,7 @@ describe('pkg', () => {
     expect((await $('pip list')).out).toContain('numpy');
     await $('pkg uninstall -y python-numpy');
     expect((await $('pip list')).out).not.toMatch(/numpy|scipy/);
-  });
+  }, 90_000); // It waits as long as the downloads take.
   it('knows which of them are called otherwise', () =>
     expect(
       pythonPackages({

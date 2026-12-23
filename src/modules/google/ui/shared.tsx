@@ -11,6 +11,7 @@ import { brandOfHost, getBrand } from '@/ui/brands';
 import { Popover } from '@/ui/popover';
 import { mail } from '@/world/comms';
 import { actors } from '@/world/actors';
+import { roleOf } from '@/world/inname';
 import { pictureOf } from '@/world/pictures/face';
 import { DAEMON } from '../engine/bounce';
 import { companyAt } from '../engine/addresses';
@@ -262,6 +263,36 @@ export function SenderAvatar({
       </span>
     );
   return <Avatar name={from.name || from.email} src={face ?? logo} size={size} />;
+}
+
+/** One of the player's accounts. The mailbox of a company carries its logo, or all of them would look the same. */
+export function AccountFace({
+  account,
+  size,
+  className
+}: {
+  account: SimAccount;
+  size: number;
+  className?: string;
+}): React.JSX.Element {
+  const role = roleOf(account);
+  const logo = actors.use((s) => (role ? s.byId[role.companyId]?.avatarUrl : undefined));
+  const face = <Avatar name={account.displayName} src={account.avatarUrl} size={size} />;
+  if (!role?.domain) return <span className={cn('block w-fit', className)}>{face}</span>;
+  const brand = brandOfHost(role.domain);
+  const badge = Math.round(size * 0.46);
+  return (
+    <span className={cn('relative block w-fit shrink-0', className)} title={role.name}>
+      {face}
+      <span className='absolute -right-1 -bottom-1 rounded-full border-2 border-white bg-white dark:border-[#1e1f20] dark:bg-[#1e1f20]'>
+        {brand ? (
+          <BrandLogo brand={brand} size={badge} variant='tile' className='block rounded-full!' />
+        ) : (
+          <Avatar name={role.name} src={logo} size={badge} />
+        )}
+      </span>
+    </span>
+  );
 }
 
 /** What stands for a sender: a face, the logo of the company whose address it is, or only the initial. */

@@ -16,6 +16,7 @@ import { patchRepo } from './state';
 import { startReal } from './real';
 import { startHouse } from './house';
 import './replies';
+import { startPreviewComments } from './preview-comment';
 import type { Unsubscribe } from '@/contracts/common';
 import type { ModuleDef } from '@/contracts/module';
 
@@ -31,6 +32,7 @@ export function startGitHub(): Unsubscribe[] {
     ...startCollaborators(),
     ...startGitHubHands(),
     ...startIssuer(),
+    startPreviewComments(),
     // The repositories of a suspended account cannot be found by anybody.
     bus.on('account.restricted', (account) => {
       if (account.service !== SERVICE || account.restriction?.kind === 'limited') return;
