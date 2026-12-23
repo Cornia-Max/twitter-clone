@@ -33,7 +33,7 @@ function Bubble({ line, call }: { line: LiveLine; call: LiveCall }): React.JSX.E
   const who = {
     bot: call.bot,
     me: 'You',
-    them: call.as?.split(',')[0] ?? call.who,
+    them: call.as?.split(',')[0] ?? call.who.replace(/^Maybe: /, ''),
     line: 'Recording'
   }[line.by];
   return (
@@ -65,11 +65,15 @@ function Whisper({ bot }: { bot: string }): React.JSX.Element {
       <p aria-live='polite' className={cn('min-h-5 px-1 pb-1.5 text-[13.5px] leading-5', QUIET)}>
         {last ? (
           <>
-            {last.used ? `${bot} has said it its own way: ` : `${bot} says this next: `}
+            {last.used
+              ? `${bot} has done that: `
+              : last.late
+                ? 'The call ended before that: '
+                : `${bot} works on that: `}
             <span className='font-medium'>{last.text}</span>
           </>
         ) : (
-          `Only ${bot} sees what you write here.`
+          `Only ${bot} sees what you write here. It holds for the whole call.`
         )}
       </p>
       <form
@@ -204,7 +208,7 @@ export function LiveCallScreen({ close }: { close: () => void }): React.JSX.Elem
             </span>
           </div>
           <div className='flex items-center gap-3.5'>
-            <Avatar name={call.who} src={call.avatarUrl} size={52} />
+            <Avatar name={call.who.replace(/^Maybe: /, '')} src={call.avatarUrl} size={52} />
             <div className='min-w-0 flex-1'>
               <h1 className='flex items-center gap-2 text-[22px] leading-7 font-semibold tracking-[-0.02em]'>
                 <span className='truncate'>{call.who}</span>

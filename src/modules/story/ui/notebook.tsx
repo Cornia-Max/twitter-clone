@@ -9,6 +9,7 @@ import { fullDate, plural, shortDate } from '@/ui/format';
 import { parseVfsUrl } from '@/ui/media-url';
 import { whatFollowed } from '@/world/buzz';
 import {
+  ABOUT_IT,
   broughtProof,
   changed,
   editStory,
@@ -19,7 +20,8 @@ import {
   isOut,
   neverHappened,
   plainlyNot,
-  stories
+  stories,
+  touches
 } from '@/world/story';
 import { Area, Button, Field, INK, Pick, QUIET, RED, RULE, TextLink } from './parts';
 import { ProofPage } from './proof';
@@ -148,6 +150,39 @@ interface Step {
   open?: { label: string; run: () => void };
 }
 
+const short = (text: string): string => {
+  const line = text
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return line.length > 180 ? `${line.slice(0, 177).replace(/\s+\S*$/, '')}...` : line;
+};
+
+/** What most people have read about it on X. A secret has nothing to be read about. */
+function talkOnX(story: Story): Step[] {
+  const social = tryService('social');
+  if (!isOut(story)) return [];
+  const shared = new Set((tryService('press')?.articles() ?? []).map(({ url }) => url));
+  const about = (text: string): boolean => touches(story, text) >= ABOUT_IT;
+  return (
+    (social?.postsAbout?.(about, story.newsAt ?? story.outAt ?? story.at, 20) ?? [])
+      // A newspaper that shares its article says nothing the article does not say.
+      .filter(({ card }) => !card || !shared.has(card.url))
+      .slice(0, 5)
+      .map((post) => {
+        const by = social?.account(post.authorId);
+        return {
+          at: post.createdAt,
+          text: `${by?.name ?? 'Somebody'} on X: ${short(post.text)}`,
+          open: {
+            label: 'Open',
+            run: () => openApp('x', `/${by?.handle ?? 'i'}/status/${post.id}`)
+          }
+        };
+      })
+  );
+}
+
 /** Everything that goes back to it, as the world itself keeps it. */
 function stepsOf(story: Story): Step[] {
   const roots = headlinesOf(story);
@@ -187,6 +222,7 @@ function stepsOf(story: Story): Step[] {
             return pieces.length ? pieces : [{ at: one.at, text: one.headline.title }];
           })()
     ),
+    ...talkOnX(story),
     ...story.came.map(({ at, text, open }) => ({
       at,
       text,
@@ -305,7 +341,12 @@ function Page({ story, navigate }: { story: Story; navigate: SurfaceProps['navig
             {steps.map(({ at, text, open }, i) => (
               <li key={i} className={cn('border-b py-2.5 text-[15px] leading-relaxed', RULE)}>
                 <span className={cn('mr-2 text-[13px]', QUIET)}>{shortDate(at)}</span>
-                {text} {open && <TextLink onClick={open.run}>{open.label}</TextLink>}
+                {text}{' '}
+                {open && (
+                  <TextLink onClick={open.run} className='-my-2 min-h-0 py-2 text-[15px]'>
+                    {open.label}
+                  </TextLink>
+                )}
               </li>
             ))}
           </ol>

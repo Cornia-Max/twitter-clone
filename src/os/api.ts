@@ -376,6 +376,8 @@ export interface ShareContent {
   media?: string | string[];
   /** Subject line for mail. */
   title?: string;
+  /** The same as a picture, for places that take no files. */
+  picture?: string;
 }
 
 /** "Continue with Google" for any app or site. Sends the player to Google sign-up when they have no account yet. */

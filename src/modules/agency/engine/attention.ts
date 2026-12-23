@@ -279,7 +279,7 @@ export function stir(
   }: { actorIds: Id[]; about: string; within?: Ms; because?: Id; pressing?: boolean },
   random: Rng = chaos
 ): void {
-  const text = about.trim().replace(/\s+/g, ' ').slice(0, 500);
+  const text = about.trim().replace(/\s+/g, ' ').slice(0, 700);
   const now = clock.now();
   if (!text) return;
   for (const actorId of new Set(actorIds)) {

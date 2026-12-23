@@ -2,15 +2,16 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
-import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { getActor, rememberActor } from '../actors';
+import { actors, getActor, rememberActor } from '../actors';
 import { officeOf } from '../governments';
 import { headlines, publishHeadline } from '../headlines';
 import { journal, record } from '../journal';
-import { persona } from '../personas';
+import { FIRST_NAMES, LAST_NAMES } from '../names';
+import { persona, personaAvatar } from '../personas';
 import { playerName } from '../player';
-import { touches } from './door';
+import { isAbout } from './match';
 import { isOld } from './read';
 import { editStory, holds, isOut, matterOf, stories, storyOf } from './state';
 import { isPlayersOwn, knowers, settle } from './who';
@@ -114,29 +115,76 @@ function announce(story: Story, facts: Fact[], at: Ms): void {
 }
 
 const nextStir = (story: Story, round: number, from: Ms): void => {
-  if (round > 4 || story.known === 'me') return;
+  if (story.known === 'me' || story.endedAt) return;
   // The larger the secret, the sooner somebody cannot sleep. A small one is simply kept.
   if (story.size < 0.15 || !knowers(story).length) return;
   schedule(
     'story.stirs',
     { storyId: story.id, round },
-    { at: from + chaos.float(0.8, 3.2) * (1 + round * 1.4) * DAY, key: `story.stirs:${story.id}` }
+    // Less and less often, and never not at all: some speak after half a year.
+    {
+      at: from + chaos.float(0.8, 3.2) * (1 + Math.min(round, 7) * 1.4) * DAY,
+      key: `story.stirs:${story.id}`
+    }
   );
 };
 
-/** Invented and unknown to everybody until they do something: that is why they can be the one who talks. */
-function hire(witness: NonNullable<Reading['witness']>, story: Pick<Story, 'title'>): Story['witness'] {
+const dotted = (name: string): string =>
+  name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z]+/g, '.')
+    .replace(/^\.|\.$/g, '');
+
+/**
+ * Invented and unknown to everybody until they do something: that is why they can be the one who talks. Temper and voice
+ * are their own; name, town and addresses belong to somebody who really works there.
+ */
+function hire({ name, job, city }: NonNullable<Reading['witness']>): Story['witness'] {
   const id = newId('insider');
   const base = persona(id);
+  const called = dotted(name) || 'somebody';
+  const digits = String(chaos.int(11, 98));
   const actor = rememberActor({
     ...base,
-    name: witness.name,
-    occupation: witness.job,
+    name,
+    occupation: job,
     bio: '',
-    handles: { email: base.handles.email, x: base.handles.x, discord: base.handles.discord },
-    voice: `${base.voice} Careful: knows about "${story.title}" from work and has told nobody.`
+    location: city?.trim() || undefined,
+    age: chaos.int(27, 61),
+    interests: [],
+    avatarUrl: personaAvatar(id, 'something else'),
+    handles: {
+      email: `${called}${digits}@gmail.com`,
+      x: `${called.replace(/\./g, '_').slice(0, 13)}${digits}`,
+      discord: called
+    }
   });
   return { actorId: actor.id, name: actor.name };
+}
+
+/**
+ * A large secret among offices and companies needs a person who carries it, or it could never get out. Claude names one;
+ * when it does not, it is somebody at the first house that knows.
+ */
+function somebodyWho({
+  witness,
+  parties,
+  known,
+  size
+}: Pick<Reading, 'witness' | 'parties' | 'known' | 'size'>): Reading['witness'] {
+  if (known !== 'involved') return undefined;
+  if (witness?.name.trim()) return witness;
+  const house = parties.find(
+    ({ kind, knows, name }) => kind === 'organisation' && knows && !isPlayersOwn(name)
+  );
+  if (!house || size < 0.15) return undefined;
+  const work = house.who.split(',')[0].trim();
+  return {
+    name: `${chaos.pick(FIRST_NAMES)} ${chaos.pick(LAST_NAMES)}`,
+    job: `${work ? `works in ${work}` : 'office worker'} at ${house.name.replace(/^The /, 'the ')}`,
+    city: ''
+  };
 }
 
 /** What the player has confirmed becomes true. Returns the id of the story. */
@@ -180,8 +228,8 @@ export function makeTrue(draft: Draft, reading: Reading, proof: Proof[]): Id {
       came: [],
       headlineIds: []
     };
-    if (reading.witness?.name.trim() && reading.known === 'involved')
-      story.witness = hire(reading.witness, story);
+    const witness = somebodyWho(reading);
+    if (witness) story.witness = hire(witness);
     stories.set((s) => void s.items.unshift(story));
   }
   const story = storyOf(id)!;
@@ -224,6 +272,8 @@ export function endStory(id: Id): void {
 }
 export function goOn(id: Id): void {
   editStory(id, (s) => void delete s.endedAt);
+  const story = storyOf(id);
+  if (story && !isOut(story)) nextStir(story, 0, clock.now());
 }
 
 /** Nobody knows of it any more. What was printed stays, as the rumour it was. */
@@ -239,7 +289,11 @@ export function neverHappened(id: Id): void {
         (entry) => entry.id !== story.entryId && !(entry.key && keys.has(entry.key))
       ))
   );
-  tryService('agency')?.forget?.((heard) => touches(story, heard) >= 3);
+  tryService('agency')?.forget?.((heard) => isAbout(story, heard));
+  // What somebody has set in motion because of it stops as well, and so does an article nobody has read yet.
+  for (const { id: task, payload } of pendingTasks('deeds.later'))
+    if (isAbout(story, `${payload.what} ${payload.cause ?? ''}`)) cancelTask(task);
+  tryService('press')?.drop?.(headlineIds);
   // What people were still going to say about the news of it.
   for (const news of headlineIds) for (const wave of ['', ':1', ':2']) cancelTask(`x.story:${news}${wave}`);
   const printed = headlineIds.length > 0;
@@ -260,12 +314,21 @@ export const forget = (id: Id): void =>
 
 /** One of those who know thinks about it. Most of the time nothing comes of it, and that is the point of a secret. */
 function stirs(storyId: Id, round: number, at: Ms): void {
-  const story = storyOf(storyId);
-  if (!story || !holds(story) || isOut(story) || story.endedAt) return;
+  const found = storyOf(storyId);
+  if (!found || !holds(found) || isOut(found) || found.endedAt) return;
+  // Worlds from before 23 December have secrets that only houses know.
+  const missing = found.witness ? undefined : somebodyWho({ ...found, witness: undefined });
+  if (missing) {
+    const witness = hire(missing);
+    editStory(storyId, (s) => void (s.witness = witness));
+    remember(storyOf(storyId)!);
+  }
+  const story = storyOf(storyId)!;
   nextStir(story, round + 1, at);
   const who = knowers(story).flatMap((id) => {
     const actor = getActor(id);
-    return actor && !officeOf(actor) ? [actor] : [];
+    // A house has no bad nights. It is a person who talks.
+    return actor && actor.kind !== 'org' && !officeOf(actor) ? [actor] : [];
   });
   // Whoever saw it and has no part in it is the first who cannot bear it.
   const actor =
@@ -273,7 +336,8 @@ function stirs(storyId: Id, round: number, at: Ms): void {
   if (!actor) return;
   tryService('agency')?.stir({
     actorIds: [actor.id],
-    about: `You are one of the few who know this, and it has been on your mind: ${inShort(story, 320)} Nobody outside knows. Keeping quiet is what most people do most days. Others talk to a reporter without their name, warn somebody, write to somebody outside they have heard of such as ${playerName()}, get rid of what could be found, or raise it inside.`,
+    // All of it has to fit into what somebody can have on their mind (agency cuts at 700).
+    about: `You are one of the few who know this, and it weighs on you: ${inShort(story, 300)} Nobody outside knows. Most people keep quiet most days. Others tell a reporter without their name, warn whoever it is done to, write to somebody outside like ${playerName()}, make what could be found disappear, or speak up inside. What you do depends on what you believe, fear and have to lose.`,
     within: 12 * HOUR,
     // No headline tells of it. What they do can still be followed back to here.
     because: storyId,
@@ -309,8 +373,19 @@ function keepFromHouses(): void {
   });
 }
 
+/** Worlds from before 23 December, noon: what somebody knew stood in the way they talk, and stayed there for good. */
+function loosenTongues(): void {
+  const told = / ?Careful: knows about "[^"]*" from work and has told nobody\./;
+  if (Object.values(actors.get().byId).some(({ voice }) => told.test(voice ?? '')))
+    actors.set((s) => {
+      for (const actor of Object.values(s.byId))
+        if (told.test(actor.voice ?? '')) actor.voice = actor.voice.replace(told, '').trim();
+    });
+}
+
 export function startAfter(): Unsubscribe[] {
   keepFromHouses();
+  loosenTongues();
   return listeners();
 }
 

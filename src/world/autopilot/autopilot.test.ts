@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
+import { moveByHand } from '@/kernel/time';
 import { startAutopilot } from '.';
 import { answerAsk, answerFreely, letDecide } from './asks';
 import { talkTo } from './chat';
@@ -377,5 +378,38 @@ describe('at work', () => {
     expect(pilotOf('co')?.on).toBe(false);
     expect(json).not.toHaveBeenCalled();
     expect(autopilot.get().chat.co.at(-1)?.text).toContain('Stopped');
+  });
+
+  it('decides once a day while days pass, in between only what would be too late, and tells what it did', async () => {
+    json.mockImplementation(async ({ prompt }: { prompt: string }) => ({
+      decisions: [...prompt.matchAll(/<matter id="(m\\d+)"/g)].map(([, key]) =>
+        decided('later', { matter: key })
+      )
+    }));
+    startPilot('co', 'Acme', limits);
+    const from = clock.now();
+    moveByHand(true);
+    const hours = async (count: number): Promise<void> => {
+      for (let i = 0; i < count; i++) {
+        clock.advance(HOUR);
+        runDueTasks(clock.now());
+        for (let k = 0; k < 12; k++) await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    list = [matter({ id: 'test:a', dueAt: from + 30 * DAY })];
+    await hours(3);
+    const first = json.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    // Something new, and nothing presses: that is for tomorrow.
+    list = [matter({ id: 'test:b', dueAt: from + 30 * DAY })];
+    await hours(8);
+    expect(json.mock.calls.length).toBe(first);
+    list.push(matter({ id: 'test:c', dueAt: clock.now() + 9 * HOUR }));
+    await hours(5);
+    expect(json.mock.calls.length).toBe(first + 1);
+    expect(pilotOf('co')!.handled['test:c']).toBe('open');
+    await hours(72);
+    expect(json.mock.calls.length).toBeLessThan(first + 5);
+    moveByHand(false);
   });
 });

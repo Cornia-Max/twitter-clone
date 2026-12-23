@@ -2,7 +2,7 @@ import { bus } from './bus';
 import { clock, DAY, HOUR, SECOND } from './clock';
 import { nextTaskAt, runDueTasks, spaceTries, unfinishedTasks } from './scheduler';
 import { createSlice } from './slice';
-import { followSpeed, heldBy, holdTime, moveByHand, skipping } from './time';
+import { clockIsAwaited, followSpeed, heldBy, holdTime, moveByHand, skipping } from './time';
 import { flush, runtimeState, settle, world } from './world';
 import type { Hold } from './time';
 import type { Ms } from '@/contracts/common';
@@ -54,6 +54,9 @@ const SHOW_FOR: Ms = 1800;
 const SMOOTH = 60;
 /** How long the clock stands still for people who are thinking: per moment, altogether, and at the end. */
 const PATIENCE = { moment: 5 * SECOND, all: 12 * SECOND, end: 5 * SECOND };
+/** The same for whoever the days ahead depend on (`clockWaits`), altogether: one question a day needs a few seconds each. */
+const DEPENDS_ALL = 180 * SECOND;
+let depends = DEPENDS_ALL;
 /** Nobody reads a clock that changes more often. Drawing every step would take longer than living it. */
 const REDRAW_EVERY: Ms = 80;
 const SAVE_EVERY: Ms = 2 * SECOND;
@@ -67,12 +70,21 @@ async function letThemThink(patience: Ms): Promise<Ms> {
   const spent = (): Ms => performance.now() - began;
   // Most of it needs no thinking and is done at once.
   for (let i = 0; i < 3 && unfinishedTasks(); i++) await pause(0);
-  while (unfinishedTasks() && spent() < patience && goesOn()) {
-    if (spent() > 300) skip.set((s) => void (s.now && (s.now.waiting = true)));
+  let own = 0;
+  while (goesOn()) {
+    const needed = clockIsAwaited() && depends > 0;
+    if (!needed && !(unfinishedTasks() && spent() - own < patience)) break;
+    if (spent() > 300 && !skip.get().now?.waiting) skip.set((s) => void (s.now && (s.now.waiting = true)));
+    const at = performance.now();
     await pause(60);
+    if (needed) {
+      own += performance.now() - at;
+      depends -= performance.now() - at;
+    }
   }
   if (skip.get().now?.waiting) skip.set((s) => void (s.now && (s.now.waiting = false)));
-  return spent();
+  // What others thought about meanwhile cost nobody's patience.
+  return spent() - own;
 }
 
 /** Everything that is due now, and what follows from it at once. */
@@ -104,6 +116,7 @@ export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<b
   const began = performance.now();
   let settledAt = Math.min(world.get().lastTickAt || from, from);
   let patience = PATIENCE.all;
+  depends = DEPENDS_ALL;
   let savedAt = began;
   let drawnAt = 0;
   let stoppedBy: Hold | null = null;

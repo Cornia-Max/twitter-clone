@@ -637,6 +637,13 @@ export class Street {
       }
       stroller.along += stroller.direction * stroller.speed * dt;
       const { at, dir } = this.sidewalk(stroller);
+      // Two people on a pavement make room for each other.
+      const gap = far(at);
+      if (gap < 0.85) {
+        const push = (0.85 - gap) / Math.max(gap, 0.05);
+        at[0] += (at[0] - this.at[0]) * push;
+        at[1] += (at[1] - this.at[1]) * push;
+      }
       const ended = stroller.along < 0 || stroller.along > stroller.length || far(at) > 85 || i >= this.crowd;
       const bump = this.solid.blocked(at, 0.3) || this.lanes.has(at, -0.4);
       stroller.body.walker.group.visible = !bump;
@@ -646,17 +653,19 @@ export class Street {
       if (ended) this.scene.remove(stroller.body.walker.group);
       return !ended;
     });
-    if (this.strollers.length >= this.crowd || !this.city) return;
+    if (this.strollers.length >= this.crowd || !this.city || time - this.askedAt < 200) return;
+    this.askedAt = time;
     const seed = `passer:${Math.floor(time)}`;
     const r = rng(seed);
-    const roads = this.city.roads.filter(({ walk, line }) => walk && far(line[0]) < 160);
+    const roads = this.city.roads
+      .filter(({ walk }) => walk)
+      .map((road) => ({ road, ...closest(road.line, this.at) }))
+      .filter(({ away }) => away < 70);
     if (!roads.length) return;
     // Most of the people one notices share the street one is in, and some come the other way.
-    const here = roads
-      .map((road) => ({ road, ...closest(road.line, this.at) }))
-      .reduce((best, one) => (one.away < best.away ? one : best));
+    const here = roads.reduce((best, one) => (one.away < best.away ? one : best));
     const near = here.away < 25 && r.chance(0.7);
-    const road = near ? here.road : r.pick(roads);
+    const { road, along } = near ? here : r.pick(roads);
     const length = lengthOf(road.line);
     const first = this.frameCount < 400;
     const ahead = r.pick([-1, 1]) * r.float(first ? 7 : 42, first ? 45 : 75);
@@ -666,7 +675,7 @@ export class Street {
       length,
       side: r.pick([-1, 1]) * (road.width / 2 + road.walk * r.float(0.45, 0.8)),
       direction: near && r.chance(0.7) ? (ahead > 0 ? -1 : 1) : r.pick([1, -1] as const),
-      along: near ? here.along + ahead : r.float(0, length),
+      along: along + ahead,
       speed: r.float(1.05, 1.55),
       stopped: false
     };
@@ -682,6 +691,7 @@ export class Street {
     this.scene.add(body.walker.group);
   }
   private frameCount = 0;
+  private askedAt = 0;
   private readonly bodies: Body[] = [];
   private bodyAt = 0;
 

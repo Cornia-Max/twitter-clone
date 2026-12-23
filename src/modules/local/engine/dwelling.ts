@@ -263,7 +263,7 @@ async function inventAddress(place: GeoPlace): Promise<string> {
 
 let settling = false;
 
-/** The first time the world runs: the player has been living here for a while. */
+/** The first time the world runs the player has been living here for a while. After a move they have just arrived. */
 export async function settleIn(at: Ms = clock.now()): Promise<void> {
   const me = getPlayer();
   if (settling || local.get().dwelling || !me?.setupComplete) return;
@@ -281,7 +281,14 @@ export async function settleIn(at: Ms = clock.now()): Promise<void> {
     const known = spot?.address?.split(',')[0] ?? '';
     const address = streetOf(known) ? known : await inventAddress(place);
     if (local.get().dwelling) return;
+    // They moved on while the suppliers of the old town were being looked up.
+    const now = getPlayer()?.home;
+    if (now && (now.city !== place.city || now.countryCode !== place.countryCode)) {
+      settling = false;
+      return await settleIn(at);
+    }
     const id = newId('home');
+    const arrived = local.get().movedAt;
     const r = rng(`dwelling:${id}`);
     const age = (at - Date.parse(me.birthday)) / (365.25 * DAY);
     const lender = lenderAt(place);
@@ -290,7 +297,7 @@ export async function settleIn(at: Ms = clock.now()): Promise<void> {
       id,
       place,
       address,
-      since: at - r.int(14, 50) * 30 * DAY,
+      since: arrived ?? at - r.int(14, 50) * 30 * DAY,
       tenure: owns ? 'mortgage' : 'rent'
     };
     if (!owns)
@@ -314,7 +321,7 @@ export async function settleIn(at: Ms = clock.now()): Promise<void> {
       fixed: { label: owns ? 'Principal, interest and escrow' : 'Monthly rent', amount: monthly }
     });
     openCycle(home, at);
-    connect(dwelling, supply, at, true);
+    connect(dwelling, supply, at, arrived === undefined);
   } finally {
     settling = false;
   }
@@ -394,6 +401,7 @@ export function moveOut(at: Ms = clock.now()): void {
   for (const { id } of homeAccounts()) closeAccount(id, at);
   local.set((s) => {
     s.dwelling = null;
+    s.movedAt = at;
     // Measured and lived somewhere else.
     s.weather = {};
     s.warned = [];

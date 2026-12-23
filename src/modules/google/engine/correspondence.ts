@@ -18,7 +18,7 @@ import { tryService } from '@/kernel/services';
 import { localTime, orgOf } from '@/world/orgs';
 import { usd } from '@/world/money';
 import { gaveBefore, noticeWallets, openPayRoom, pay } from '@/world/pay';
-import { getPlayer } from '@/world/player';
+import { getPlayer, playerName } from '@/world/player';
 import { inventedSite } from '@/world/sites';
 import { departmentOf, domainOf, nameOf, sameMailbox, showAddress } from './addresses';
 import { change } from './actions';
@@ -294,7 +294,12 @@ async function situationFor(item: Email, address: string, sender: string, actor?
     describeReader(address) && `Who opens it: ${describeReader(address)}`,
     `The From line of an answer reads "${sender}".`,
     // Now and then a model that has just read the player's mail writes the player's next one.
-    `The answer goes to ${item.from.name || 'the player'}. A greeting names them, never ${sender}. It is written and signed by ${sender}, who speaks for their own side only: what was asked of them is theirs to do or to refuse.`,
+    // Whoever leads a company answers from support@ too: people write back to them and not to a department.
+    `The answer goes to ${
+      role && item.from.name && item.from.name !== playerName()
+        ? `${playerName()}, who has written this personally from the shared address "${item.from.name}": one and the same person, also in what they wrote before`
+        : item.from.name || 'the player'
+    }. A greeting names them, never ${sender}. It is written and signed by ${sender}, who speaks for their own side only: what was asked of them is theirs to do or to refuse.`,
     zone && `It is ${localTime(zone, now).text} where they are.`,
     actor?.real &&
       org &&

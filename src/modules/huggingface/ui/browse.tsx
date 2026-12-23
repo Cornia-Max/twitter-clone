@@ -67,7 +67,9 @@ export function Browse({ kind }: { kind: ListKind }): React.JSX.Element {
       : (found.data?.datasets ?? []).map(fromDataset)
   ).map((repo, i, all) => ({
     ...repo,
-    trending: scores.get(repo.id) ?? (page * 30 + i < 100 ? all.length - i : 0)
+    // Most of what a search finds does not trend at all, and neither does what has just come out in this world. That
+    // stands before them and not on the last page.
+    trending: scores.get(repo.id) ?? (page * 30 + i < 100 && !query.has('search') ? all.length - i : 0)
   }));
   const ours = liveRepos()
     .filter((repo) => repo.type === type && canSee(repo) && !repo.disabled && matches(repo, query))

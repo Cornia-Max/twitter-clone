@@ -76,9 +76,51 @@ export function oddDates(text: string, now: Ms): string[] {
   return [...found].slice(0, 3);
 }
 
-/** '2026-10-14', '2026-10' or '2026' as a moment, and the way one says it. */
+const MONTH_WORD =
+  '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?';
+const AGO = /\b(\d{1,2}|an?|one|two|three|four|five|six|a few|several) (day|week|month|year)s? ago\b/i;
+const COUNTS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+
+/** 'November', 'Nov 3', 'last year', 'two months ago' as year, month and day: the last one there was. */
+function inWords(text: string, now: Ms): (string | undefined)[] {
+  const today = new Date(now);
+  const year = today.getUTCFullYear();
+  const [, count, unit] = AGO.exec(text) ?? [];
+  if (unit) {
+    const n = Number(count) || COUNTS[count.toLowerCase()] || 3;
+    const then = new Date(now);
+    if (/day|week/i.test(unit)) then.setUTCDate(then.getUTCDate() - n * (/week/i.test(unit) ? 7 : 1));
+    else {
+      // 'A month ago' on the 31st is still last month.
+      then.setUTCDate(1);
+      then.setUTCMonth(then.getUTCMonth() - n * (/year/i.test(unit) ? 12 : 1));
+    }
+    const parts = then.toISOString().slice(0, 10).split('-');
+    return parts.slice(0, /year/i.test(unit) ? 1 : /month/i.test(unit) ? 2 : 3);
+  }
+  if (/\blast year\b/i.test(text)) return [String(year - 1)];
+  if (/\blast month\b/i.test(text)) return inWords('a month ago', now);
+  if (/\byesterday\b/i.test(text)) return inWords('1 day ago', now);
+  const [, name] = new RegExp(`\\b${MONTH_WORD}`, 'i').exec(text) ?? [];
+  const saidYear = /\b(?:19|20)\d\d\b/.exec(text)?.[0];
+  // 'May' is also a word: it is one only when nothing else is there.
+  if (!name || (/^may$/i.test(name) && !/^\W*(?:since|from|in|early|late|mid)?\W*may\b/i.test(text)))
+    return [saidYear];
+  const month = monthOf(name);
+  const day = new RegExp(
+    `${MONTH_WORD}\\s+(\\d{1,2})(?!\\d)|(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\.)?\\s+${MONTH_WORD}`,
+    'i'
+  ).exec(text);
+  const dayOf = day?.[2] ?? day?.[3];
+  const last =
+    month > today.getUTCMonth() || (month === today.getUTCMonth() && Number(dayOf) > today.getUTCDate());
+  return [saidYear ?? String(last ? year - 1 : year), String(month + 1), dayOf];
+}
+
+/** '2026-10-14', '2026-10', '2026', 'November' or 'two weeks ago' as a moment, and the way one says it. */
 export function readSince(text: string, now: Ms): { at: Ms; text: string } | null {
-  const [, y, m, d] = /^\s*(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/.exec(text) ?? [];
+  const numbers = /^\s*(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?(?![\d-])/.exec(text);
+  const [y, m, d] = numbers ? numbers.slice(1) : inWords(text, now);
   if (!y) return null;
   const year = Number(y);
   const month = m ? Math.min(12, Math.max(1, Number(m))) - 1 : 0;

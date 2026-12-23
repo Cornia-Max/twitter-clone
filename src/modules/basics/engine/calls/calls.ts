@@ -221,6 +221,8 @@ function begin(call: Call): void {
   followSpeed();
 }
 
+/** The player has taken the second caller, and Autopilot is still saying goodbye to the first. */
+let swapping = false;
 function end(id: Id, reason: EndReason): void {
   if (current()?.id === id) cutShort();
   if (!send(id, { type: 'end', at: clock.now(), reason })) return;
@@ -231,10 +233,15 @@ function end(id: Id, reason: EndReason): void {
   if (call) settle(call);
   if (call && (call.bot || call.tookOver)) deputy?.over(call);
   // Whoever was knocking during the call gets through now.
-  setTimeout(() => {
-    const { waiting } = callNow.get();
-    if (waiting && (!current() || current()?.phase === 'ended')) takeWaiting('ring');
-  }, 2400);
+  const taken = swapping;
+  swapping = false;
+  setTimeout(
+    () => {
+      const { waiting } = callNow.get();
+      if (waiting && (!current() || current()?.phase === 'ended')) takeWaiting(taken ? 'take' : 'ring');
+    },
+    taken ? 350 : 2400
+  );
   setTimeout(
     () => {
       if (current()?.id === id) callNow.set((s) => void (s.call = null));
@@ -448,7 +455,9 @@ function cutShort(): void {
   const id = speaking?.id ?? mine.line;
   if (!text || !id) return;
   const heard = speaking ? heardOf(text, speaking.heard) : '';
-  if (heard.length < text.length) send(mine.call, { type: 'text', id, text: heard && `${heard} —` });
+  // One word alone tells nobody anything.
+  if (heard.length < text.length)
+    send(mine.call, { type: 'text', id, text: /\S\s+\S/.test(heard) ? `${heard} —` : '' });
 }
 
 /** The player talks over them. They fall silent, and nobody goes on thinking about an answer to something older. */
@@ -1458,7 +1467,8 @@ function incoming(input: IncomingCall, actor: Actor, at: Ms): Call {
   };
 }
 
-function ring(input: IncomingCall): void {
+/** `mine`: the player has already said that they take it, so no deputy does. */
+function ring(input: IncomingCall, mine = false): void {
   const { actorId, matter } = input;
   const actor = getActor(actorId);
   if (!actor?.simulatable) return;
@@ -1495,14 +1505,14 @@ function ring(input: IncomingCall): void {
     // While the first one is still ringing the second hears the free line and stays on it a little longer.
     setTimeout(
       () => {
-        if (callNow.get().waiting?.at === now) takeWaiting('miss');
+        if (callNow.get().waiting?.at === now && !swapping) takeWaiting('miss');
       },
       RING_FOR * (running.phase === 'connected' ? 1 : 1.5)
     );
     return;
   }
   if (picksUp && input.at === undefined && !sos && (!running || running.phase === 'ended')) {
-    const seat = deputy?.takes(call, input);
+    const seat = mine ? undefined : deputy?.takes(call, input);
     if (seat) {
       begin({ ...call, bot: seat.seat });
       if (!os.get().quick.dnd && !osUi.get().asleep) sounds('ringtone');
@@ -1515,8 +1525,8 @@ function ring(input: IncomingCall): void {
     return;
   const reachable =
     inReach() &&
-    (!os.get().quick.dnd || contactsState.get().favourites.includes(actorId) || sos) &&
-    getsThrough(actor, input) &&
+    (mine || !os.get().quick.dnd || contactsState.get().favourites.includes(actorId) || sos) &&
+    (mine || getsThrough(actor, input)) &&
     picksUp &&
     input.at === undefined &&
     (!running || running.phase === 'ended');
@@ -1531,7 +1541,7 @@ function ring(input: IncomingCall): void {
   buzz(true);
   // A page that has just been opened may not make a sound before it is touched. Then the next touch, anywhere, is enough.
   document.addEventListener('pointerdown', wakeSound, { capture: true, once: true });
-  const second = sos ? undefined : deputy?.steps(call, input);
+  const second = sos || mine ? undefined : deputy?.steps(call, input);
   setTimeout(() => {
     const later = current();
     if (later?.id !== call.id || later.phase !== 'incoming' || later.stage === 'screening') return;
@@ -1681,7 +1691,7 @@ export function takeWaiting(how: 'take' | 'decline' | 'miss' | 'ring'): void {
     const running = current();
     if (running) end(running.id, 'hung_up');
     callNow.set((s) => void (s.call = null));
-    ring(waiting.input);
+    ring(waiting.input, true);
     return pickUp();
   }
   const declined = how === 'decline';
@@ -1691,6 +1701,19 @@ export function takeWaiting(how: 'take' | 'decline' | 'miss' | 'ring'): void {
     waiting.at
   );
   unanswered(call, actor, declined);
+}
+
+/** The player takes the second caller from Autopilot, which says goodbye to the first one before. Call it from a tap. */
+export function swapFor(id: Id, goodbye: string[]): void {
+  const call = current();
+  if (call?.id !== id || !call.bot || !callNow.get().waiting) return;
+  wakeSound();
+  unlockVoices();
+  askForMicrophone();
+  if (call.phase !== 'connected' || call.stage !== 'person') return takeWaiting('take');
+  interrupt();
+  swapping = true;
+  sayFor(id, goodbye, { over: true });
 }
 
 /** Stops the noise, not the call (the volume key does the same on a real phone). */

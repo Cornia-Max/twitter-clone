@@ -212,10 +212,11 @@ export function FeaturePage({ one }: { one: AppFeature }): React.JSX.Element {
   const product = productOf(app.id);
   const out = one.stage === 'out';
   const notes = notesUrl(lab.id);
+  // Claude asks who is there and then goes on to the page. The others show their first screen to anybody.
   const openInApp = (): void => {
     if (one.stage === 'preview') tryEarly(one.id, true);
     openUrl(
-      `https://${product.host}/${one.spot === 'page' && currentAccount(app.id) ? `tools/${one.id}` : ''}`
+      `https://${product.host}/${one.spot === 'page' && (currentAccount(app.id) || app.id === 'claude') ? `tools/${one.id}` : ''}`
     );
   };
   // The next moment at which there is something to see.
@@ -234,7 +235,9 @@ export function FeaturePage({ one }: { one: AppFeature }): React.JSX.Element {
         {out
           ? `Everybody has had it since ${longDay(one.outAt ?? one.dueAt)}.`
           : one.stage === 'building'
-            ? `${one.by.name.split(' ')[0]} is building it. Out on ${longDay(one.dueAt)}.`
+            ? one.dueAt < now
+              ? `${one.by.name.split(' ')[0]} is still on it. It should have been out on ${longDay(one.dueAt)}.`
+              : `${one.by.name.split(' ')[0]} is building it. Out on ${longDay(one.dueAt)}.`
             : one.held
               ? 'Finished, and waits for your word.'
               : `Ready to try. Out for everybody on ${longDay(one.dueAt)}.`}
@@ -250,7 +253,7 @@ export function FeaturePage({ one }: { one: AppFeature }): React.JSX.Element {
           <MessageCircle size={16} /> {one.by.name.split(' ')[0]}
         </Outline>
         {!out && soon > now && (
-          <Outline className='h-11!' onClick={() => void skipTo(soon + 30 * 60_000)}>
+          <Outline className='h-11!' onClick={() => void skipTo(soon + 2 * 60_000)}>
             <FastForward size={16} /> Skip to {shortDate(soon)}
           </Outline>
         )}

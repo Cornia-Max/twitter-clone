@@ -76,7 +76,7 @@ export function openingSchema(expected: string[], spots: string[]) {
         z.object({
           person: z.number().describe('position in people, from 1; 0 for what happens around them'),
           say: z.string().nullable(),
-          do: z.string().nullable().describe('begins with a verb'),
+          do: z.string().nullable().describe('begins with a verb: "slides ...", "looks ..."'),
           gesture: z.enum(GESTURES)
         })
       )
@@ -94,7 +94,7 @@ export function turnSchema(people: string[], spots: string[], abilities: string[
         z.object({
           who,
           say: z.string().nullable(),
-          do: z.string().nullable().describe('begins with a verb'),
+          do: z.string().nullable().describe('begins with a verb: "slides ...", "looks ..."'),
           gesture: z.enum(GESTURES),
           spot: oneOf(spots).nullable()
         })

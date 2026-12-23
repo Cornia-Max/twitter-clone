@@ -3,8 +3,11 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, hash } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { noteAbout } from '@/world/actors';
+import { record } from '@/world/journal';
 import { deliverEmail, notify } from '@/world/comms';
+import { isLinkService, ownHost } from '@/world/desks';
 import { playerName } from '@/world/player';
 import { brands } from './state';
 import type { Actor } from '@/contracts/actors';
@@ -21,10 +24,13 @@ declare module '@/kernel/scheduler' {
 const giftOf = (actorId: Id, now = clock.now()): Gift | undefined =>
   brands.get().gifts.find((one) => one.actorId === actorId && !one.sentAt && one.until > now);
 
-/** Companies answer from addresses of their own; without one it comes from the shop they send with. */
-const sender = (actor: Actor): string =>
-  actor.handles.email ??
-  `social@${(actor.website ?? '').replace(/^https?:\/\/(www\.)?/, '').split('/')[0] || `${(actor.handles.x ?? 'team').toLowerCase()}.com`}`;
+/** Companies write from an address of their own. The link in their profile is often one of a link service. */
+export const sender = (actor: Actor): string => {
+  const known = actor.handles.email;
+  if (known?.includes('@')) return known;
+  const host = actor.website && ownHost(actor.website);
+  return `social@${host && !isLinkService(host) ? host : `${(actor.handles.x ?? 'team').toLowerCase()}.com`}`;
+};
 
 /** A company whose customer has a real complaint sends a new one, once the facts are there. */
 export function promiseAmends(actor: Actor, handle: string, accountId: Id, what: string, at: Ms): void {
@@ -50,6 +56,18 @@ export function promiseAmends(actor: Actor, handle: string, accountId: Id, what:
 export function giftPowers(actor: Actor): Power[] {
   const gift = giftOf(actor.id);
   if (!gift) return [];
+  const waits = gift.provider && tryService('deals')?.creditsWaitAt(gift.provider);
+  if (gift.kind === 'credits')
+    return [
+      {
+        id: 'send_present',
+        when: 'talk',
+        what: `really give the player what you offered (${gift.what}). As soon as they say they want it: ${waits ? `it is reserved for them and lands on their balance as soon as they sign in to ${waits} for the first time; they have no account there yet, so tell them that and never claim it is on an account` : 'it is on their balance at once, nothing else is needed'}. text: one short sentence, what it is for.`,
+        allow: () => (tryService('deals') ? true : 'it cannot be booked right now'),
+        run: ({ text = '' }, moment) =>
+          giveCredits(actor, gift, text.trim(), Math.max(clock.now(), moment?.at ?? 0))
+      }
+    ];
   return [
     {
       id: 'send_present',
@@ -63,15 +81,33 @@ export function giftPowers(actor: Actor): Power[] {
   ];
 }
 
+function giveCredits(actor: Actor, gift: Gift, text: string, at: Ms): string {
+  settle(gift.id, { sentAt: at, arrivesAt: at, arrivedAt: at, sent: gift.what });
+  return tryService('deals')!.grantCredits({
+    provider: gift.provider ?? 'anthropic',
+    amountCents: gift.valueCents,
+    from: { name: actor.name, email: sender(actor), actorId: actor.id },
+    why: `Hi ${playerName().split(' ')[0]},\n\n${text || 'this is for what you are building.'}`,
+    at,
+    provenance: 'simulated'
+  });
+}
+
+const settle = (id: Id, change: Partial<Gift>): void =>
+  brands.set((s) => {
+    const one = s.gifts.find((gift) => gift.id === id);
+    if (one) Object.assign(one, change);
+  });
+
+/** "a chili, 14 Hope Road, Kingston" without the address. */
+const thing = ({ sent, what }: Gift): string => sent?.split(',')[0].trim() || what;
+
 function send(actor: Actor, gift: Gift, text: string, at: Ms): string {
   const arrivesAt =
     gift.kind === 'food'
       ? at + chaos.float(28, 55) * MINUTE
       : at + chaos.float(2, 4) * DAY + chaos.float(0, 5) * HOUR;
-  brands.set((s) => {
-    const one = s.gifts.find(({ id }) => id === gift.id);
-    if (one) Object.assign(one, { sentAt: at, arrivesAt, sent: text.slice(0, 200) });
-  });
+  settle(gift.id, { sentAt: at, arrivesAt, sent: text.slice(0, 200) });
   schedule('brands.arrives', { giftId: gift.id }, { at: arrivesAt, key: `brands.gift:${gift.id}` });
   if (gift.kind === 'parcel')
     deliverEmail({
@@ -93,16 +129,13 @@ const tracking = (id: Id): string =>
 export function arrive(giftId: Id, at: Ms): void {
   const gift = brands.get().gifts.find(({ id }) => id === giftId);
   if (!gift || gift.arrivedAt) return;
-  brands.set((s) => {
-    const one = s.gifts.find(({ id }) => id === giftId);
-    if (one) one.arrivedAt = at;
-  });
+  settle(giftId, { arrivedAt: at });
   bus.emit('order.delivered', {
     orderId: gift.id,
     at,
     items: [
       {
-        title: `${gift.what} (from ${gift.name})`,
+        title: `${thing(gift)} (from ${gift.name})`,
         category: gift.kind === 'food' ? 'food' : 'gift',
         quantity: 1,
         priceCents: gift.valueCents
@@ -112,10 +145,17 @@ export function arrive(giftId: Id, at: Ms): void {
   notify({
     appId: 'x',
     title: gift.kind === 'food' ? 'Food is at the door' : 'A parcel is at the door',
-    body: `${gift.sent?.split(',')[0] ?? gift.what}, from ${gift.name} (simulated)`,
-    path: `/${gift.handle}`,
+    body: `${thing(gift)}, from ${gift.name} (simulated)`,
+    path: '/i/monetization/partnerships',
     group: `brands:${gift.id}`,
     at
   });
-  noteAbout(gift.actorId, `What was sent for free has arrived: ${gift.what}`, 1, 2, at);
+  noteAbout(gift.actorId, `What was sent for free has arrived: ${thing(gift)}`, 1, 2, at);
+  record({
+    text: `${gift.name} sent ${playerName()} ${thing(gift)} for free, and it has arrived.`,
+    who: [gift.actorId],
+    weight: 0.25,
+    at,
+    mine: true
+  });
 }

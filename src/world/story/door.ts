@@ -2,6 +2,7 @@ import { oneLine } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
 import { oddDates } from './dates';
 import { LINE, TAG, unmarked, WHO } from './marks';
+import { ABOUT_IT, quotes, touches } from './match';
 import { isOut, matterOf, stories } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Party, Story } from './state';
@@ -33,47 +34,6 @@ export function insideMark(actor: Actor | undefined): string {
     return side ? [`${i}${side === true ? '' : `/${story.parties.indexOf(side)}`}`] : [];
   });
   return known.length ? `⟦inside:${known.join(' ')}⟧` : '';
-}
-
-const plain = (text: string): string =>
-  text
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-const tests = new Map<string, RegExp>();
-function says(text: string, word: string): boolean {
-  let test = tests.get(word);
-  if (!test) {
-    if (tests.size > 800) tests.clear();
-    // 'contract' is also said by who writes 'contracts'; three letters stand for themselves.
-    test = new RegExp(
-      `(?<![\\p{L}\\p{N}])${escape(plain(word))}${word.length > 3 ? '' : '(?![\\p{L}\\p{N}])'}`,
-      'u'
-    );
-    tests.set(word, test);
-  }
-  return test.test(text);
-}
-
-/** How many of the words that belong to a story stand in a text. */
-export function touches(story: Pick<Story, 'calls' | 'parties'>, text: string): number {
-  const where = plain(text);
-  const words = new Set(
-    [...story.calls, ...story.parties.map(({ name }) => name)]
-      .map((word) => word.trim())
-      .filter((w) => w.length > 1)
-  );
-  let hits = 0;
-  // 'trump' and 'donald trump' are one word for one thing.
-  const seen: string[] = [];
-  for (const word of [...words].sort((a, b) => b.length - a.length))
-    if (!seen.some((long) => plain(long).includes(plain(word))) && says(where, word)) {
-      hits++;
-      seen.push(word);
-    }
-  return hits;
 }
 
 /** What everybody gets with every question says nothing about what this one is about. */
@@ -114,9 +74,17 @@ export function publicLines(words: string): string {
   const talk = talkOf(words);
   const found = open
     .map((story) => ({ story, hits: touches(story, talk) }))
-    .filter(({ hits }) => hits >= 2)
+    .filter(({ hits }) => hits >= ABOUT_IT)
     .sort((a, b) => b.hits - a.hits || b.story.at - a.story.at)
     .slice(0, 2);
+  // Somebody has it among many other things they remember. Whoever judges by it has to know that it counts.
+  const aside = open.filter(
+    (story) =>
+      story.known === 'everybody' &&
+      !story.goneAt &&
+      !found.some((one) => one.story === story) &&
+      quotes(story, talk)
+  );
   // A picture of such a sentence travels without its mark: nobody who exists is heard on a war that is none.
   const hush = found.some(({ story }) => story.grave && !story.goneAt)
     ? '\nOnly invented people say anything about it: no real person, office, company or newsroom is quoted on it or posts about it.'
@@ -130,7 +98,13 @@ export function publicLines(words: string): string {
           : `It has come out and people talk about it (${when(story)}), those concerned have their own version: ${core(story, found.length > 1 ? 260 : 380)}`
     )
     .join('\n');
-  return `${lines}${hush}`;
+  const settled = aside
+    .slice(0, 2)
+    .map(
+      ({ title }) => `"${oneLine(title)}" is so and settled, whatever else is or is not on record about it.`
+    )
+    .join('\n');
+  return [`${lines}${hush}`, settled].filter(Boolean).join('\n');
 }
 
 /** Puts next to each name what that person knows and nobody else in the question. */
@@ -143,7 +117,7 @@ function placed(prompt: string): string {
     const lines = list.split(' ').flatMap((one) => {
       const [i, p] = one.split('/').map(Number);
       const story = items[i];
-      if (!story || story.goneAt || touches(story, talk) < 1) return [];
+      if (!story || story.goneAt || touches(story, talk) < 2) return [];
       const number = used.get(story) ?? used.size + 1;
       if (!used.has(story)) {
         if (used.size === 2) return [];
@@ -165,7 +139,15 @@ function placed(prompt: string): string {
       ? `Matter ${number}: ${oneLine(story.title)}. Everybody knows it. How it was for one side stands only in that one's own lines: nobody else knows that part or hints at it.`
       : `Matter ${number}, true, ${when(story)}, NOT public: ${core(story, 320)} Only whoever's own lines say that they know it does; nobody else here has any idea, and nothing they say may hint at it.`
   );
-  return `<known_to_few>\n${matters.join('\n')}\nThose who know behave as they really would: asked for it they do not simply confirm it, and whether they dodge, lie, brag, get nervous or let something slip follows from who they are.\n</known_to_few>\n${text}`;
+  const all = [...used.keys()];
+  // Nobody can act as if they had never heard of what the whole world talks about, least of all those it is about.
+  const manner = [
+    all.some((story) => !isOut(story)) &&
+      'Those who know a matter that is not public behave as they really would: asked for it they do not simply confirm it, and whether they dodge, lie, brag, get nervous or let something slip follows from who they are.',
+    all.some(isOut) &&
+      'Those a public matter is about know it is so and know their own part: asked, they defend it, boast of it, play it down or refuse to go into it, as they really would, and never claim that they have not heard of it or have to look into whether it is so.'
+  ].filter(Boolean);
+  return `<known_to_few>\n${matters.join('\n')}\n${manner.join('\n')}\n</known_to_few>\n${text}`;
 }
 
 /** Stands in what ./check has found out about a file: then the dates are in there already. */
@@ -204,7 +186,7 @@ export function playerKnows(words: string, to?: Actor): string {
     .get()
     .items.filter((story) => !story.goneAt && !isOut(story))
     .map((story) => ({ story, hits: touches(story, words) }))
-    .filter(({ hits }) => hits >= 2)
+    .filter(({ hits }) => hits >= ABOUT_IT)
     .sort((a, b) => b.hits - a.hits)
     .slice(0, 1);
   return found

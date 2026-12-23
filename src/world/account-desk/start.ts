@@ -10,6 +10,7 @@ import { inDispute } from '../dispute';
 import { usd } from '../money';
 import { inTalks, talkWith, TOGETHER } from '../partners';
 import { grantPowers } from '../powers';
+import { isPress } from '../press-house';
 import { hurried } from '../pace';
 import { readFiles } from '../papers/read';
 import { changeFile, customers, fileOf } from './files';
@@ -36,6 +37,8 @@ const WRITTEN: Channel[] = ['email', 'support_chat', 'sms', 'x_dm', 'linkedin', 
 /** Outside of mail and support most messages are no business. What sounds like it is worth a look. */
 const BUSINESS =
   /\b(account|customer|order|quote|price|pricing|invoice|bill|billing|pay(ment|out)?|deposit|refund|credits?|limits?|quota|raise|increase|upgrade|approv\w*|verif\w*|review|appl(y|ied|ication)|business|company|enterprise|reserv\w*|book(ing)?|contract|lease|rent|capacity|cluster|gpus?|grant|badge|papers?|documents?|certificate|suspend\w*|froze\w*|unlock|close)\b/i;
+
+const SUBSCRIBES = /\b(?:subscri\w+|invoices?|billing|refund|my account|advertis\w+|licen[sc]\w+)\b/i;
 
 const isOffice = (actor: Actor | undefined): actor is Actor => actor?.kind === 'org' && actor.simulatable;
 
@@ -91,6 +94,8 @@ async function work(actor: Actor, request: ConverseRequest, lane: Parameters<typ
   if (!isOffice(actor) || !WRITTEN.includes(request.channel)) return undefined;
   const last = request.transcript.findLast(({ from }) => from === 'player')?.text ?? '';
   if (!fileOf(actor.id) && request.channel !== 'email' && !BUSINESS.test(last)) return undefined;
+  // Who brings a newspaper something writes to its newsroom. Only its subscribers are customers.
+  if (isPress(actor) && !fileOf(actor.id) && !SUBSCRIBES.test(last)) return undefined;
   if (endsInContract(actor, last)) return undefined;
   if (inDispute(actor.id, request.transcript.map(({ text }) => text).join('\n'))) return undefined;
   // A second message before the first was answered: whoever reads it knows what they had already decided.

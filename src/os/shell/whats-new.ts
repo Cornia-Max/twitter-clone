@@ -42,6 +42,22 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'brands-bid-and-send',
+    at: '2026-12-23T06:19Z',
+    title: 'Brands send things and outbid each other',
+    text: 'A free parcel really gets shipped, credits land on your account, and a rival may offer more than the first one. Partnerships shows what is on its way, what is due, and lets you propose a deal in your own words.',
+    app: 'x',
+    open: { label: 'Open Partnerships', app: 'x', path: '/i/monetization/partnerships' }
+  },
+  {
+    id: 'autopilot-works-while-you-skip',
+    at: '2026-12-23T06:18Z',
+    title: 'Autopilot works while you skip days',
+    text: 'It decides on every day you skip, in time, and sits in your calls and meetings. On the phone it knows your prices, keeps its word and sends the invoice it promised.',
+    icon: ShipWheel,
+    open: { label: 'Open Company', app: 'company' }
+  },
+  {
     id: 'a-gif-says-enough',
     at: '2026-12-23T06:12Z',
     title: 'A GIF says enough',

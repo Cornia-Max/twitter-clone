@@ -109,6 +109,29 @@ const running = (web: WebService): Matter[] =>
       ]
     }));
 
+/** What visitors read there: prices, delivery times, what is on offer. By version, so it is read once. */
+const texts = new Map<string, string>();
+function saysOf(web: WebService, { productionId, domains, defaultHost }: HostingProject): string {
+  if (!productionId) return '';
+  const known = texts.get(productionId);
+  if (known !== undefined) return known;
+  texts.set(productionId, '');
+  void web
+    .read(`https://${domains[0]?.name ?? defaultHost}/`)
+    .then(
+      (text) =>
+        void texts.set(
+          productionId,
+          oneLine((text ?? '').split('Text of the front page:').at(-1)!).slice(0, 1900)
+        )
+    )
+    // Not there yet, or behind a sign-in: the next look tries again.
+    .catch(() => void texts.delete(productionId));
+  return '';
+}
+/** In pieces, because one line of facts is short. */
+const pieces = (text: string): string[] => text.match(/.{1,440}(?:\s|$)/g)?.map((part) => part.trim()) ?? [];
+
 export const startAutopilotSites = (): Unsubscribe =>
   addSource({
     id: 'site',
@@ -118,9 +141,20 @@ export const startAutopilotSites = (): Unsubscribe =>
       return web
         .projects()
         .slice(0, 4)
-        .map((p) => {
+        .flatMap((p, i) => {
           const live = p.deployments.find(({ id }) => id === p.productionId);
-          return `Website ${p.domains[0]?.name ?? p.defaultHost}: ${live ? `online, last changed ${when(live.createdAt)}` : 'not online'}`;
+          const name = p.domains[0]?.name ?? p.defaultHost;
+          // Only the first one: that is the shop window, the others are tools.
+          const says = i ? '' : saysOf(web, p);
+          return [
+            `Website ${name}: ${live ? `online, last changed ${when(live.createdAt)}` : 'not online'}`,
+            ...(says
+              ? [
+                  `What ${name} says, your own words to customers. You name these prices and times when somebody asks. They are for one piece and for everybody: for a larger order you may go lower, within your limits:`,
+                  ...pieces(says).map((part) => `| ${part}`)
+                ]
+              : [])
+          ];
         });
     },
     list: ({ companyId }) => {

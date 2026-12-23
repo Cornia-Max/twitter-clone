@@ -6,9 +6,11 @@ import { holdings } from '@/world/holdings';
 import { products, rulesOf } from '../chat/rules';
 import { modelById, race } from '../race/state';
 import { orgOfLab } from '../race/releases';
-import { incidentsOf, isOpen, startStatus, statusBook } from '../status';
+import { incidentsOf, isOpen, noticeNow, putNotice, startStatus, statusBook } from '../status';
 import { plannedOpening } from './open';
 import { orderedPowers } from './ordered';
+import { wanted } from './state';
+import { cardsOf } from './wanted';
 import type { LabModel } from '@/contracts/race';
 import type { Power } from '@/world/powers';
 
@@ -57,6 +59,7 @@ describe('what staff do to the products on an order', () => {
     products.reset();
     race.reset();
     statusBook.reset();
+    wanted.reset();
     startStatus();
   });
 
@@ -86,6 +89,26 @@ describe('what staff do to the products on an order', () => {
     expect(incidentsOf(HOST).some(isOpen)).toBe(false);
   });
 
+  it('puts a notice on the status page in one line, closes it and takes it back', () => {
+    sit(true);
+    putNotice(HOST, 'Slow answers on claude.ai: Long chats take longer than usual.');
+    const open = incidentsOf(HOST).find(isOpen)!;
+    expect(open).toMatchObject({
+      title: 'Slow answers on claude.ai',
+      components: ['claude.ai'],
+      impact: 'minor'
+    });
+    const line = noticeNow(HOST);
+    putNotice(HOST, 'over: It is fast again.');
+    expect(incidentsOf(HOST).some(isOpen)).toBe(false);
+    // Taken back: the notice that stood there before is there again, the same one.
+    putNotice(HOST, line);
+    expect(incidentsOf(HOST).find(isOpen)?.id).toBe(open.id);
+    putNotice(HOST, '');
+    expect(noticeNow(HOST)).toBe('');
+    expect(incidentsOf(HOST).some(({ id }) => id === open.id)).toBe(false);
+  });
+
   it('plans the day the weights go out, moves it and calls it off', () => {
     sit(true);
     haiku();
@@ -103,13 +126,44 @@ describe('what staff do to the products on an order', () => {
     expect(powers().some((one) => one.id === 'call_off_open_weights')).toBe(false);
   });
 
+  it('puts a new model on the line-up, moves it and takes it off again', () => {
+    sit(true);
+    haiku();
+    const day = new Date(clock.now() + 40 * DAY).toLocaleDateString('en-CA');
+    const said = use('plan_model', {
+      text: `Claude Bramble 1 | short answers for shops | ${day} | 2 / 9 | open, MIT | everybody | none`
+    });
+    expect(said).toContain('Claude Bramble 1 is on the line-up');
+    const [card] = cardsOf('anthropic');
+    expect(card).toMatchObject({ name: 'Claude Bramble 1', purpose: 'short answers for shops' });
+    expect(card.launch).toMatchObject({
+      inputPerMUsd: 2,
+      outputPerMUsd: 9,
+      openWeights: true,
+      license: 'mit'
+    });
+    expect(card.launch.planIds).toContain('free');
+    expect(
+      powers().find(({ id }) => id === 'plan_model')!.allow!({ text: 'Claude Haiku 5.5 | x y z' })
+    ).toMatch(/already has/);
+    use('change_planned_model', { text: 'Claude Bramble 1 => | | | 3 / 12' });
+    expect(cardsOf('anthropic')[0].launch).toMatchObject({
+      outputPerMUsd: 12,
+      license: 'mit',
+      at: card.launch.at
+    });
+    use('call_off_planned_model', { text: 'Claude Bramble 1' });
+    expect(cardsOf('anthropic')).toEqual([]);
+  });
+
   it('gives the weights of a model away once, with a licence, and never takes them back', () => {
     sit(true);
     haiku();
     const seen: unknown[] = [];
     const off = bus.on('race.opened', (event) => void seen.push(event));
     const power = powers().find(({ id }) => id === 'open_weights');
-    expect(power?.allow?.({ text: 'Claude Haiku 5.5' })).toMatch(/licence/);
+    // The word of the head is enough; without a licence the company's own terms hold.
+    expect(power?.allow?.({ text: 'Claude Haiku 5.5' })).toBe(true);
     expect(power?.allow?.({ text: 'GPT-6: MIT' })).toMatch(/begin with/);
     use('open_weights', { text: 'Claude Haiku 5.5: Apache 2.0' });
     expect(modelById('anthropic/claude-haiku-5.5')).toMatchObject({

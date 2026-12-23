@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { neutral } from './neutral';
+import { describe, expect, it, test } from 'vitest';
+import { brief, neutral, toYou } from './neutral';
 
 test.each([
   ['Alex decides whether he is coming.', 'Alex decides whether they are coming.'],
@@ -15,3 +15,23 @@ test.each([
   ['Does he want it? Is she in?', 'Do they want it? Are they in?'],
   ["He doesn't know, he always asks.", "They don't know, they always ask."]
 ])('%s', (from, to) => expect(neutral(from)).toBe(to));
+
+describe('cards the player reads', () => {
+  const me = { first: 'Alex', last: 'Rivera' };
+  it.each([
+    ["That is Alex's call, not a bot's.", "That is your call, not a bot's."],
+    ['You took over and Alex agreed.', 'You took over and you agreed.'],
+    ['Alex Rivera decides whether it is worth it.', 'You decide whether it is worth it.'],
+    ['They want to hear it from Alex.', 'They want to hear it from you.'],
+    ['Sandra asks whether Alex is coming.', 'Sandra asks whether you are coming.']
+  ])('%s', (text, said) => expect(toYou(text, me)).toBe(said));
+  it('keeps a button short', () => {
+    expect(
+      brief('Accept 50 maps at $40 each, delivered by January 20, and send the invoice to the shop.', 34)
+    ).toBe('Accept 50 maps at $40 each');
+    expect(brief('Yes, buy the HP DesignJet at $3,800 today and ask for the terms.', 34)).toBe(
+      'Yes, buy the HP DesignJet'
+    );
+    expect(brief('Say no.', 34)).toBe('Say no');
+  });
+});

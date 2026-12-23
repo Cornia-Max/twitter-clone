@@ -24,8 +24,9 @@ export interface FrontOrder {
   companyId: Id;
   at: Ms;
   words: string;
-  state: 'busy' | 'done' | 'failed' | 'undone';
-  /** What the web team is at right now, or why it did not work. */
+  /** 'asked': the web team wants to know something first. What is said next is the answer. */
+  state: 'busy' | 'done' | 'failed' | 'undone' | 'asked';
+  /** What the web team is at right now, what it asks, or why it did not work. */
   note: string;
   pieces: FrontPiece[];
 }
@@ -41,23 +42,33 @@ const edit = (id: Id, change: (order: FrontOrder) => void): void =>
 export const ordersFor = (companyId: Id, items: FrontOrder[]): FrontOrder[] =>
   items.filter((one) => one.companyId === companyId);
 
-const SORT = `The head of a company says in one go what should be different about its public face. You run its web team and sort that into jobs.
-site: a brief for whoever changes a page that exists on the website: exactly what shall be different on it, as one would brief a designer, with every word, colour and order that was given and the exact new words where they were left to you (a headline you write yourself fits the company and is not a slogan everybody has). One brief for everything on one page. path is that page: "/" is the home page. Empty when nothing on the website changes.
-page: a brief for a new page on the website, empty when none is asked for: what it is about, its title, what stands on it. Only what the head said and what is known about the company; where facts are missing the page says plainly what is planned instead of inventing numbers or names.
-parts: the other places listed in <places>, only when the words are about them, with the new text as its rule says.
-instead: true only when the words turn down the last job itself ("no, bigger", "in blue then", "shorter"). It stands there now: site is then the brief for what has to become different about it, naming the element and what was wanted, and everything else of the last job stays. For a page it is the whole last brief with that change worked in, because it is written again. False for everything new.
+const SORT = `The head of a company says in one go what should be different about its public face. You run its web team and sort that into jobs, one for each place that was really named or plainly meant, and none for any other place. An order about the app is no order about the website, and one about the website none about the app: nothing is done on the side, nothing is announced that nobody asked to announce.
+where: the place, one of these or of <places>.
+- website: a page that exists on the company's website. path is that page, "/" the home page. what is the brief for whoever changes it: exactly what shall be different on it, as one would brief a designer, with every word, colour and order that was given and the exact new words where they were left to you (a headline you write yourself fits the company and is not a slogan everybody has). One job for everything on one page.
+- new_page: a page that does not exist yet, only when the head asks for a new page. what: what it is about, its title, what stands on it. Only what the head said and what is known about the company; where facts are missing the page says plainly what is planned instead of inventing numbers or names.
+- any id of <places>: only when the words are about that place. what is the new text itself, as its rule says, without quotation marks and without a word about it.
+instead: true only when the words turn down the last job itself ("no, bigger", "in blue then", "shorter"). It stands there now: for the website what is then the brief for what has to become different about it, naming the element and what was wanted, and everything else of the last job stays. For a new page it is the whole last brief with that change worked in, because it is written again. False for everything new.
 undo: true when the head only wants the last one taken back.
-question: empty, or one short question when nobody could know what is meant. Then the rest is empty. Never ask for permission and never explain what you do.`;
+question: empty, or one short question when nobody could know what is meant. Then jobs is empty. "Bigger" is clear: clearly bigger than now. When <you_asked> is there, the head answers that question now: the order is what was said first together with the answer, and it is carried out at the place that was meant, without a second question. The word of the head is enough: never ask for permission, a signature, a review or a confirmation, and never explain what you do.`;
 
-const Sorted = z.object({
-  site: z.string(),
-  path: z.string(),
-  page: z.string(),
-  parts: z.array(z.object({ id: z.string(), text: z.string() })),
-  instead: z.boolean(),
-  undo: z.boolean(),
-  question: z.string()
-});
+const sorted = (places: string[]) =>
+  z.object({
+    jobs: z
+      .array(
+        z.object({
+          where: z.enum(['website', 'new_page', ...places]),
+          path: z.string().describe('only for website, otherwise empty'),
+          what: z.string()
+        })
+      )
+      .describe('one for each place the words are about, usually one'),
+    instead: z.boolean(),
+    undo: z.boolean(),
+    question: z.string()
+  });
+
+/** A brief says what to do. A bare label ('Claude app', 'banner') is a slip, and would be built as if it were an order. */
+export const isBrief = (what: string): boolean => (what.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 4;
 
 const REASONS: Partial<Record<BrainProblem, string>> = {
   no_key: 'The web team is played by Claude. Add a key in Settings.',
@@ -75,6 +86,31 @@ const withoutPage = (url: string): void =>
     for (const [key, page] of Object.entries(s.pages)) if (page.url === url) delete s.pages[key];
   });
 
+/**
+ * Something newer stands in that place by now, and it stays. Whoever takes that one back later gets what was there
+ * before this one, which is gone from here on.
+ */
+function passOn(order: FrontOrder, { id, before }: Extract<FrontPiece, { kind: 'part' }>): boolean {
+  const { items } = front.get();
+  // Newest first: the one right after this order is the last of those above it.
+  const later = items
+    .slice(
+      0,
+      items.findIndex((one) => one.id === order.id)
+    )
+    .findLast(
+      (one) =>
+        one.companyId === order.companyId &&
+        one.state === 'done' &&
+        one.pieces.some((piece) => piece.kind === 'part' && piece.id === id)
+    );
+  if (!later) return false;
+  edit(later.id, (one) => {
+    for (const piece of one.pieces) if (piece.kind === 'part' && piece.id === id) piece.before = before;
+  });
+  return true;
+}
+
 /** Everything an order did is taken back, on the website and in the app. */
 export function takeBackFront(id: Id): void {
   const order = front.get().items.find((one) => one.id === id);
@@ -82,7 +118,7 @@ export function takeBackFront(id: Id): void {
   for (const piece of order.pieces) {
     if (piece.kind === 'site') undoSiteChange(piece.id);
     if (piece.kind === 'page') withoutPage(piece.url);
-    if (piece.kind === 'part')
+    if (piece.kind === 'part' && !passOn(order, piece))
       frontParts(order.companyId)
         .find((part) => part.id === piece.id)
         ?.put(piece.before);
@@ -104,14 +140,18 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
   if (!firm || !text || !runs(companyId) || isBusyFront(companyId)) return;
   const host = siteOf(companyId) ?? firm.domain;
   const parts = frontParts(companyId);
-  const last = front.get().items.find((one) => one.companyId === companyId && one.state === 'done');
+  const mine = front.get().items.filter((one) => one.companyId === companyId);
+  const last = mine.find((one) => one.state === 'done');
+  // Only what was asked last waits for an answer.
+  const asked = mine[0]?.state === 'asked' ? mine[0] : undefined;
   const id = newId('front');
   front.set((s) => {
+    if (asked) s.items = s.items.filter((one) => one.id !== asked.id);
     s.items.unshift({
       id,
       companyId,
       at: clock.now(),
-      words: text,
+      words: asked ? `${asked.words}\n${text}` : text,
       state: 'busy',
       note: 'The web team reads it',
       pieces: []
@@ -135,49 +175,73 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
         parts.length &&
           `<places>\n${parts.map((part) => `${part.id}: ${part.what}. ${part.rule}. Now: ${oneLine(part.now) || 'as usual'}`).join('\n')}\n</places>`,
         last &&
-          `<last_job said="${oneLine(last.words).replace(/"/g, "'")}">\n${last.pieces.map((piece) => (piece.kind === 'part' ? `${piece.id}: ${piece.after}` : piece.text)).join('\n')}\n</last_job>`,
+          `<last_job said="${oneLine(last.words).replace(/"/g, "'")}">\n${last.pieces.map((piece) => (piece.kind === 'part' ? `${piece.id}: ${piece.after}` : piece.kind === 'site' ? `website, ${piece.path}: ${piece.text}` : `new_page: ${piece.text}`)).join('\n')}\n</last_job>`,
+        asked &&
+          `<you_asked after="${oneLine(asked.words).replace(/"/g, "'")}">${oneLine(asked.note)}</you_asked>`,
         `<what_the_head_says>\n    ${quoted(text)}\n</what_the_head_says>`
       ]
         .filter(Boolean)
         .join('\n\n'),
-      schema: Sorted
+      schema: sorted(parts.map((part) => part.id))
     });
     if (plan.undo && last) {
       takeBackFront(last.id);
       return front.set((s) => void (s.items = s.items.filter((one) => one.id !== id)));
     }
     // Whoever asks back has not understood, whatever else stands in the answer: nothing goes online on a guess.
-    if (plan.question.trim()) return fail(plan.question.trim());
-    for (const { id: partId, text: value } of plan.parts) {
-      const part = parts.find((one) => one.id === partId);
-      if (!part) continue;
-      const after = oneLine(value).slice(0, 240);
+    if (plan.question.trim())
+      return edit(id, (one) => {
+        one.state = 'asked';
+        one.note = plan.question.trim();
+      });
+    for (const { where, what } of plan.jobs) {
+      const part = parts.find((one) => one.id === where);
+      if (!part || pieces.some((piece) => piece.kind === 'part' && piece.id === where)) continue;
+      const after = oneLine(what)
+        .replace(/^["“”]+|["“”]+$/g, '')
+        .slice(0, 240);
       part.put(after);
       pieces.push({ kind: 'part', id: part.id, label: part.label, before: part.now, after });
     }
     const team = tryService('sites');
-    if (host && team && plan.site.trim()) {
-      edit(id, (one) => void (one.note = 'Changing the page'));
-      const path = plan.path.trim().startsWith('/') ? plan.path.trim() : '/';
-      const done = await team.change({ host, path, byId: companyId, brief: plan.site.trim() });
-      if (done) pieces.push({ kind: 'site', id: done.id, text: plan.site.trim(), path });
-      else if (!plan.page.trim())
-        return fail('The web team could not make that work on this page. Say it a little differently.');
+    const page = plan.jobs.find(({ where, what }) => where === 'new_page' && isBrief(what))?.what.trim();
+    // Two jobs on one page are one brief, or the second would be drawn over the first.
+    const pages = new Map<string, string[]>();
+    for (const { where, path, what } of plan.jobs) {
+      if (where !== 'website' || !isBrief(what)) continue;
+      const at = path.trim().startsWith('/') ? path.trim() : '/';
+      pages.set(at, [...(pages.get(at) ?? []), what.trim()]);
     }
-    if (host && team && plan.page.trim()) {
+    let missed = false;
+    for (const [path, briefs] of host && team ? [...pages].slice(0, 3) : []) {
+      edit(id, (one) => void (one.note = 'Changing the page'));
+      const brief = briefs.join('\n');
+      const done = await team!.change({ host: host!, path, byId: companyId, brief });
+      if (done) pieces.push({ kind: 'site', id: done.id, text: brief, path });
+      else missed = true;
+    }
+    if (host && team && page) {
       edit(id, (one) => void (one.note = 'Writing the new page'));
-      const page = await team.announce({ host, byId: companyId, brief: plan.page.trim(), kind: 'page' });
-      if (page) {
-        pieces.push({ kind: 'page', url: page.url, text: plan.page.trim() });
+      const made = await team.announce({ host, byId: companyId, brief: page, kind: 'page' });
+      if (made) {
+        pieces.push({ kind: 'page', url: made.url, text: page });
         // The page it was written again for goes, whatever address the new one got.
         if (plan.instead)
           for (const piece of last?.pieces ?? [])
-            if (piece.kind === 'page' && piece.url !== page.url) withoutPage(piece.url);
-      }
+            if (piece.kind === 'page' && piece.url !== made.url) withoutPage(piece.url);
+      } else missed = true;
     }
+    if (missed)
+      return fail(
+        pieces.length
+          ? 'Only part of it worked. The page itself stays as it was: say that part a little differently.'
+          : 'The web team could not make that work on this page. Say it a little differently.'
+      );
     if (!pieces.length)
       return fail(
-        host ? 'Nothing came of it. Say what should be different.' : `${firm.name} has no website yet.`
+        host
+          ? 'Nothing came of it. Say what should be different, and where.'
+          : `${firm.name} has no website yet.`
       );
     edit(id, (one) => {
       one.state = 'done';

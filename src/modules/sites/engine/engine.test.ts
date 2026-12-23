@@ -3,6 +3,7 @@ import { EDIT_SCRIPT } from '@/mirror/server/edit-script';
 import { blocksOf, DATE, dissect } from './article';
 import { isByline, namesPeople } from './authors';
 import { standsThere } from './change';
+import { asCss } from './design';
 import { labelOf, PageView } from './dom';
 import { outlineOf } from './outline';
 import { inOneColour, rgbOf, tone, withoutBackdrop, inkOn } from './pixels';
@@ -314,6 +315,28 @@ describe('a plan', () => {
     expect(nothing.problems.join(' ')).toContain('Nothing would change');
     const strip = { ...draftOf([]), partners: { below: 1, text: 'With', images: ['Z'] } };
     expect(planOf(strip, context).edits).toEqual([]);
+  });
+});
+
+describe('a look that was asked for', () => {
+  it('becomes declarations, and prose becomes nothing', () => {
+    expect(asCss({ size: 130, background: '#c2410c', color: 'white', css: 'font-weight: 700' })).toBe(
+      'font-size: 130%; background-color: #c2410c; color: white; font-weight: 700'
+    );
+    expect(asCss({ size: null, background: null, color: null, css: 'one size larger, please' })).toBeNull();
+    expect(asCss({ size: 100, background: 'a warm orange', color: null, css: null })).toBeNull();
+  });
+
+  it('is no edit when the words are to be what they are already', () => {
+    const { view } = open(HOME);
+    const context = contextOf(view);
+    const heading = refOf(context.outline.text, 'One region more');
+    const words = context.outline.refs.get(heading)!.textContent!.trim();
+    const plan = planOf(
+      draftOf([{ copy: null, side: 'after', parts: [part(heading, { text: words })] }]),
+      context
+    );
+    expect(plan.edits).toEqual([]);
   });
 });
 

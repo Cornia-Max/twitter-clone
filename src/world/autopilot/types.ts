@@ -65,6 +65,8 @@ export interface Input {
   papers?: string[];
   /** The other thing an act needs: a title, a person, an id from its list. */
   pick?: string;
+  /** What the player said themselves about this matter. It goes further than the limits. */
+  wish?: string;
 }
 
 /** How something can be taken back. The function belongs to whoever did it and is found by `kind`. */
@@ -243,4 +245,6 @@ export interface DaySum {
   spentCents: Cents;
   earnedCents: Cents;
   open: number;
+  /** What it decided, in a few words each. Days from before that was kept have none. */
+  did?: string[];
 }

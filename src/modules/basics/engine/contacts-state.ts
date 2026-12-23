@@ -41,6 +41,8 @@ export const contactsState = createSlice('basics_contacts', () => ({
   blocked: [] as string[],
   sort: 'first' as 'first' | 'last',
   viewed: [] as { id: Id; at: Ms }[],
+  /** What somebody who rang from a number nobody has saved said their name was, by number. */
+  heard: {} as Record<string, string>,
   /** Pairs the player said are two different people. */
   notSame: [] as string[]
 }));

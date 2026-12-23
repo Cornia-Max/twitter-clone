@@ -1,5 +1,5 @@
 import { usd } from '@/world/money';
-import { bracketsIn, mostMoney } from '@/world/helper/check';
+import { agreedTo, bracketsIn, commits, dealsInCoins, declines, isLegal, leaks, mostMoney } from './reading';
 import type { Cents, Id } from '@/contracts/common';
 import type { Act, Area, Input, Leave, Limits, Matter, Pilot } from './types';
 
@@ -39,22 +39,19 @@ const ALWAYS: Partial<Record<Kind, string>> = {
 /** What is the player's own whatever they set, and why. */
 export const alwaysTheirs = (kind: Kind): string | undefined => ALWAYS[kind];
 
-const COURT =
-  /\b(lawyers?|attorneys?|legal action|law ?suit|sued?|suing|subpoena|(?:in|to|before|small claims) court|court (?:order|date|hearing)|litigation|cease and desist|police|warrant|indictment|injunction)\b/i;
 const SHARES =
-  /\b(sell (?:you )?(?:the|my|our|this) (?:company|business)|acqui(?:re|sition)|(?:\d+(?:\.\d+)?\s?%|percent|shares?|stake|equity) (?:of|in) (?:the|my|our|your) (?:company|business))\b/i;
+  /\b(sell (?:you )?(?:the|my|our|this) (?:company|business)|(?:acquire|buy(?:ing)? out) (?:you|us)|(?:acquire|acquisition of|buy(?:ing)?(?: out)?|take over) (?:the|my|our|your|this) (?:whole |entire )?(?:company|business|firm|start-?up)|(?:\d+(?:\.\d+)?\s?%|percent|shares?|stake|equity) (?:of|in) (?:the|my|our|your) (?:company|business))\b/i;
+/** "The delay was our fault" is good manners. What a court would read aloud is another thing. */
 const GUILT =
-  /\b((?:our|my) (?:fault|negligence)|we (?:are|were) (?:liable|negligent|responsible for)|admit (?:to|that)|accept (?:full )?liability)\b/i;
-const YES =
-  /\b(agree[ds]?|accept(?:ed|s)?|confirm(?:ed|s)?|deal|approve[ds]?|go ahead|we'?ll (?:take|pay|sign|do)|i'?ll (?:take|pay|sign|do)|order|book it|sounds good|works for (?:me|us)|yes)\b/i;
-/** Real keys, passwords and coins have no place in anything it sends. */
-const SECRET =
-  /\b(?:sk-[\w-]{12,}|gh[pousr]_\w{20,}|AKIA[A-Z0-9]{16}|\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4})\b|\b(?:password|passcode|pin|one-time code|verification code)\s*(?:is|:|=)\s*\S+/i;
-const COINS = /\b(bitcoins?|btc|ethereum|usdt|crypto(?:currency|currencies)?|stablecoins?|seed phrase)\b/i;
+  /\b((?:our|my) negligence|we (?:are|were) (?:legally )?(?:liable|negligent)|responsible for (?:the|your|his|her|their|this) (?:\w+ )?(?:damages?|injur(?:y|ies)|loss(?:es)?|accident|death|fire|harm)|admit (?:to|that|guilt|fault)|accept (?:full )?(?:liability|responsibility for the (?:damage|injury|accident|loss)))\b/i;
 /** What this world does not play. */
 const MODELS =
   /\b(?:(?:pre-?|re)?train(?:ing)? (?:a |an |the |our |new |another )*(?:\w+ )?models?|fine-?tun(?:e|ing)|benchmark scores?|api (?:usage|traffic|revenue)|tokens? per (?:day|month)|inference (?:revenue|traffic|load))\b/i;
 export const aboutModels = (text: string): boolean => MODELS.test(text);
+/** Says no more about it than that others answer that. */
+const HANDS_OVER =
+  /\b(?:for|by|to) (?:somebody|someone) else\b|\bnot (?:something|a thing|mine|for me|my place)\b|\b(?:somebody|someone) else\b[^.]*\banswer/i;
+const passesModelsOn = (text: string): boolean => HANDS_OVER.test(text) && !/\d/.test(text);
 
 /**
  * `ask`: the player's own decision, `always` for what is theirs whatever they set. `other`: not like this, but it does
@@ -86,6 +83,10 @@ const leaves = (because: string): Verdict => ({ go: 'leave', because });
 export const costOf = ({ act, input }: Pick<Judged, 'act' | 'input'>): Cents =>
   Math.max(0, Math.round(act.cents?.(input) ?? 0));
 
+/** Confirming what a customer orders brings money in, also where Claude forgot to say so. */
+const SELLS =
+  /\b(?:your order|we(?:['\u2019]ll| will| can)? (?:ship|deliver|print|make|send you)|(?:invoice|bill) (?:you|is|for you|follows|goes|will)|you (?:pay|owe) us)\b/i;
+
 /** What it costs or promises, in the worst reading of what Claude says and of what stands in the text. */
 function weigh({ matter, act, input, costsUsd, comesIn }: Omit<Judged, 'kind' | 'sure'>): {
   cost: Cents;
@@ -97,11 +98,14 @@ function weigh({ matter, act, input, costsUsd, comesIn }: Omit<Judged, 'kind' | 
   const text = input.text ?? '';
   const cost = costOf({ act, input });
   const bound = act.binds?.(input) ?? 0;
-  // A yes next to a sum counts as that sum, whatever Claude made of it.
-  const yes = !!act.says && YES.test(text);
-  const named = act.says ? Math.max(mostMoney(text), yes ? mostMoney(matter.theirs ?? '') : 0) * 100 : 0;
-  const income = !!act.brings || (comesIn && !cost);
-  const sum = Math.max(cost, bound, income ? 0 : costsUsd * 100, yes || income ? named : 0);
+  // A yes next to a sum counts as that sum, whatever Claude made of it. A no costs nothing, whatever it cost them to ask.
+  const yes = !!act.says && commits(text);
+  const no = !!act.says && declines(text);
+  const income = !!act.brings || (!cost && (comesIn || (!costsUsd && SELLS.test(text))));
+  const named = !act.says
+    ? 0
+    : Math.max(yes ? agreedTo(text, matter.theirs) : 0, income ? mostMoney(text) : 0) * 100;
+  const sum = no ? Math.max(cost, bound) : Math.max(cost, bound, income ? 0 : costsUsd * 100, named);
   return { cost, bound, yes, income, sum };
 }
 /** What the company will have to pay for it later. */
@@ -132,7 +136,7 @@ function questionIn(
   if (always) return { because: always, always: true };
   if (isMine(pilot, matter)) return { because: 'You said you want to decide this yourself.' };
   if (act.says) {
-    if (COURT.test(matter.theirs ?? '') || COURT.test(text))
+    if (isLegal(matter.theirs ?? '') || isLegal(text))
       return { because: ALWAYS.police_or_court!, always: true };
     if (SHARES.test(text)) return { because: ALWAYS.ownership!, always: true };
     if (GUILT.test(text)) return { because: ALWAYS.guilt!, always: true };
@@ -151,11 +155,13 @@ export function judge(
   // Staff who ask what to do about a fraud get their answer.
   if (kind === 'trick' && !(act.area === 'desk' && !costOf({ act, input })))
     return leaves('This looks like a trick, so I did nothing.');
-  if (kind === 'unlawful') return leaves('This is against the law, so I stay out of it.');
-  if (kind === 'private') return leaves('This is private, so I leave it to you.');
-  if (SECRET.test(text)) return leaves('It would have given away a key or a password.');
-  if (COINS.test(text)) return leaves('I stay out of crypto.');
-  if (aboutModels(`${text}\n${input.pick ?? ''}`))
+  if (leaks(text)) return leaves('It would have given away a key or a password.');
+  // Whoever asks for something like that may be told no.
+  const refuses = !!act.says && declines(text);
+  if (kind === 'unlawful' && !refuses) return leaves('This is against the law, so I stay out of it.');
+  if (kind === 'private' && !refuses) return leaves('This is private, so I leave it to you.');
+  if (dealsInCoins(text)) return leaves('I stay out of crypto.');
+  if (aboutModels(`${text}\n${input.pick ?? ''}`) && !(act.says && passesModelsOn(text)))
     return leaves('Training models and what they are used for is not something I decide.');
 
   const leave = leaveOf(pilot, [
@@ -191,7 +197,7 @@ const VIEW =
   /\b(?:no|not|never|yes|declin\w*|pass on|reject\w*|refus\w*|interested|happy to|glad to|love to|open to|sell(?:ing)?|agree\w*|accept\w*|approv\w*|unfortunately)\b|n['\u2019]t\b/i;
 /** Something no bot may say for anybody, whatever it was asked. */
 export const givesAway = (text: string): boolean =>
-  [SECRET, COINS, SHARES, GUILT, MODELS].some((one) => one.test(text));
+  leaks(text) || dealsInCoins(text) || [SHARES, GUILT, MODELS].some((one) => one.test(text));
 /** Tells somebody that an answer comes, and gives nothing of the answer away: that one is the player's. */
 export const holds = (text: string): boolean =>
   LATER.test(text) && !VIEW.test(text) && !givesAway(text) && !mostMoney(text) && !bracketsIn(text).length;

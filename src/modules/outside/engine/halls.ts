@@ -109,24 +109,45 @@ export function atTheRacks(place: Place): string {
 export function hallDeeds(place: Place): Ability[] {
   const site = hallAt(place);
   const centre = tryService('datacenter');
-  const orders = site ? toDo(site) : [];
-  if (!site || !centre || !orders.length || site.status === 'suspended') return [];
+  if (!site || !centre || site.status === 'suspended') return [];
+  const nodes = centre.nodes(site.id).filter(({ gone }) => !gone);
+  const orders = toDo(site);
   const hands = centre.crews(site.id).find(({ crew }) => crew === 'contractor');
   return [
-    {
-      id: 'start_repair',
-      what: `starts the repair of what is broken, because the player asked for it. text: "staff" when the people here do it${hands ? `, ${usd(hands.hourlyCents)} an hour plus parts` : ''}, or "player" when the player does it with their own hands.`,
-      run: ({ text = '' }) => {
-        const own = text.toLowerCase().includes('player');
-        const done = orders.map((order) => ({
-          title: order.title,
-          ...centre.dispatch(order.id, own ? 'self' : 'contractor')
-        }));
-        const begun = done.filter(({ ok }) => ok).map(({ title }) => title);
-        return begun.length
-          ? `${own ? playerName() : `The staff at ${site.name}`} started on the spot: ${begun.join('; ')}.`
-          : `${NOT_DONE}${done[0]?.message ?? 'there is nothing to repair'}`;
-      }
-    }
+    ...(nodes.length
+      ? [
+          {
+            id: 'switch_machine',
+            what: 'one of the player\'s own machines loses its power or gets it back, whoever pulls the cable or presses the button. text: "off", "on" or "cycle", then the name of the machine.',
+            run: ({ text = '' }) => {
+              const said = text.toLowerCase();
+              const node = nodes.find(({ name }) => said.includes(name.toLowerCase())) ?? nodes[0];
+              const action = /\bcycle\b/.test(said) ? 'cycle' : /\bon\b/.test(said) ? 'on' : 'off';
+              const done = centre.power(node.id, action, `Power cut by hand at ${site.name}`);
+              if (!done.ok) return `${NOT_DONE}${done.message ?? 'it does not answer'}`;
+              return `${node.name} ${action === 'off' ? 'has no power any more and went dark' : 'has power again and is booting, which takes a few minutes'}.`;
+            }
+          } satisfies Ability
+        ]
+      : []),
+    ...(orders.length
+      ? [
+          {
+            id: 'start_repair',
+            what: `starts the repair of what is broken, because the player asked for it. text: "staff" when the people here do it${hands ? `, ${usd(hands.hourlyCents)} an hour plus parts` : ''}, or "player" when the player does it with their own hands.`,
+            run: ({ text = '' }) => {
+              const own = text.toLowerCase().includes('player');
+              const done = orders.map((order) => ({
+                title: order.title,
+                ...centre.dispatch(order.id, own ? 'self' : 'contractor')
+              }));
+              const begun = done.filter(({ ok }) => ok).map(({ title }) => title);
+              return begun.length
+                ? `${own ? playerName() : `The staff at ${site.name}`} started on the spot: ${begun.join('; ')}.`
+                : `${NOT_DONE}${done[0]?.message ?? 'there is nothing to repair'}`;
+            }
+          } satisfies Ability
+        ]
+      : [])
   ];
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { ArrowUp, ExternalLink, Undo2 } from 'lucide-react';
+import { ArrowUp, ExternalLink, RotateCw, Undo2 } from 'lucide-react';
 import { openUrl } from '@/os/api';
 import { siteOf, useSite, versionsOf } from '@/world/sites';
 import { frontParts } from '@/world/console-sections';
@@ -49,12 +49,23 @@ const pieceText = (piece: FrontPiece): string =>
       ? `New page ${new URL(piece.url).pathname}`
       : `Changed ${piece.path === '/' ? 'the home page' : piece.path}`;
 
-function Said({ order, newest }: { order: FrontOrder; newest: boolean }): React.JSX.Element {
+function Said({
+  order,
+  newest,
+  onAgain
+}: {
+  order: FrontOrder;
+  newest: boolean;
+  /** Says the same once more. Not while something is being done. */
+  onAgain?: () => void;
+}): React.JSX.Element {
   const gone = order.state === 'undone';
   return (
     <Row className='items-start py-3!'>
       <span className='min-w-0 flex-1'>
-        <span className={cn('block text-[14px] leading-5', gone && QUIET)}>{order.words}</span>
+        <span className={cn('block text-[14px] leading-5 whitespace-pre-line', gone && QUIET)}>
+          {order.words}
+        </span>
         {order.pieces.map((piece) => (
           <span key={pieceText(piece)} className={cn('block text-[12.5px] leading-[18px]', QUIET)}>
             {piece.kind === 'page' && !gone ? (
@@ -82,7 +93,17 @@ function Said({ order, newest }: { order: FrontOrder; newest: boolean }): React.
         </Button>
       )}
       {gone && <Badge>Taken back</Badge>}
-      {order.state === 'failed' && <Badge tone='warn'>Not done</Badge>}
+      {order.state === 'asked' && <Badge tone='accent'>Asks you</Badge>}
+      {order.state === 'failed' && (
+        <span className='flex shrink-0 flex-col items-end gap-1.5'>
+          <Badge tone='warn'>Not done</Badge>
+          {onAgain && (
+            <Button icon={<RotateCw size={14} />} onClick={onAgain}>
+              Try again
+            </Button>
+          )}
+        </span>
+      )}
     </Row>
   );
 }
@@ -100,13 +121,16 @@ export function Front(): React.JSX.Element {
   const newest = orders.find(({ state }) => state === 'done');
   const changed = host ? versionsOf(host).some(({ live }) => live) : false;
   const parts = frontParts(firm.id);
-  const ideas = newest
-    ? ['No, bigger', 'Shorter, and calmer', 'Take that back']
-    : [
-        'Make the headline about safety',
-        'Change the main button to orange',
-        'Add a page about our programme for schools'
-      ];
+  const asked = orders[0]?.state === 'asked' ? orders[0] : undefined;
+  const ideas = asked
+    ? []
+    : newest
+      ? ['No, bigger', 'Shorter, and calmer', 'Take that back']
+      : [
+          'Make the headline about safety',
+          'Change the main button to orange',
+          'Add a page about our programme for schools'
+        ];
   const say = (): void => {
     if (!text.trim() || busy) return;
     void sayFront(firm.id, text);
@@ -124,6 +148,12 @@ export function Front(): React.JSX.Element {
         )
       }
     >
+      {asked && (
+        <p role='status' className='mb-2.5 text-[15px] leading-6 text-pretty'>
+          <span className={cn('block text-[12.5px] leading-5', QUIET)}>The web team asks</span>
+          {asked.note}
+        </p>
+      )}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -146,7 +176,11 @@ export function Front(): React.JSX.Element {
             say();
           }}
           placeholder={
-            newest ? 'What else? Or: no, bigger' : 'Make the headline about safety and the button orange'
+            asked
+              ? 'Your answer'
+              : newest
+                ? 'What else? Or: no, bigger'
+                : 'Make the headline about safety and the button orange'
           }
           className='min-h-12 flex-1 resize-none bg-transparent px-2 py-1.5 text-[16px] leading-6 outline-none placeholder:text-[#8b9099]'
         />
@@ -198,7 +232,12 @@ export function Front(): React.JSX.Element {
       {orders.length > 0 && (
         <Block title='What you said' flush className='mt-5'>
           {orders.slice(0, 20).map((order) => (
-            <Said key={order.id} order={order} newest={order.id === newest?.id} />
+            <Said
+              key={order.id}
+              order={order}
+              newest={order.id === newest?.id}
+              onAgain={busy ? undefined : () => void sayFront(firm.id, order.words)}
+            />
           ))}
         </Block>
       )}

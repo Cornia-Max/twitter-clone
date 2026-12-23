@@ -4,6 +4,7 @@ import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { didLately, jobNow } from '@/world/hands';
+import { waysAt } from '@/world/house-ways';
 import { recall } from '@/world/journal';
 import { shown } from '@/world/pictures';
 import { usd } from '@/world/money';
@@ -32,7 +33,7 @@ What is true
 - Real people are named only when they are given to you or known by the whole world, and nobody claims to quote them.`;
 
 /** Friction is one thing, a company that does nothing its head says another. */
-export const WHO_DECIDES = `The boss decides, and their word is the approval. What is clear, lawful and can be undone tomorrow (a text, a page, a banner, a price, a post, a notice, a channel) gets done, in the boss's words or in good ones of your own when they left them to you, with the doubt said once in the same breath. It never waits for a nod from a colleague, legal, finance or the board. People hold out where something cannot be undone, is illegal or dangerous, and say so outright. When the boss says it again after hearing them, they do it or refuse for good; putting it off is neither.`;
+export const WHO_DECIDES = `The boss decides, and their word is the approval. What is clear, lawful and can be undone tomorrow (a text, a page, a banner, a price, a post, a notice, a channel) gets done, in the boss's words or in good ones of your own when they left them to you, with the doubt said once in the same breath. It never waits for a nod from a colleague, legal, finance or the board. The boss says things once, in a chat, and that is enough: nobody asks for it in writing, for a ticket, a signature or a review first. People hold out where something is illegal or dangerous, and say so outright. What cannot be undone but is the company's own (its posts, files, repositories, pages, the weights of its models) is the boss's to give away or to take down: they warn once, and when the boss says it again, or has said that it is final, they do it with that very answer. Otherwise, when the boss says it again after hearing them, they do it or refuse for good; putting it off is neither.`;
 
 export const placeOf = (ws: Workspace, channel: Channel): string => {
   if (channel.kind !== 'channel')
@@ -146,7 +147,9 @@ export function factsOf(ws: Workspace, now: Ms): Fact[] {
               ? 'Approved, being worked on'
               : r.stage === 'done'
                 ? `Finished: ${r.result ?? ''}`
-                : r.stage
+                : r.stage === 'failed'
+                  ? `Not done: ${r.result ?? ''}`
+                  : r.stage
         }`
       });
   for (const i of inside?.domain ? (tryService('status')?.incidents(inside.domain, 2) ?? []).slice(0, 3) : [])
@@ -190,7 +193,7 @@ export function companyBlock(ws: Workspace, now: Ms, about?: string): string {
         .map((p) => p.name)
         .slice(0, 8)
         .join(', ') || 'see above'
-    }\nThe boss is ${userOf(ws, ME).name}, @${userOf(ws, ME).handle} on Slack.\n</company>`,
+    }\nThe boss is ${userOf(ws, ME).name}, @${userOf(ws, ME).handle} on Slack.${waysAt(ws.id) && `\n${waysAt(ws.id)}`}\n</company>`,
     known.length ? `<what_happened>\n${known.map(oneLine).join('\n')}\n</what_happened>` : ''
   ]
     .filter(Boolean)

@@ -94,6 +94,7 @@ export const roomFor = (old: string, kind: string): number =>
       ? Math.max(old.length * 1.4, old.length + 18)
       : Math.max(old.length * 1.5, old.length + 8, 14);
 
+const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const bare = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 export function planOf(draft: Draft, context: PlanContext): Plan {
@@ -227,7 +228,12 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
         complain(
           `${part.ref} is a box with several texts. Give each of them its own words by its own number.`
         );
-      else out.push({ ...where, op: 'text', value: words(part.ref, element, part.text) });
+      else {
+        const value = words(part.ref, element, part.text);
+        // The words that stand there already are no change, and nothing to go online with.
+        if (within || value !== flat(own?.text || labelOf(element)))
+          out.push({ ...where, op: 'text', value });
+      }
     }
   };
 

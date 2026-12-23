@@ -13,7 +13,7 @@ import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { activeSeat } from '@/world/seats';
-import { closeMonth, nextMonth, profitOf } from './books';
+import { closeMonth, comparable, nextMonth, profitOf } from './books';
 import { checkMoney } from './exit';
 import { decisionsLine, fillQueue, wantsCases } from './trust';
 import { applyEffects, EFFECTS, insideOf, later, personLine, shiftMood, writeToOwner } from './talk';
@@ -217,7 +217,7 @@ function outsider(
 
 /* -------------------------------------------------------- months -------------------------------------------------- */
 
-const REPORT = `You are the person who runs finance in a company and write the monthly report for its boss. The numbers are given; never use another one and never round one into something nicer.
+const REPORT = `You are the person who runs finance in a company and write the monthly report for its boss. The numbers are given; never use another one and never round one into something nicer. They are cut to a few digits for reading; the books behind them add up to the cent, so a small difference between them is no gap and not worth a word.
 body is Markdown: first what matters in one sentence, then two to four short paragraphs or a short list: what moved and why, what worries you, what you would do. You have an opinion, you know who caused what, and you say it in your own voice, carefully or not at all carefully, as you are. No greeting, no table: the numbers stand beside it.
 title: under nine words, says what the month was.`;
 
@@ -227,6 +227,8 @@ export const monthName = (m: Pick<MonthClose, 'from' | 'to'>): string =>
 
 export const monthLines = (m: MonthClose, before?: MonthClose): string =>
   [
+    m.to - m.from < 27 * DAY &&
+      `Only ${Math.max(1, Math.round((m.to - m.from) / DAY))} days, since the books begin on ${new Date(m.from).toDateString()}`,
     `Revenue ${money(m.revenueCents)}${before ? ` (before: ${money(before.revenueCents)})` : ''}`,
     `Cost of serving customers ${money(m.variableCents)}, payroll ${money(m.payrollCents)}, everything else ${money(m.otherCents)}`,
     `Result ${money(profitOf(m))}${before ? ` (before: ${money(profitOf(before))})` : ''}`,
@@ -251,7 +253,8 @@ async function month(firmId: Id, from: Ms, to: Ms): Promise<void | { retryIn: Ms
   // Old months nobody explained in time stay without a report: only the numbers count then.
   if (clock.now() - to > 70 * DAY) return;
   if (!brainAvailable('react')) return { retryIn: 2 * HOUR };
-  const before = firm.months.filter((m) => m.to <= from).at(-1);
+  const last = firm.months.filter((m) => m.to <= from).at(-1);
+  const before = last && comparable(last, closed) ? last : undefined;
   const causes = firm.effects
     .filter((e) => e.at >= from - 20 * DAY && e.at < to)
     .map((e) => `${new Date(e.at).toLocaleDateString('en-US')}: ${e.why} (${e.on})`);

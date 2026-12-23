@@ -30,6 +30,8 @@ export interface Power extends Ability {
    * `agency` module in their own voice.
    */
   announces?: boolean;
+  /** `run` has written it into the journal and the news itself. What it returns is only for whoever wanted it done. */
+  recorded?: boolean;
   /** Powers that make no sense beside this one: they are left out while it is offered. */
   rulesOut?: string[];
   /** Does it. Returns one factual sentence about the result, or '' when it is recorded elsewhere. */

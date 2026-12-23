@@ -46,11 +46,15 @@ What a newsroom has under "in_work" is being written at this moment. Another eve
 For anything but skip give the angle: one sentence saying what the story is really about for these readers and what is odd or unanswered. The angle uses only facts given here.
 For ask_first also write the reporter's mail to the player: a plain subject, then two to five sentences in which the reporter, who is not the player, speaks to the player with one to three concrete questions that the facts leave open. Say what you know and what the story is about. No flattery, no "I hope this finds you well", no signature and no deadline: both are added. hours: how long the player gets, 3 to 30, short when others will have it soon.
 slip: newsrooms work fast. Now and then, in about one story of six, a reporter misreads one detail that others can check: a figure in the wrong unit, two dates swapped, a plan taken for a done thing, a part taken for the whole. Then stands is the passage of the event it is about, copied letter for letter and as short as possible, and read is what the reporter's notes say in its place, so that the sentence still reads well. Never an accusation, a crime, a private matter or a quotation. Normally both are empty.
+An event marked settled is known to be so: it needs no further source, nobody treats it as a rumour or an unproven claim, and what it lacks in detail is no reason to skip it. A large one is a story for every newsroom that can say what it means for its own readers, also when politics is not its field.
 Two newsrooms must not take the same angle. Do not make up facts, sources or documents.
-big: for the events listed under <big>, name the real news organisations that would really send somebody, none to two, whose field and country it is, each with its own angle. Otherwise empty.`;
+big: for the events listed under <big>, name the real news organisations that would really send somebody, none to two, whose field and country it is, each with its own angle; for one marked settled at least one. Otherwise empty.`;
+
+/** What the player has made true, and nobody has to find out any more. */
+const isTrue = ({ tags }: Headline): boolean => tags.includes('story');
 
 const line = (event: Headline): string =>
-  `${oneLine(event.title)} ${oneLine(event.facts)}${event.url ? ` (${event.url})` : ''} [${event.kind}, ${event.about === 'player' ? 'about the player' : 'about others'}, weight ${event.importance.toFixed(2)}, ${inHomeTime(event.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}]`;
+  `${oneLine(event.title)} ${oneLine(event.facts)}${event.url ? ` (${event.url})` : ''} [${event.kind}, ${event.about === 'player' ? 'about the player' : 'about others'}, weight ${event.importance.toFixed(2)}${isTrue(event) ? ', settled' : ''}, ${inHomeTime(event.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}]`;
 
 /** What a newsroom ran lately, for follow-ups. */
 export const ranLately = (outlet: string, now: Ms, days = 45): { id: Id; title: string; at: Ms }[] =>
@@ -320,7 +324,11 @@ function hear(email: Email): void {
 /** From this weight on a real news organisation would cover it as well. */
 export const REAL_PRESS = 0.6;
 
-const isBig = ({ importance, about }: Headline): boolean => importance >= REAL_PRESS && about === 'player';
+/** What everybody knows is so is in the papers, whoever it is about. No house that exists reports a war that is none. */
+const isBig = (event: Headline): boolean =>
+  isTrue(event)
+    ? event.importance >= 0.42 && !event.title.startsWith('SIMULATED')
+    : event.importance >= REAL_PRESS && event.about === 'player';
 
 /** Facts about the player that belong into nearly every story and are public. */
 export function background(): string {

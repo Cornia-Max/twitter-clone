@@ -6,7 +6,8 @@ import { headlines } from '@/world/headlines';
 import { holdings } from '@/world/holdings';
 import { liveModels, race } from '../race/state';
 import { startLaunches, withoutTests } from './launch';
-import { moveLaunch, plannedOf, sayLineup, startLineup, table, talkOf, theirWords } from './lineup';
+import { moveLaunch, plannedOf, sayLineup, table, talkOf, theirWords } from './lineup';
+import { startLeaks } from './leak';
 import { inside } from './state';
 import { handOver, meetUsers, needsDay, people, treat, userById, usersOf } from './users';
 import type { InternalModel } from './state';
@@ -74,7 +75,7 @@ describe('the head of a lab', () => {
       ];
     });
     inside.set((s) => void (s.models[ID] = model(now)));
-    stop = [startLaunches(), startLineup()];
+    stop = [startLaunches(), startLeaks()];
   });
   afterEach(() => {
     for (const end of stop) end();

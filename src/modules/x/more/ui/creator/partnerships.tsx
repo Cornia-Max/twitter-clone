@@ -1,22 +1,26 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { clock } from '@/kernel/clock';
+import { DAY, MINUTE, useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { openApp } from '@/os/api';
-import { compact, RelativeTime, shortDate } from '@/ui/format';
+import { timeOfDay, compact, RelativeTime, shortDate } from '@/ui/format';
 import { SimMark } from '@/ui/sim-mark';
+import { getActor } from '@/world/actors';
 import { useAgreements } from '@/world/agreements';
 import { partners as talks } from '@/world/partners';
 import { usd } from '@/world/money';
 import {
   accountById,
+  findAccount,
   conversationId,
   findOnX,
-  startConversation,
+  meet,
   storedPost,
+  useConversation,
   useMe,
   useSuggestions
 } from '../../../engine';
-import { AvatarImage, Icon, NameBadges, to, useActions, useNav, XButton } from '../../../ui';
+import { AvatarImage, Field, Icon, NameBadges, to, useActions, useNav, XButton } from '../../../ui';
 import {
   partners,
   postDeals,
@@ -26,8 +30,10 @@ import {
   useApproaches
 } from '../../engine/partners';
 import { Card, CheckRow } from '../parts';
+import type { BrandGift } from '@/contracts/brands';
 import type { StoredAccount } from '../../../engine';
 import type { Agreement } from '@/contracts/agreements';
+import type { Talk } from '@/world/partners';
 import type { Approach, PostDeal } from '../../engine/partners';
 
 const DUTY: Record<string, string> = { open: 'To do', met: 'Done', missed: 'Missed', waived: 'Waived' };
@@ -36,7 +42,18 @@ const DUTY: Record<string, string> = { open: 'To do', met: 'Done', missed: 'Miss
 export function Partnerships(): React.JSX.Element | null {
   const { navigate } = useNav();
   const me = useMe();
-  const approaches = useApproaches();
+  const now = useNow(MINUTE / 2);
+  // What is still on its way to the player has not been made yet.
+  const approaches = useApproaches().filter(({ at }) => at <= now);
+  const gifts = (me && tryService('brands')?.gifts(me.id)) || [];
+  const asked = talks.use((s) =>
+    Object.values(s.byId)
+      .filter(
+        ({ by, channel, companyId }) =>
+          by === 'player' && channel === 'x_dm' && !!companyId === !!me?.companyId
+      )
+      .sort((a, b) => b.openedAt - a.openedAt)
+  );
   const agreements = useAgreements();
   const open = partners.use((s) => !s.closed[me?.id ?? '']);
   const over = talks.use((s) =>
@@ -76,6 +93,10 @@ export function Partnerships(): React.JSX.Element | null {
         {approaches.map((approach, i) => {
           const { id, brandId, name, via, wants, gives, at } = approach;
           const account = accountById(brandId);
+          const gift = gifts.find((one) => !one.amends && one.at === at);
+          const closed = gift
+            ? !!gift.sentAt || gift.until < now
+            : isClosed(approach, agreements, over[i], now);
           return (
             <div key={id} className='flex gap-3 border-b border-(--x-line) py-3'>
               <AvatarImage account={account} size={40} />
@@ -88,9 +109,11 @@ export function Partnerships(): React.JSX.Element | null {
                     · <RelativeTime at={at} />
                   </span>
                 </p>
-                {gives && <p className='font-bold'>{gives}</p>}
-                <p className='text-(--x-dim)'>{wants}</p>
-                <p className='text-[13px] text-(--x-dim)'>{statusOf(approach, agreements, over[i])}</p>
+                {gives && <p className='font-bold'>{sumOf(approach, agreements)}</p>}
+                {!gift?.sentAt && <p className='text-(--x-dim)'>{wants}</p>}
+                <p className='text-[13px] text-(--x-dim)'>
+                  {gift ? whereIs(gift, now) : statusOf(approach, agreements, over[i], now)}
+                </p>
               </div>
               <XButton
                 size='sm'
@@ -101,7 +124,7 @@ export function Partnerships(): React.JSX.Element | null {
                     : account && navigate(to.conversation(conversationId(me.id, account.id)))
                 }
               >
-                {via === 'email' ? 'Open mail' : 'Answer'}
+                {via === 'email' ? 'Open mail' : closed ? 'Open chat' : 'Answer'}
               </XButton>
             </div>
           );
@@ -113,11 +136,38 @@ export function Partnerships(): React.JSX.Element | null {
         )}
       </section>
 
+      {gifts.some(({ amends, sentAt }) => amends && sentAt) && (
+        <section>
+          <h3 className='mb-1 text-[17px] font-bold'>Sent to put things right</h3>
+          {gifts
+            .filter(({ amends, sentAt }) => amends && sentAt)
+            .map((gift) => (
+              <div key={`${gift.handle}:${gift.at}`} className='border-b border-(--x-line) py-3'>
+                <p className='flex items-center gap-1'>
+                  <b className='truncate'>{gift.name}</b>
+                  <SimMark provenance='simulated' />
+                </p>
+                <p>{gift.sent ?? gift.what}</p>
+                <p className='text-[13px] text-(--x-dim)'>{whereIs(gift, now)}</p>
+              </div>
+            ))}
+        </section>
+      )}
+
+      {asked.length > 0 && (
+        <section>
+          <h3 className='mb-1 text-[17px] font-bold'>What you proposed</h3>
+          {asked.map((talk) => (
+            <Asked key={talk.actorId} talk={talk} myAccount={me.id} agreements={agreements} />
+          ))}
+        </section>
+      )}
+
       <Pitch />
       <Card className='px-0! py-1!'>
         <CheckRow
           title='Open to brand deals'
-          text='When this is off, brands don’t write to you.'
+          text='When this is off, nobody sends you offers or presents. Support still answers when something you bought is broken.'
           checked={open}
           onChange={(on) => setOffersOpen(on)}
         />
@@ -130,19 +180,115 @@ export function Partnerships(): React.JSX.Element | null {
   );
 }
 
-/** Where an offer stands, from the contract and the talk itself. */
-function statusOf({ actorId, at, until }: Approach, agreements: Agreement[], over = ''): string {
-  const paper = agreements
-    .filter((one) => one.counterpartyId === actorId && one.offeredAt >= at)
+/** The newest contract with somebody since they started to talk about it. */
+const paperOf = (actorId: string, since: number, agreements: Agreement[]): Agreement | undefined =>
+  agreements
+    .filter((one) => one.counterpartyId === actorId && one.offeredAt >= since)
     .sort((a, b) => b.offeredAt - a.offeredAt)[0];
-  if (paper?.status === 'offered') return 'Contract waits for your signature';
-  if (paper?.status === 'signed') return 'Signed';
-  if (paper?.status === 'completed') return 'Done and paid';
-  if (paper) return 'Contract ended';
+
+const payOf = (paper: Agreement | undefined): string => {
+  const pay = paper?.obligations.find(
+    ({ by, check }) => by === 'counterparty' && check?.kind === 'payment'
+  )?.check;
+  return pay?.kind === 'payment' ? usd(pay.amountCents) : '';
+};
+
+const agreedOn = (paper: Agreement): string => (payOf(paper) ? ` for ${payOf(paper)}` : '');
+
+/** What stands in the contract; until there is one, the talk may be further than the sum they opened with. */
+function sumOf({ actorId, at, gives = '' }: Approach, agreements: Agreement[]): string {
+  const agreed = payOf(paperOf(actorId, at, agreements));
+  return agreed || (/^\$[\d,.]+$/.test(gives) ? `${gives} to begin with` : gives);
+}
+
+function paperStatus(paper: Agreement): string {
+  if (paper.status === 'offered') return `Contract${agreedOn(paper)} waits for your signature`;
+  if (paper.status === 'signed') return `Signed${agreedOn(paper)}`;
+  if (paper.status === 'completed') return `Done${agreedOn(paper)}`;
+  return 'Contract ended';
+}
+
+/** Where an offer stands, from the contract and the talk itself. */
+function statusOf(
+  { actorId, at, until }: Approach,
+  agreements: Agreement[],
+  over: string | undefined,
+  now: number
+): string {
+  const paper = paperOf(actorId, at, agreements);
+  if (paper) return paperStatus(paper);
   if (over === 'player') return 'You said no';
   if (over) return 'They took it back';
   if (until === undefined) return 'Open';
-  return until < clock.now() ? 'Ran out' : `Open until ${shortDate(until)}`;
+  return until < now ? 'Ran out' : `Open until ${shortDate(until)}`;
+}
+const isClosed = (
+  { actorId, at, until }: Approach,
+  agreements: Agreement[],
+  over: string | undefined,
+  now: number
+): boolean => !!over || !!paperOf(actorId, at, agreements) || (until !== undefined && until < now);
+
+/** Something free: promised, on its way, or there. */
+function whereIs({ sentAt, arrivesAt = 0, arrivedAt, until, waitsAt }: BrandGift, now: number): string {
+  if (waitsAt) return `Reserved for you. Sign in to ${waitsAt} and it is on your balance.`;
+  if (arrivedAt) return `Arrived ${shortDate(arrivedAt)}`;
+  if (sentAt)
+    return arrivesAt - now < DAY / 2
+      ? `On its way, there about ${timeOfDay(arrivesAt)}`
+      : `On its way, there about ${shortDate(arrivesAt)}`;
+  return until < now ? 'Ran out' : `Waits for your answer until ${shortDate(until)}`;
+}
+
+/** A proposal of the player's own, also one that nobody ever answered. */
+function Asked({
+  talk,
+  myAccount,
+  agreements
+}: {
+  talk: Talk;
+  myAccount: string;
+  agreements: Agreement[];
+}): React.JSX.Element | null {
+  const { navigate } = useNav();
+  const actor = getActor(talk.actorId);
+  const account = findAccount(actor?.handles.x ?? '');
+  const id = conversationId(myAccount, account?.id ?? '');
+  const { messages } = useConversation(id);
+  if (!account) return null;
+  const paper = paperOf(talk.actorId, talk.openedAt, agreements);
+  const since = messages.filter(({ at }) => at >= talk.openedAt);
+  const answered = since.some(({ fromId }) => fromId === account.id);
+  const status = paper
+    ? paperStatus(paper)
+    : talk.over
+      ? talk.over.by === 'player'
+        ? 'You let it go'
+        : 'They said no'
+      : answered
+        ? 'They answered'
+        : since.some(({ seenAt }) => seenAt)
+          ? 'Read, no answer yet'
+          : 'Sent, not read yet';
+  return (
+    <div className='flex gap-3 border-b border-(--x-line) py-3'>
+      <AvatarImage account={account} size={40} />
+      <div className='min-w-0 flex-1'>
+        <p className='flex items-center gap-1'>
+          <b className='truncate'>{account.name}</b>
+          <NameBadges account={account} />
+          <span className='shrink-0 text-(--x-dim)'>
+            · <RelativeTime at={talk.openedAt} />
+          </span>
+        </p>
+        <p className='line-clamp-2 text-(--x-dim)'>{talk.idea}</p>
+        <p className='text-[13px] text-(--x-dim)'>{status}</p>
+      </div>
+      <XButton size='sm' look='outline' onClick={() => navigate(to.conversation(id))}>
+        Open chat
+      </XButton>
+    </div>
+  );
 }
 
 function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Element {
@@ -155,7 +301,10 @@ function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Elem
   const mentions = duty.check?.kind === 'x_post' ? duty.check.mentions : [];
   const postId = duty.evidence?.startsWith('post:') ? duty.evidence.slice(5) : undefined;
   const post = storedPost(postId);
-  const late = duty.status === 'open' && !!duty.dueAt && duty.dueAt < clock.now();
+  const now = useNow(MINUTE);
+  const late = duty.status === 'open' && !!duty.dueAt && duty.dueAt < now;
+  // After the reminder there is still time to put it right.
+  const lastDay = duty.status === 'missed' && duty.cureBy && duty.cureBy > now ? duty.cureBy : undefined;
   return (
     <Card>
       <div className='flex items-start justify-between gap-2'>
@@ -178,7 +327,9 @@ function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Elem
       </div>
       <p className='mt-1'>{duty.text}</p>
       <p className='mt-1 text-[13px] text-(--x-dim)'>
-        {duty.dueAt && `Due ${shortDate(duty.dueAt)} · `}
+        {lastDay
+          ? `Overdue, still possible until ${shortDate(lastDay)} · `
+          : duty.dueAt && `Due ${shortDate(duty.dueAt)} · `}
         {pay?.check?.kind === 'payment'
           ? `${usd(pay.check.amountCents)} ${pay.status === 'met' ? 'paid' : pay.status === 'missed' ? 'overdue' : 'after it’s online'}`
           : 'No payment agreed'}
@@ -188,7 +339,7 @@ function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Elem
         <XButton size='sm' look='outline' onClick={() => openApp('docusign', `/agreements/${agreement.id}`)}>
           {agreement.status === 'offered' ? 'Read and sign' : 'Open contract'}
         </XButton>
-        {agreement.status === 'signed' && duty.status === 'open' && (
+        {agreement.status === 'signed' && (duty.status === 'open' || lastDay) && (
           <XButton
             size='sm'
             onClick={() => navigate(to.compose({ text: mentions[0] ? `${mentions[0]} ` : '' }))}
@@ -210,58 +361,117 @@ function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Elem
   );
 }
 
-/** Asking a company first. What comes of it is up to them. */
+/** Asking a company first, in the player's own words. What comes of it is up to them. */
 function Pitch(): React.JSX.Element {
   const { navigate } = useNav();
   const { toast } = useActions();
   const me = useMe();
   const [query, setQuery] = useState('');
+  const [company, setCompany] = useState<StoredAccount | null>(null);
+  const [idea, setIdea] = useState('');
+  const [price, setPrice] = useState('');
+  const [until, setUntil] = useState('');
+  const [sending, setSending] = useState(false);
   const { accounts } = useSuggestions(query);
-  const go = (account: StoredAccount): void => {
-    if (!me) return;
-    startConversation(me.id, account.id);
-    const text = `Hi! I’m ${me.name}, I post as @${me.handle}. I’d like a paid partnership: a post about ${account.name}. My usual post is seen ${compact(postWorth(me.id).views)} times. Interested?`;
-    navigate(`${to.message(account.handle)}&text=${encodeURIComponent(text)}`);
+  const pick = (account: StoredAccount): void => {
+    if (!meet(account)?.simulatable) return toast('X can’t send offers to this account.');
+    setCompany(account);
+    setQuery('');
+  };
+  const send = async (): Promise<void> => {
+    const desk = tryService('deals')?.partners;
+    const actor = company && meet(company);
+    if (!me || !desk || !actor || !company) return;
+    setSending(true);
+    const text = [
+      idea.trim(),
+      price.trim() && `My price: ${price.trim()}.`,
+      until && `My offer stands until ${dayOf(until)}.`
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const sent = await desk.propose({
+      actorId: actor.id,
+      way: 'x',
+      text,
+      ...(me.companyId && { companyId: me.companyId })
+    });
+    setSending(false);
+    if (!sent.ok) return toast(sent.message ?? 'It could not be sent.');
+    setCompany(null);
+    setIdea('');
+    setPrice('');
+    setUntil('');
+    navigate(to.conversation(conversationId(me.id, company.id)));
   };
   return (
     <Card>
       <h3 className='font-bold'>Offer a deal</h3>
       <p className='mb-3 text-(--x-dim)'>
-        Pick a company, say in your own words what you want to do together. They decide what they answer.
+        Pick a company and say in your own words what you want to do together. They decide what they answer.
       </p>
-      <form
-        className='flex h-10 items-center gap-2 rounded-full border border-(--x-line-strong) px-4 focus-within:border-(--x-accent)'
-        onSubmit={(event) => {
-          event.preventDefault();
-          const handle = query.trim().replace(/^@/, '');
-          if (/^\w{2,15}$/.test(handle))
-            void findOnX(handle).then(({ account, why }) => (account ? go(account) : toast(why)));
-        }}
-      >
-        <Icon name='search' size={17} className='text-(--x-dim)' />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder='Company or @username'
-          aria-label='Company or username'
-          className='min-w-0 flex-1 bg-transparent outline-none placeholder:text-(--x-dim)'
-        />
-      </form>
-      {query.trim() &&
-        accounts.slice(0, 5).map((account) => (
-          <button
-            key={account.id}
-            type='button'
-            onClick={() => go(account)}
-            className='mt-1 flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-(--x-hover)'
-          >
-            <AvatarImage account={account} size={32} />
-            <span className='flex min-w-0 items-center gap-0.5 font-bold'>
-              <span className='truncate'>{account.name}</span> <NameBadges account={account} size={16} />
+      {company ? (
+        <div className='flex flex-col gap-3'>
+          <div className='flex items-center gap-3'>
+            <AvatarImage account={company} size={40} />
+            <span className='flex min-w-0 flex-1 flex-col'>
+              <span className='flex items-center gap-0.5 font-bold'>
+                <span className='truncate'>{company.name}</span> <NameBadges account={company} size={16} />
+              </span>
+              <span className='truncate text-(--x-dim)'>@{company.handle}</span>
             </span>
-            <span className='truncate text-(--x-dim)'>@{account.handle}</span>
-          </button>
-        ))}
+            <XButton size='sm' look='outline' onClick={() => setCompany(null)}>
+              Change
+            </XButton>
+          </div>
+          <Field label='What you want to do together' value={idea} onText={setIdea} rows={4} counter={800} />
+          <Field label='What you ask for, or pay (optional)' value={price} onText={setPrice} counter={80} />
+          <Field label='Until when it stands (optional)' type='date' value={until} onText={setUntil} />
+          <XButton disabled={idea.trim().length < 12 || sending} onClick={() => void send()}>
+            {sending ? 'Sending' : 'Send offer'}
+          </XButton>
+        </div>
+      ) : (
+        <>
+          <form
+            className='flex h-10 items-center gap-2 rounded-full border border-(--x-line-strong) px-4 focus-within:border-(--x-accent)'
+            onSubmit={(event) => {
+              event.preventDefault();
+              const handle = query.trim().replace(/^@/, '');
+              if (/^\w{2,15}$/.test(handle))
+                void findOnX(handle).then(({ account, why }) => (account ? pick(account) : toast(why)));
+            }}
+          >
+            <Icon name='search' size={17} className='text-(--x-dim)' />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder='Company or @username'
+              aria-label='Company or username'
+              className='min-w-0 flex-1 bg-transparent outline-none placeholder:text-(--x-dim)'
+            />
+          </form>
+          {query.trim() &&
+            accounts.slice(0, 5).map((account) => (
+              <button
+                key={account.id}
+                type='button'
+                onClick={() => pick(account)}
+                className='mt-1 flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-(--x-hover)'
+              >
+                <AvatarImage account={account} size={32} />
+                <span className='flex min-w-0 items-center gap-0.5 font-bold'>
+                  <span className='truncate'>{account.name}</span> <NameBadges account={account} size={16} />
+                </span>
+                <span className='truncate text-(--x-dim)'>@{account.handle}</span>
+              </button>
+            ))}
+        </>
+      )}
     </Card>
   );
 }
+
+/** "2026-12-31" as people write it, without the time zone moving it by a day. */
+const dayOf = (date: string): string =>
+  new Date(`${date}T12:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });

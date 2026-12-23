@@ -5,7 +5,8 @@ import { grantPowers } from '@/world/powers';
 import { contractAbility } from './ability';
 import { startAutopilotContracts } from './autopilot';
 import { startClaims } from './claims';
-import { redeemGrants } from './deliver';
+import { startAdverts } from './advert';
+import { creditsWaitAt, grantCredits, redeemGrants } from './deliver';
 import { onDraft } from './draft';
 import { startEnvelopes } from './envelopes';
 import { openNvidia } from './nvidia';
@@ -29,7 +30,7 @@ const brief = (): string | null => {
 };
 
 export function startDeals(): Unsubscribe[] {
-  provide('deals', { contractAbility, partners });
+  provide('deals', { contractAbility, partners, grantCredits, creditsWaitAt });
   contributeBrief('deals', brief);
   redeemGrants();
   return [
@@ -42,6 +43,7 @@ export function startDeals(): Unsubscribe[] {
     ...startClaims(),
     ...startPerforming(),
     ...startWatching(),
+    ...startAdverts(),
     ...startOutgoing()
   ];
 }

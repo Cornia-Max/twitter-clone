@@ -4,6 +4,7 @@ import { oneLine, quoted } from '@/brain/quote';
 import { addSource, arrived } from '@/world/autopilot';
 import { inHomeTime } from '@/world/brief';
 import { companies } from '@/world/company';
+import { getActor } from '@/world/actors';
 import { usd } from '@/world/money';
 import {
   acceptDispute,
@@ -14,7 +15,10 @@ import {
   saveEvidence,
   submitEvidence
 } from './disputes';
+import { createCustomer, customerByEmail } from './customers';
+import { createInvoice, finalizeInvoice } from './invoices';
 import { refundable, refundPayment } from './payments';
+import { deliverInvoice } from './recipients';
 import { flows, getMerchant, paymentOf } from './state';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 import type { Act, Matter } from '@/world/autopilot';
@@ -65,6 +69,50 @@ function refund(matter: Matter): Act[] {
         const result = refundPayment(payment.id, cents, 'requested_by_customer');
         if (!result.ok) throw new Error(result.message);
         return { cents, app: 'stripe', path: `/payments/${payment.id}` };
+      }
+    }
+  ];
+}
+
+const canInvoice = (companyId: string): boolean =>
+  isOurs(companyId) && getMerchant()?.status === 'active' && !getMerchant()?.hold?.charges;
+
+/** An invoice for whoever has ordered something. They read it and decide themselves whether they pay it. */
+function invoice({ actorId, address }: Matter): Act[] {
+  const person = getActor(actorId ?? '');
+  const email = address?.includes('@') ? address : person?.handles.email;
+  if (!person?.simulatable || !email) return [];
+  return [
+    {
+      id: 'invoice',
+      area: 'customers',
+      wait: 60_000,
+      what: `writes an invoice to ${person.name} and sends it: "usd" is the whole sum that was agreed, "text" is what it is for, in one line, as it stands on the invoice. Only for what they have ordered at a price they said yes to, and only once.`,
+      run: ({ cents, text }, on) => {
+        if (!cents || cents < 50) throw new Error('No sum was agreed.');
+        if (!text?.trim()) throw new Error('It was not clear what for.');
+        const known = customerByEmail(email, true);
+        const twin =
+          known &&
+          Object.values(flows.get().invoices).find(
+            (i) =>
+              i.customerId === known.id &&
+              i.status === 'open' &&
+              clock.now() - i.createdAt < 7 * DAY &&
+              i.lines.reduce((sum, l) => sum + l.quantity * l.unitCents, 0) === cents
+          );
+        if (twin)
+          return { app: 'stripe', path: `/invoices/${twin.id}`, text: 'They have this invoice already.' };
+        if (!on()) throw new Error('Called off.');
+        const customer = known ?? createCustomer(true, { email, name: person.name, actorId: person.id });
+        const { id } = createInvoice(true, {
+          customerId: customer.id,
+          lines: [{ description: text.trim().slice(0, 140), quantity: 1, unitCents: cents }]
+        });
+        const sent = finalizeInvoice(id);
+        if (!sent) throw new Error('Stripe did not take the invoice.');
+        deliverInvoice(id);
+        return { app: 'stripe', path: `/invoices/${id}`, text: `Invoice ${sent.number} over ${usd(cents)}.` };
       }
     }
   ];
@@ -125,17 +173,23 @@ export const startAutopilotSales = (): Unsubscribe[] => [
             .map(dispute)
         : [],
     facts: ({ companyId }) => {
-      if (!isOurs(companyId)) return [];
+      const invoices = canInvoice(companyId)
+        ? 'Invoices: you can write and send one with Stripe, for a price they have agreed to.'
+        : 'Invoices: you cannot write any, so you never promise one.';
+      if (!isOurs(companyId)) return [invoices];
       const since = clock.now() - 30 * DAY;
       const sold = flows.get().payments.filter((p) => p.live && p.status === 'succeeded' && p.at >= since);
-      if (!sold.length) return [];
+      if (!sold.length) return [invoices];
       const what = [...new Set(sold.map(({ description }) => description).filter(Boolean))].slice(0, 8);
       return [
+        invoices,
         `Sold in the last 30 days: ${sold.length} payments, ${usd(sold.reduce((sum, p) => sum + p.amountCents - p.refundedCents, 0))}. What was bought: ${what.join('; ')}`
       ];
     },
     more: (matter, { companyId }) =>
-      matter.id.startsWith('talk:') && isOurs(companyId) ? refund(matter) : []
+      /^(?:talk|call):/.test(matter.id) && !matter.id.startsWith('call:missed:') && isOurs(companyId)
+        ? [...refund(matter), ...(canInvoice(companyId) ? invoice(matter) : [])]
+        : []
   }),
   bus.on('stripe.dispute', () => arrived())
 ];

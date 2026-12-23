@@ -9,7 +9,7 @@ import { BarChart } from '@/ui/charts';
 import { fullDate, shortDate } from '@/ui/format';
 import { Markdown } from '@/ui/markdown';
 import { PayWith } from '@/ui/pay-with';
-import { accountsOf, cashOf, periodOf, profitOf, startOfMonth } from '../../engine/books';
+import { accountsOf, cashOf, periodOf, profitOf, startOfMonth, comparable } from '../../engine/books';
 import { monthName } from '../../engine/life';
 import { dividendPreview, payIn, payOut, setBudget } from '../../engine/money';
 import { payYourself } from '../../engine/seat';
@@ -23,6 +23,7 @@ import {
   Empty,
   Field,
   LINE,
+  MARKS,
   Modal,
   Page,
   QUIET,
@@ -317,7 +318,8 @@ export function Finance(): React.JSX.Element {
   const closed = firm.months;
   const month = closed.find((m) => String(m.to) === rest[0]);
   if (month) {
-    const before = closed[closed.indexOf(month) - 1];
+    const last = closed[closed.indexOf(month) - 1];
+    const before = last && comparable(last, month) ? last : undefined;
     return (
       <Page
         parent={{ label: 'Finance', path: '/finance' }}
@@ -377,7 +379,7 @@ export function Finance(): React.JSX.Element {
             <CashChart days={180} />
           </Block>
           {closed.length > 1 && (
-            <Block title='Revenue and costs by month'>
+            <Block title='Revenue and costs by month' className={MARKS}>
               <BarChart
                 label='Revenue and costs by month'
                 height={200}
@@ -385,7 +387,7 @@ export function Finance(): React.JSX.Element {
                 series={[
                   {
                     name: 'Revenue',
-                    color: 'var(--ac)',
+                    color: 'var(--mark)',
                     points: closed
                       .slice(-12)
                       .map((m) => ({ x: monthName(m).split(' ')[0].slice(0, 3), y: m.revenueCents / 100 }))

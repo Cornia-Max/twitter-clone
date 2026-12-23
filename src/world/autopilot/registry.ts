@@ -61,6 +61,10 @@ export async function matters(pilot: Pilot, only?: Id): Promise<Matter[]> {
 export const matterOf = async (pilot: Pilot, id: Id): Promise<Matter | undefined> =>
   (await matters(pilot, id))[0];
 
+/** What other apps can do for whoever this is about: a refund, an invoice. */
+export const actsBeside = (pilot: Pilot, matter: Matter): Act[] =>
+  [...sources.values()].flatMap((source) => source.more?.(matter, pilot) ?? []);
+
 export const factsFrom = (pilot: Pilot): string[] =>
   [...sources.values()].flatMap((source) => source.facts?.(pilot) ?? []);
 

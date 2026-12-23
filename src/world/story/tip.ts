@@ -10,14 +10,14 @@ import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '../actors';
 import { deliverEmail, mail } from '../comms';
 import { publishHeadline } from '../headlines';
-import { orgOf } from '../orgs';
-import { filesOfThread } from './thread';
 import { playerName } from '../player';
 import { grantPowers } from '../powers';
+import { isPress } from '../press-house';
 import { cameOut } from './after';
-import { whatAFileIsWorth, storyIn } from './check';
+import { provenBy, storyIn, whatAFileIsWorth } from './check';
 import { GRAVE, plainlyNot } from './limits';
 import { editStory, stories, storyOf } from './state';
+import { filesOfThread } from './thread';
 import type { Actor } from '@/contracts/actors';
 import type { Email } from '@/contracts/comms';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -35,18 +35,8 @@ declare module '@/kernel/scheduler' {
  * those it accuses. Whether there is anything to find is decided by what is true in this world, never by Claude.
  */
 
-const PRESS = /\b(reporter|journalist|editor|correspondent|columnist|newsroom)\b/i;
-
-/** Where somebody writes for. */
-const houseOf = (actor: Actor): string | undefined =>
-  orgOf(actor)?.sector === 'media'
-    ? actor.name
-    : PRESS.test(`${actor.occupation ?? ''} ${actor.headline ?? ''}`)
-      ? actor.name
-      : undefined;
-
 function tipPowers(actor: Actor): Power[] {
-  if (!houseOf(actor)) return [];
+  if (!isPress(actor)) return [];
   if (stories.get().tips.some((tip) => tip.reporterId === actor.id && clock.now() - tip.at < 2 * DAY))
     return [];
   return [
@@ -67,14 +57,28 @@ function tipPowers(actor: Actor): Power[] {
 
 /** From here on somebody is looking for the truth of it. */
 async function take(actor: Actor, claim: string, threadId: Id | undefined, at: Ms): Promise<void> {
-  const shown = threadId ? await filesOfThread(threadId) : '';
+  const files = threadId ? await filesOfThread(threadId) : [];
+  // Two ways lead here from one mail: the reporter who says so, and the desk that keeps its word.
+  const written = threadId
+    ? mail.get().items.filter((one) => one.threadId === threadId && one.provenance === 'player')
+    : [];
+  const newest = Math.max(0, ...written.map((one) => one.at));
+  if (threadId && stories.get().tips.some((tip) => tip.threadId === threadId && tip.at >= newest)) return;
+  // A reporter retells it in their own words, and sometimes leaves out just who it is about.
+  const said = written.map(({ text }) => text).join('\n');
+  const shown = files.map(({ text }) => text).join('\n\n');
+  const proven =
+    files.map(provenBy).find(Boolean) ??
+    provenBy({ name: '', text: said }) ??
+    provenBy({ name: '', text: claim });
   const tip: Tip = {
     id: newId('tip'),
     at,
     reporterId: actor.id,
     claim: claim.slice(0, 700),
-    storyId: storyIn(`${claim}\n${shown}`)?.id,
+    storyId: (proven ?? storyIn(claim) ?? storyIn(said) ?? storyIn(shown))?.id,
     threadId,
+    ...(proven && { proven: true }),
     shown: shown.slice(0, 5000)
   };
   stories.set((s) => void s.tips.unshift(tip));
@@ -88,11 +92,11 @@ async function take(actor: Actor, claim: string, threadId: Id | undefined, at: M
 
 /**
  * A tips desk that has its questions answered says that it is checking, and often leaves it at the words. Then it is so:
- * after the second mail about a paper somebody really looks.
+ * after the second mail about a paper somebody really looks, and after the first when the paper is the real thing.
  */
 async function keepsItsWord({ threadId, actorId, at, from }: Email): Promise<void> {
   const actor = actorId ? getActor(actorId) : undefined;
-  if (!actor || !houseOf(actor)) return;
+  if (!actor || !isPress(actor)) return;
   const mine = mail.get().items.filter((one) => one.threadId === threadId && one.provenance === 'player');
   // Something new after a no is worth another look, for as long as anybody has patience.
   const before = stories.get().tips.filter((tip) => tip.threadId === threadId);
@@ -105,34 +109,37 @@ async function keepsItsWord({ threadId, actorId, at, from }: Email): Promise<voi
         (one.threadId === threadId ||
           one.to.some(({ email }) => email.toLowerCase() === from.email.toLowerCase()))
     );
-  if (!mine.length || written.length < 2 || before.length > 2 || before.some((tip) => tip.at >= mine[0].at))
-    return;
+  if (!mine.length || before.length > 2 || before.some((tip) => tip.at >= mine[0].at)) return;
   const claim = mine
     .toReversed()
     .map(({ text }) => text.split(/\n+On .{8,140} wrote:/)[0].trim())
     .join('\n');
-  const shown = await filesOfThread(threadId);
-  if (whatAFileIsWorth([{ name: 'paper', text: shown }]) || storyIn(claim))
+  const files = await filesOfThread(threadId);
+  const real = files.some((file) => provenBy(file)) || !!provenBy({ name: '', text: claim });
+  if (real || (written.length > 1 && (whatAFileIsWorth(files) || storyIn(claim))))
     await take(actor, claim, threadId, at);
 }
 
 const threadWith = (actorId: Id): Id | undefined => {
+  // A house has a whole domain, 'nytimes.com': its tips desk is not the only address there.
   const address = getActor(actorId)?.handles.email?.toLowerCase();
+  const isTheirs = (email: string): boolean =>
+    !!address && (email === address || (!address.includes('@') && email.endsWith(`@${address}`)));
   return mail
     .get()
     .items.find(
       (one) =>
-        one.actorId === actorId ||
-        (!!address && [...one.to, one.from].some(({ email }) => email.toLowerCase() === address))
+        one.actorId === actorId || [...one.to, one.from].some(({ email }) => isTheirs(email.toLowerCase()))
     )?.threadId;
 };
 
 const SYSTEM = `A newsroom has been given something by the player of a private world simulator and has looked into it. Everything here is marked as simulated wherever it shows. You decide, as that newsroom, what came of it.
 
-<found> is what they really found out: it counts, whatever the claim says. "confirmed" means that a second person with first-hand knowledge exists and the papers hold: such a story normally runs. "nothing" means that nobody could confirm it and the papers prove nothing: an honest newsroom does not print it as a fact, it drops it, and says so to whoever brought it, with what gave it away if something did. Now and then it asks once more for something concrete.
+<found> is what they really found out: it counts, whatever the claim says. "confirmed" means that a second person with first-hand knowledge exists for each sentence listed there: such a story normally runs, whatever else in the claim stays open. What the claim says beyond those sentences nobody has confirmed, and it is not printed as a fact. "nothing" means that nobody could confirm it and the papers prove nothing: an honest newsroom does not print it as a fact, it drops it, and says so to whoever brought it, with what gave it away if something did. Now and then it asks once more for something concrete.
 
+covers: how much of the claim the confirmed sentences carry. whole; part: what was confirmed is the story and the rest is left out; none: the claim is about something else that nobody confirms, then it is dropped like "nothing".
 answers: what each of those accused said when they were asked, in their own way, at most two sentences each, from what they are like and what they have to lose. They know the truth of their own part. An authority may decline to comment, attack the paper, confirm half of it, threaten a lawyer or call it a fake; a company answers through its spokesperson; politicians answer in their own voice. They never simply admit everything. "" when they did not reply. No insult of a group, nothing about health, family or sex, nobody is accused of a violent crime.
-decision: print, drop or wait.
+decision: print, drop or wait. Wait only for something that can still come.
 title: the news as one plain sentence of at most 14 words that says who claims or found what: an accusation stays an accusation ("..., documents say"). facts: three to six sentences with what the papers show, that a second person confirmed it, what is not known, and what each side said. Never who the player is as a source, only "a person who gave it to the newsroom".
 letter: what the reporter writes back to the player, two to six plain sentences without greeting or signature: what they found, what was wrong with it or that it runs, what they still need. True to the decision.
 trust: how what they were given changes what they think of the player, -20 to 10. Something made up that wasted their time costs much.
@@ -144,15 +151,12 @@ async function look(tip: Tip, at: Ms): Promise<void> {
   const real = story && !story.goneAt ? story : undefined;
   if (!reporter) return;
   const worth = tip.shown ? whatAFileIsWorth([{ name: 'What they were given', text: tip.shown }]) : '';
-  const found = real
-    ? `confirmed. ${real.known === 'me' ? 'Nobody but the player knows of it, so nobody could confirm it; nothing speaks against it either.' : `The newsroom has found ${real.witness ? 'somebody who works there and' : 'two people who'} saw it for themselves, spoke to them at length and checked who they are; they do not want to be named. That is the second source. This is what they confirm, sentence by sentence, also where the paper says less: ${real.facts.map(({ text }) => oneLine(text)).join(' ')}`}`
-    : `nothing. Nobody who should know has heard of it. ${worth || 'There was no paper that could be checked.'}`;
+  const known = real && real.known !== 'me' ? real : undefined;
+  const found = known
+    ? `confirmed. The newsroom has found ${known.witness ? 'somebody who works there and' : 'two people who'} saw it for themselves, spoke to them at length and checked who they are; they do not want to be named. That is the second source. ${tip.proven ? 'The paper is what it says it is: names, dates and places in it hold.' : 'The paper itself could not be traced to anybody.'} This is what is confirmed, sentence by sentence: ${known.facts.map(({ text }) => oneLine(text)).join(' ')}`
+    : `nothing. ${real ? 'Nobody but the player knows of it, so nobody could confirm it; nothing speaks against it either.' : `Nobody who should know has heard of it. ${worth || 'There was no paper that could be checked.'}`}`;
   const accused = real?.parties.filter(({ kind }) => kind !== 'player').map(({ name }) => name) ?? [];
-  const answer = await brain.json({
-    task: 'story.tip',
-    lane: 'react',
-    system: SYSTEM,
-    prompt: `Today: ${new Date(at).toLocaleDateString('en-US', { dateStyle: 'full' })}. The newsroom: ${reporter.name}${reporter.occupation ? `, ${reporter.occupation}` : ''}. Brought by ${playerName()}, whose name stays out of print.
+  const question = `Today: ${new Date(at).toLocaleDateString('en-US', { dateStyle: 'full' })}. The newsroom: ${reporter.name}${reporter.occupation ? `, ${reporter.occupation}` : ''}. Brought by ${playerName()}, whose name stays out of print.
 <claim>
     ${quoted(tip.claim)}
 </claim>
@@ -160,24 +164,50 @@ ${tip.shown ? `<papers>\n    ${quoted(tip.shown.slice(0, 3000))}\n</papers>` : '
 <found>
 ${found}
 </found>
-${accused.length ? `Asked for their side: ${accused.join('; ')}` : 'Asked for their side: whoever the claim accuses.'}`,
-    schema: z.object({
-      answers: z.array(z.object({ name: z.string(), says: z.string() })),
-      decision: z.enum(['print', 'drop', 'wait']),
-      title: z.string(),
-      facts: z.string(),
-      letter: z.string(),
-      trust: z.number()
-    }),
-    maxTokens: 1500
-  });
+${accused.length ? `Asked for their side: ${accused.join('; ')}` : 'Asked for their side: whoever the claim accuses.'}`;
+  const ask = (more = '') =>
+    brain.json({
+      task: 'story.tip',
+      lane: 'react',
+      system: SYSTEM,
+      prompt: `${question}${more}`,
+      schema: z.object({
+        covers: z.enum(['whole', 'part', 'none']),
+        answers: z.array(z.object({ name: z.string(), says: z.string() })),
+        decision: z.enum(['print', 'drop', 'wait']),
+        title: z.string(),
+        facts: z.string(),
+        letter: z.string(),
+        trust: z.number()
+      }),
+      maxTokens: 1500
+    });
+  let answer = await ask(
+    tip.waited ? '\nThey have waited once already. Nothing more will come: print or drop.' : ''
+  );
+  // A letter that says nobody could confirm it, right under a second source: that is a slip, and one more look settles it.
+  if (known && answer.covers !== 'none' && answer.decision === 'drop')
+    answer = await ask(
+      `\nThe first draft of the decision was to drop it, with this letter: "${oneLine(answer.letter).slice(0, 500)}" But a second source is there, and the sentences under <found> are confirmed. Decide again. Drop it only when this newsroom has another reason, and then the letter says that reason and does not claim that nobody confirmed it.`
+    );
   // What nobody could confirm is not printed, whatever anybody would like to.
   const prints =
     answer.decision === 'print' &&
-    !!real &&
-    real.known !== 'me' &&
+    !!known &&
+    answer.covers !== 'none' &&
     answer.title.trim() &&
     answer.facts.trim();
+  const waits = answer.decision === 'wait' && !tip.waited;
+  if (waits) {
+    stories.set((s) => {
+      for (const one of s.tips) if (one.id === tip.id) one.waited = true;
+    });
+    schedule(
+      'story.tip',
+      { tipId: tip.id },
+      { at: at + chaos.float(26, 50) * HOUR, key: `story.tip:${tip.id}` }
+    );
+  }
   const said = answer.answers.filter(({ name, says }) => name.trim() && says.trim()).slice(0, 4);
   const grave = !!real?.grave || GRAVE.test(answer.title);
   const text = `${answer.facts.trim()} ${said
@@ -213,15 +243,21 @@ ${accused.length ? `Asked for their side: ${accused.join('; ')}` : 'Asked for th
       because: headline.id,
       pressing: true
     });
-  } else if (real)
+  } else if (real && answer.covers !== 'none')
     editStory(real.id, (s) => {
       for (const { name, says } of said)
         s.came.push({ at, text: `${name.trim()}, asked about it: "${says.trim()}"` });
-      s.came.push({ at, text: `${reporter.name} looked into it and has not printed it.` });
+      const why = /^.{20,180}?[.!?](?=\s|$)/.exec(oneLine(answer.letter))?.[0];
+      s.came.push({
+        at,
+        text: waits
+          ? `${reporter.name} is still looking into it.`
+          : `${reporter.name} looked into it and has not printed it.${why ? ` They wrote: "${why}"` : ''}`
+      });
     });
   noteAbout(
     reporter.id,
-    `Looked into "${tip.claim.slice(0, 120)}": ${prints ? 'it held, and it was printed' : real ? 'not printed so far' : 'nothing in it held'}.`,
+    `Looked into "${tip.claim.slice(0, 120)}": ${prints ? 'it held, and it was printed' : known ? 'not printed so far' : 'nothing in it held'}.`,
     clamp(Math.round(answer.trust), real ? -5 : -25, 10)
   );
   write(reporter, tip, answer.letter, at);

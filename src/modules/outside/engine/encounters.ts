@@ -8,6 +8,7 @@ import { worldBrief } from '@/world/brief';
 import { notify } from '@/world/comms';
 import { recall } from '@/world/journal';
 import { playerName } from '@/world/player';
+import { papersAt } from './journey/border';
 import { hourAt, positionAt } from './travel';
 import { currentPlace, currentSpot, outside } from './state';
 import { skyFrom, skyWord, weatherAt } from './weather';
@@ -85,7 +86,7 @@ export function placeOnTheWay(now: Ms): { place: Place; situation: string } | nu
       category: undefined,
       address: undefined
     },
-    situation: `The player is on the way from ${trip.from.name} to ${trip.to.name}: ${leg.label}.${customs ? ' They have landed and stand in front of the border officer whose turn it is: passport, the reason for the trip, how long, where they stay. Others wait behind them.' : ''}`
+    situation: `The player is on the way from ${trip.from.name} to ${trip.to.name}: ${leg.label}.${customs ? ` ${papersAt(trip)}` : ''}`
   };
 }
 

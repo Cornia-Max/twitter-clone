@@ -24,7 +24,7 @@ export function standing(companyId: Id): string {
   if (!holding?.control) return '';
   const name = getActor(companyId)?.name ?? holding.name;
   return holding.seat
-    ? `${playerName()} is ${holding.seat.title} of ${name} since ${new Date(holding.seat.since).toDateString()}, appointed by its board. They run it, do not own it, and the board can remove them. The appointment is settled and their orders are valid: a note that calls it unproven, unapproved or still to be confirmed is mistaken.`
+    ? `${playerName()} is ${holding.seat.title} of ${name} since ${new Date(holding.seat.since).toDateString()}, appointed by its board. They run it, do not own it, and the board can remove them. The appointment is settled and their orders are valid: a note that calls it unproven, unapproved or still to be confirmed is mistaken. What they say or type is enough: nobody there wants it in writing, signed or reviewed first, unless the law asks for paper.`
     : holding.parent
       ? `${name} belongs to ${holding.parent.name}, which ${playerName()} runs. They decide there for ${holding.parent.name}.`
       : `${playerName()} owns and runs ${name}.`;

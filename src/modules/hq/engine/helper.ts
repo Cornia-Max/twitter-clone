@@ -76,11 +76,15 @@ export const startHelping = (): Unsubscribe =>
           decision &&
             `Has to be decided by ${when(decision.dueAt)}. When nobody decides: ${decision.otherwise}`,
           plan &&
+            thread.order?.text &&
+            thread.messages[0]?.from === 'player' &&
+            `You ordered this yourself: "${thread.order.text.slice(0, 400)}". They only carry it out; it is not their wish, and what you called final needs no second round.`,
+          plan &&
             `The plan that waits for a yes: ${plan.text} Costs ${usd(plan.cents)}, takes ${daysOf(plan.days)}.`
         ]
           .filter(Boolean)
           .join('\n'),
-        closed: !runs(firm.id) || ['done', 'dropped'].includes(thread.order?.stage ?? ''),
+        closed: !runs(firm.id) || ['done', 'dropped', 'failed'].includes(thread.order?.stage ?? ''),
         steps
       };
     },

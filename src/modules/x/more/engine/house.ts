@@ -86,7 +86,12 @@ export function meant(list: StoredPost[], { amount, text = '' }: AbilityArgs): S
       .toLowerCase()
       .replace(/["“”‘’']/g, '')
       .replace(/\s+/g, ' ');
-  return words.length > 3 ? list.filter((post) => plain(post).includes(words)).slice(0, 1) : [];
+  const found = list.find((post) => words.length > 3 && plain(post).includes(words));
+  if (found) return [found];
+  // "the post just written: Sleep well." says which one, with more around the words than stands in the post.
+  const around = list.find((post) => plain(post).trim().length > 11 && words.includes(plain(post).trim()));
+  if (around) return [around];
+  return /\b(just|new) (written|posted|published|made|post)\b/.test(words) ? list.slice(0, 1) : [];
 }
 
 const link = (account: StoredAccount, { id }: Pick<StoredPost, 'id'>): string =>
@@ -212,7 +217,7 @@ export function housePowers(actor: Actor): Power[] {
     ...rest
   });
   const none = (args: AbilityArgs): true | string =>
-    meant(mine, args).length ? true : 'names none of the posts of the account';
+    meant(mine, args).length ? true : 'it does not say which post of the account is meant';
 
   const powers: Power[] = [];
   if (mine.length)

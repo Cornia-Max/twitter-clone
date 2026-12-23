@@ -88,7 +88,7 @@ export function missingFrom(after: PageView, plan: Plan, proof: SiteProof): stri
 }
 
 const describe = (edit: PageEdit): string =>
-  `${{ copy: 'Copying', text: 'The new text for', image: 'The picture in', link: 'The link of', remove: 'Removing', bar: 'The bar' }[edit.op as 'copy'] ?? 'Changing'} ${edit.was ? `"${edit.was.slice(0, 50)}"` : 'one element'}`;
+  `${{ copy: 'Copying', text: 'The new text for', image: 'The picture in', link: 'The link of', remove: 'Removing', bar: 'The bar', style: 'The new look of' }[edit.op as 'copy'] ?? 'Changing'} ${edit.was ? `"${edit.was.slice(0, 50)}"` : 'one element'}`;
 
 /** The logos of others are not thrown out for a new one; a card or a menu entry may be. */
 const pictured = (copy: Element): boolean =>

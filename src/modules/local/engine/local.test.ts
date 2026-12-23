@@ -10,7 +10,7 @@ import { money, openAccount } from '@/world/money';
 import { player, playerName } from '@/world/player';
 import { arrange, correct, editAccount, pay } from './billing';
 import { complain, levy } from './civic';
-import { settleIn } from './dwelling';
+import { moveOut, settleIn } from './dwelling';
 import { startLocal } from './index';
 import { cash, currencyOf, toCents } from './money';
 import { cutOff } from './power';
@@ -393,4 +393,27 @@ it('switches home servers off with the power and on again', async () => {
   for (const open of owedOn(account.id)) pay(open.id, source);
   await away(4 * DAY);
   expect(node.status).toBe('running');
+});
+
+describe('a home one has just moved to', () => {
+  it('is the one in the new town when the old one was still being furnished', async () => {
+    await moveInto(KINGSTON);
+    local.set((s) => void (s.dwelling = null));
+    const settling = settleIn();
+    player.set((s) => void (s.me!.home = NEW_YORK));
+    await settling;
+    expect(local.get().dwelling?.place.city).toBe(NEW_YORK.city);
+  });
+
+  it('has no bills from the time before', async () => {
+    await moveInto(KINGSTON);
+    moveOut();
+    const at = clock.now();
+    const before = new Set(local.get().bills.map(({ id }) => id));
+    player.set((s) => void (s.me!.home = NEW_YORK));
+    await vi.waitFor(() => expect(local.get().dwelling?.place.city).toBe(NEW_YORK.city));
+    expect(local.get().dwelling!.since).toBeGreaterThan(at - HOUR);
+    expect(local.get().bills.filter(({ id }) => !before.has(id))).toEqual([]);
+    expect(electricity().openedAt).toBeGreaterThan(at - HOUR);
+  });
 });

@@ -136,12 +136,17 @@ function bytesOf(kind: ProofKind, name: string, text: string): string | Uint8Arr
   });
 }
 
+/** Why a page the player has written cannot be kept. The same limits hold for it as for the story. */
+export const notInProof = (text: string): string | null => plainlyNot(unmarked(text));
+
 /** Puts a written one into Files, with its picture beside it. Saving it again replaces it. */
 export async function saveProof(
   storyId: Id | undefined,
   given: { id?: Id; kind: ProofKind; name: string; text: string }
 ): Promise<Proof> {
   const story = storyOf(storyId);
+  // The page says so before it comes this far.
+  if (notInProof(given.text)) throw new Error('This cannot be part of a story.');
   const text = finished(given.kind, given.text, story);
   const old = story?.proof.find(({ id }) => id === given.id);
   const name = slug(given.name);

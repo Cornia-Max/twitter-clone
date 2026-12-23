@@ -23,6 +23,7 @@ import { block, offersText, openingSchema, STAGE_MANAGER, turnSchema } from './s
 import { calledOf, line, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
 import { banOf, currentSpot, homePlace, outside, pastAt, sameArea } from './state';
 import { atTheBranch, branchDeeds } from './branch';
+import { borderDeeds } from './journey/border';
 import { atTheDesk } from './journey/hosts';
 import { currentTrip, ride } from './trips';
 import { begin, conclude, outcomesOf, readiness, visitAt, visitOf } from './visits';
@@ -307,7 +308,8 @@ export async function openScene(): Promise<void> {
     const next = open(latest, answer, expected, now);
     if (own) next.near = own;
     const { stopped } = latest;
-    if (stopped && next.people[0]) Object.assign(next.people[0].look, stopped);
+    const met = next.people.find(({ role }) => /passer/i.test(role)) ?? next.people[0];
+    if (stopped && met) Object.assign(met.look, stopped);
     const spots = new Set(room.spots.map(({ id }) => id));
     for (const [i, person] of next.people.entries()) {
       const listedAs = answer.people.find(({ who }) => who === person.id);
@@ -395,7 +397,8 @@ export function offersIn(scene: Scene): Offer[] {
       .map(({ id }) => id);
     for (const ability of outcomesOf(visit)) add({ ability, who: [...invited, 'world'] });
   }
-  for (const ability of [...hallDeeds(place), ...branchDeeds(place)]) add({ ability, who: ids });
+  for (const ability of [...hallDeeds(place), ...branchDeeds(place), ...borderDeeds(place)])
+    add({ ability, who: ids });
   const strangers = here.filter((person) => !person.actorId).map(({ id }) => id);
   if (strangers.length)
     add({

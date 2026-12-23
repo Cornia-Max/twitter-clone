@@ -1,6 +1,6 @@
 import { DAY } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
-import { LISTENERS, linesAbout, listenerOf } from './list';
+import { isProud, LISTENERS, linesAbout, listenerOf, opponentsOf, sameHouse } from './list';
 import type { Ms } from '@/contracts/common';
 import type { Listener } from './list';
 
@@ -18,13 +18,25 @@ export interface Heard {
   followers: number;
   country?: string;
   at: Ms;
+  /** The post comes from the account of a company: its own house does not drop by, its opponents do. */
+  author?: string;
+  /** The accounts of every company the player runs, whichever of them the post is from. */
+  own?: string[];
+  /** Whoever governs where the post is about, when that is not America. */
+  leader?: string;
+  /** The player tells in public what one of them has offered: the others want to be in on it. */
+  bidding?: boolean;
+  /** They show something they have just started, and these companies help founders. One of them is always there. */
+  patrons?: string[];
 }
 
 export interface Guest {
   handle: string;
   /** In our list; otherwise somebody the player named who has to be looked up. */
   listener?: Listener;
-  why: 'addressed' | 'named' | 'rival' | 'passing';
+  why: 'addressed' | 'named' | 'rival' | 'passing' | 'house';
+  /** Says something about this post, that much is settled. What, is theirs. */
+  speaks?: boolean;
   /** How often they have already answered in this thread. */
   turn: number;
 }
@@ -75,66 +87,126 @@ export const momentsPerDay = (followers: number): number => 2 + Math.floor(Math.
 
 /** Interest in one conversation fades: a few turns, then hardly anybody still answers. */
 const STAYS = [1, 1, 1, 0.9, 0.6, 0.25, 0.1];
-const MOST = 6;
+const MOST = 5;
+/** Accounts that never talk to anybody do it once in a blue moon, and that is news. */
+const BLUE_MOON = 0.02;
+
+/** The more somebody is the first name everybody thinks of on a subject, the sooner it is them. */
+const FIRST: Record<string, number> = {
+  realdonaldtrump: 30,
+  elonmusk: 3,
+  sama: 3,
+  ylecun: 2,
+  garymarcus: 2,
+  clementdelangue: 2,
+  levelsio: 2,
+  rauchg: 2,
+  dhh: 2,
+  paulg: 2,
+  mcuban: 2
+};
+/** The order in which subjects count when a post is about several. */
+const WEIGHT = [
+  'those who govern',
+  'people in ai',
+  'founders and investors',
+  'journalists',
+  'tools for builders',
+  'ai labs'
+];
+const weightOf = (line: string): number => (WEIGHT.includes(line) ? WEIGHT.length - WEIGHT.indexOf(line) : 0);
+
+const AMERICA =
+  /\b(americans?|u\.?s\.?a?|united states|trump|vance|white house|washington|congress|tariffs?|texas|california|ohio|pennsylvania|michigan|florida|georgia|arizona|nevada|new york|illinois|indiana|wisconsin|tennessee|carolina|virginia|alabama|kentucky|missouri|iowa|kansas|utah|oregon|detroit|pittsburgh|cleveland|chicago|austin|houston|dallas|atlanta|phoenix|miami|seattle|boston)\b/i;
 
 /**
- * Who may say something about a post. Decides only who has it in front of them; whether they open their mouth is theirs.
- * The same post always finds the same people, also when Claude could not be asked at the first try.
- * `moments`: when somebody last came by unasked, and who.
+ * Who may say something about a post, and who does for sure. The code settles that somebody comes when a moment is due;
+ * the words, and whether the others open their mouth, are theirs. The same post always finds the same people, also when
+ * Claude could not be asked at the first try. `moments`: when somebody last came by unasked, and who.
  */
 export function guestsFor(heard: Heard, moments: { at: Ms; handle: string }[]): Guest[] {
-  const { text, spoke, followers, at } = heard;
+  const { text, spoke, followers, at, author, own = author ? [author] : [], bidding } = heard;
   const random = rng(`brands:${heard.id}`);
   const guests = new Map<string, Guest>();
-  const add = (handle: string, why: Guest['why']): void => {
+  const isOwn = (handle: string): boolean => own.some((one) => sameHouse(one, handle));
+  const add = (handle: string, why: Guest['why'], speaks = false): void => {
     const key = handle.toLowerCase();
     if (guests.has(key) || guests.size >= MOST) return;
-    guests.set(key, { handle, listener: listenerOf(handle), why, turn: (spoke[key] ?? 0) + 1 });
+    const listener = listenerOf(handle);
+    guests.set(key, { handle, listener, why, turn: (spoke[key] ?? 0) + 1, ...(speaks && { speaks }) });
   };
+  const country = ({ country: home }: Listener): boolean => !home || home === heard.country;
+
   for (const handle of heard.addressed) {
     const listener = listenerOf(handle);
     const turn = spoke[handle.toLowerCase()] ?? 0;
-    // Accounts that never talk to anybody do it once in a blue moon, and that is news.
-    if (random.chance(listener?.silent ? 0.02 : (STAYS[turn] ?? 0.04))) add(handle, 'addressed');
+    if (random.chance(listener?.silent ? BLUE_MOON : (STAYS[turn] ?? 0.04)))
+      add(handle, isOwn(handle) ? 'house' : 'addressed', turn < 2 && !!listener);
   }
-  const named = namedIn(text, heard.country).slice(0, 3);
-  for (const { handle, silent } of named) if (random.chance(silent ? 0.02 : 0.95)) add(handle, 'named');
+  // The company's own second account has nothing to add under its own news.
+  const named = namedIn(text, heard.country)
+    .filter(({ handle }) => !isOwn(handle))
+    .slice(0, 3);
+  named.forEach(({ handle, silent }, i) => {
+    if (random.chance(silent ? BLUE_MOON : 0.95)) add(handle, 'named', !i && !heard.isReply);
+  });
+  if (heard.isReply) return [...guests.values()];
 
-  // Rivals love it when somebody else is talked about.
-  const about = [...guests.values()].flatMap(({ listener }) => listener ?? []).filter((one) => !one.person);
-  const rivals = LISTENERS.filter(
-    (one) =>
-      !one.silent &&
-      !one.person &&
-      about.some(({ line }) => line === one.line) &&
-      (!one.country || one.country === heard.country)
+  // Two who come to the same post are one moment.
+  const today = new Set(moments.map((one) => one.at).filter((then) => at - then < DAY && then <= at)).size;
+  const often = momentsPerDay(followers);
+
+  // The one everybody thinks of when somebody says the other name cannot leave it alone, about every second time.
+  const about = [
+    ...[...guests.values()].filter(({ why }) => why !== 'house').map(({ listener }) => listener),
+    author ? listenerOf(author) : undefined
+  ].filter((one): one is Listener => !!one && !one.person);
+  const near = about
+    .flatMap(({ handle }) => opponentsOf(handle).slice(0, 3))
+    .filter(
+      (one) => !one.silent && country(one) && !isOwn(one.handle) && !guests.has(one.handle.toLowerCase())
+    );
+  if (near.length && (bidding || (today <= often && random.chance(0.5)))) {
+    const rival = random.pick(near);
+    add(rival.handle, 'rival', true);
+  }
+
+  const patrons = (heard.patrons ?? []).filter(
+    (handle) => !isOwn(handle) && !guests.has(handle.toLowerCase())
   );
-  if (about.length && !heard.isReply && random.chance(0.75))
-    for (const { handle } of random.sample(rivals, 3)) add(handle, 'rival');
+  if (patrons.length && today < often) add(random.pick(patrons), 'passing');
 
-  if (!heard.isReply) {
-    const today = moments.filter((one) => at - one.at < DAY && one.at <= at);
-    const often = momentsPerDay(followers);
-    const lines = linesAbout(text);
-    const chance = !today.length ? 0.9 : today.length >= often ? 0 : Math.min(0.9, 0.45 + often * 0.06);
-    if (lines.size && random.chance(chance)) {
-      const lately = new Set(moments.filter((one) => at - one.at < 3 * DAY).map(({ handle }) => handle));
-      const fits = LISTENERS.filter(
-        (one) =>
-          !one.silent &&
-          lines.has(one.line) &&
-          !lately.has(one.handle) &&
-          (!one.country || one.country === heard.country)
+  const lines = [...linesAbout(text)].sort((a, b) => weightOf(b) - weightOf(a));
+  const chance = !today ? 0.95 : today >= often ? 0 : Math.min(0.9, 0.5 + often * 0.06);
+  if (!lines.length || !random.chance(chance)) return [...guests.values()];
+  const lately = new Set(moments.filter((one) => at - one.at < 3 * DAY).map(({ handle }) => handle));
+  const fits = LISTENERS.filter(
+    (one) =>
+      !one.silent && lines.includes(one.line) && !lately.has(one.handle) && country(one) && !isOwn(one.handle)
+  );
+  // Of what a company says about its own trade the people of that trade take notice, not every firm in it.
+  const strangers = author ? fits.filter((one) => one.person || one.line !== listenerOf(author)?.line) : fits;
+  const from = (line: string, most: number): Listener[] => {
+    const there = strangers.filter((one) => one.line === line);
+    const picked: Listener[] = [];
+    while (picked.length < most && there.length) {
+      const one = random.weighted(
+        there.map((item) => ({ item, weight: FIRST[item.handle.toLowerCase()] ?? 1 }))
       );
-      // Those who govern and people first: of a line with forty names only some see it.
-      const byLine = [...lines].flatMap((line) =>
-        random.sample(
-          fits.filter((one) => one.line === line),
-          2
-        )
-      );
-      for (const { handle } of random.sample(byLine, 4)) add(handle, 'passing');
+      picked.push(...there.splice(there.indexOf(one), 1));
     }
-  }
+    return picked;
+  };
+  const [first] = lines;
+  // Whoever is named already and speaks has the floor; then a passer-by may join in and does not have to.
+  const free = ![...guests.values()].some(({ speaks }) => speaks);
+  if (first === 'those who govern' && heard.leader && !AMERICA.test(text)) add(heard.leader, 'passing', free);
+  const passing = [
+    ...from(first, isProud(first) ? 2 : 1),
+    ...lines.slice(1, 3).flatMap((line) => from(line, 1))
+  ];
+  passing.slice(0, 3).forEach(({ handle }, i) => {
+    add(handle, 'passing', !i && free && isProud(first) && !guests.has(heard.leader?.toLowerCase() ?? ''));
+  });
   return [...guests.values()];
 }

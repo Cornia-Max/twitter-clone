@@ -1,7 +1,8 @@
 import { contributeKnowledge, onTheWayOut } from '@/brain/knowledge';
-import { belongsToPlayer } from '../lookup';
+import { belongsToPlayer, keepsBack } from '../lookup';
 import { startAfter } from './after';
 import { publicLines, throughTheDoor } from './door';
+import { ABOUT_IT, touches } from './match';
 import { stories } from './state';
 import { startTips } from './tip';
 import { same, startSides } from './who';
@@ -25,15 +26,16 @@ export {
   partyNamed
 } from './after';
 export { storyIn, whatAFileIsWorth } from './check';
-export { publicLines, throughTheDoor, touches } from './door';
+export { publicLines, throughTheDoor } from './door';
 export { plainlyNot } from './limits';
 export { harmlessText, isMarked, LINE, marked, TAG, unmarked, WHO } from './marks';
+export { ABOUT_IT, touches } from './match';
 export type { ProofKind } from './marks';
 export { readStory } from './read';
 export type { Outcome } from './read';
 export { editStory, EMPTY, holds, isOut, stories, storyOf } from './state';
 export type { Came, Counted, Draft, Fact, Known, Party, Proof, Reading, Story } from './state';
-export { broughtProof, finished, FOLDER, KINDS, saveProof, writeProof } from './write';
+export { broughtProof, finished, FOLDER, KINDS, notInProof, saveProof, writeProof } from './write';
 
 export function startStories(): Unsubscribe {
   startSides();
@@ -52,6 +54,9 @@ export function startStories(): Unsubscribe {
         )
       ])
   );
-  const stops = [stopKeeping, ...startAfter(), ...startTips()];
+  const stopTelling = keepsBack('story', (text) =>
+    stories.get().items.some((story) => touches(story, text) >= ABOUT_IT)
+  );
+  const stops = [stopKeeping, stopTelling, ...startAfter(), ...startTips()];
   return () => stops.forEach((stop) => stop());
 }

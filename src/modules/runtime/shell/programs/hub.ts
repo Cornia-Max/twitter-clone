@@ -587,6 +587,12 @@ export const hf: Program = async (p) => {
         await p.fs.rm(tokenPath(p));
         return p.line('Successfully logged out from all access tokens.');
       }
+      if (action === 'token') {
+        // For scripts: TOKEN=$(hf auth token)
+        const token = await hubToken(p);
+        if (!token) throw new Fatal('Not logged in', 1, false);
+        return p.line(token);
+      }
       if (action === 'whoami') {
         const token = await hubToken(p);
         if (!token) {
@@ -793,7 +799,7 @@ export const hf: Program = async (p) => {
     case undefined:
     case '--help':
       return p.line(
-        'Usage: hf [OPTIONS] COMMAND [ARGS]...\n\n  Hugging Face Hub CLI\n\nCommands:\n  auth        Manage authentication (login, logout, whoami).\n  cache       Manage local cache directory.\n  download    Download files from the Hub.\n  endpoints   Manage Hugging Face Inference Endpoints.\n  repo        Manage repos on the Hub (create, delete, move, settings, list, branch, tag).\n  repo-files  Manage files in a repo on the Hub (delete).\n  upload      Upload a file or a folder to the Hub.\n  env         Print information about the environment.\n  version     Print information about the hf version.'
+        'Usage: hf [OPTIONS] COMMAND [ARGS]...\n\n  Hugging Face Hub CLI\n\nCommands:\n  auth        Manage authentication (login, logout, token, whoami).\n  cache       Manage local cache directory.\n  download    Download files from the Hub.\n  endpoints   Manage Hugging Face Inference Endpoints.\n  repo        Manage repos on the Hub (create, delete, move, settings, list, branch, tag).\n  repo-files  Manage files in a repo on the Hub (delete).\n  upload      Upload a file or a folder to the Hub.\n  env         Print information about the environment.\n  version     Print information about the hf version.'
       );
   }
   throw new Fatal(

@@ -192,6 +192,7 @@ They fit the place: country, trade, pay, age, how long they have been there. Eac
 city: near the office where they work. Where the new head lives has nothing to do with it.
 voice: how they write in the company's chat: length, habits, language.
 stance: what they honestly think of this change at the top, in their own interest. Few are glad. Some fear for their job, some see a chance, some have an offer elsewhere, some were loyal to whoever was there before, some wanted the job themselves.
+What occupies them is the work itself: what they build or sell, the people who use it, a colleague, a rival, their own life. At most one of all of them is somebody for paperwork, sign-off and things in writing.
 secret: something only they know that would matter to the new boss: a problem they hide, an offer they have, a friend at a newspaper, what they really think of a colleague. Null when there is none.
 firstMove: what they do by themselves within the first weeks because of all this, in one sentence, if anything: resign, ask in the name of the staff for guarantees, bring in the union or the works council, tell somebody outside, present an idea, clear out a drawer. Most do nothing.`;
 

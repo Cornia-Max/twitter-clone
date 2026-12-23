@@ -124,6 +124,8 @@ export const local = createSlice(
   'local',
   () => ({
     dwelling: null as Dwelling | null,
+    /** When the last home was given up. Whoever moves in after that has no bills there from the time before. */
+    movedAt: undefined as Ms | undefined,
     accounts: {} as Record<Id, Account>,
     bills: [] as LocalBill[],
     /** Companies found for places outside the table. */

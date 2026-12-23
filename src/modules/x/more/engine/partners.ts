@@ -274,12 +274,22 @@ export async function brandWrites(accountId: Id, at: Ms): Promise<void> {
 }
 
 /** A real company made an offer, under a post or by message: it stands in the same list. */
-function noteOffer({ accountId, actorId, handle, name, wants, gives, at, until }: BrandOffer): void {
+function noteOffer({
+  accountId,
+  actorId,
+  handle,
+  name,
+  wants,
+  gives,
+  via = 'x',
+  at,
+  until
+}: BrandOffer): void {
   const brandId = findAccount(handle)?.id;
   if (!brandId) return;
   partners.set((s) => {
     s.approaches = [
-      { id: newId('pitch'), accountId, brandId, actorId, name, via: 'x' as const, wants, gives, at, until },
+      { id: newId('pitch'), accountId, brandId, actorId, name, via, wants, gives, at, until },
       ...s.approaches
     ].slice(0, 60);
   });
@@ -325,7 +335,8 @@ function labelPaid(post: XPost): void {
   const deal = postDeals().find(
     ({ agreement, duty }) =>
       // The deals module may have ticked it off already.
-      (duty.evidence === `post:${post.id}` || (agreement.status === 'signed' && duty.status === 'open')) &&
+      (duty.evidence === `post:${post.id}` ||
+        (agreement.status === 'signed' && (duty.status === 'open' || duty.status === 'missed'))) &&
       agreement.obligations.some(({ by, check }) => by === 'counterparty' && check?.kind === 'payment') &&
       duty.check?.kind === 'x_post' &&
       mentionsAny(`${post.text} ${post.article?.title ?? ''}`, duty.check.mentions)
@@ -367,6 +378,10 @@ export function startPartners(): Unsubscribe[] {
       brandWrites(accountId, Math.max(at, clock.now() - 6 * HOUR))
     ),
     bus.on('x.posted', labelPaid),
-    bus.on('brand.offered', noteOffer)
+    bus.on('brand.offered', noteOffer),
+    // Nobody pays for it, so nothing on it says so.
+    bus.on('brand.refused', ({ postId }) => {
+      if (storedPost(postId)) patchPost(postId, (p) => void delete p.paidBy);
+    })
   ];
 }

@@ -93,6 +93,8 @@ it('finds the post that is meant by number, by "the last two" and by words that 
   expect(meant(list, { text: 'the last two posts' })).toEqual([v4, prices]);
   expect(meant(list, { text: 'our latest post' })).toEqual([v4]);
   expect(meant(list, { text: '“peak-hour prices go up”' })).toEqual([prices]);
+  expect(meant(list, { text: `the one about hiring: ${jobs.text}` })).toEqual([jobs]);
+  expect(meant(list, { text: 'the post just written' })).toEqual([v4]);
   expect(meant(list, { text: 'something nobody ever wrote' })).toEqual([]);
 });
 
@@ -214,6 +216,6 @@ it('carries out an order given in words and says what was done and what not', as
   const done = await enact(firm, 'delete the post about V4', { ordered: true });
   expect(asked).toContain(`${numberOf(v4)} (`);
   expect(done?.did).toEqual([expect.stringContaining('deleted 1 post of @deepseek_ai')]);
-  expect(done?.failed).toEqual(['names none of the posts of the account']);
+  expect(done?.failed).toEqual(['it does not say which post of the account is meant']);
   expect(storedPost(v4.id)?.status).toBe('deleted');
 });

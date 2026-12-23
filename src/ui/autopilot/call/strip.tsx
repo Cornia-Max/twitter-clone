@@ -64,7 +64,7 @@ export function CallStrip({ top }: { top: string }): React.JSX.Element | null {
     >
       <Icon size={17} strokeWidth={2.3} className='shrink-0' aria-hidden />
       <span className='min-w-0 flex-1 truncate'>
-        {DOING[call.step]?.(call) ?? `${call.bot} is on the phone with ${call.who}`}
+        {DOING[call.step]?.(call) ?? `${call.bot} is talking to ${call.who.replace(/^Maybe: /, '')}`}
       </span>
       {call.connectedAt && (
         <span className='shrink-0 tabular-nums'>{lasts(call.connectedAt, call.endedAt ?? now)}</span>

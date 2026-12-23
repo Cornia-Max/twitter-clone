@@ -137,9 +137,21 @@ export async function drawTeams(firmId: Id, at: Ms): Promise<void> {
 
 const DESK = `Somebody runs an organisation, often only since today. You are its people, who come to them with what they cannot or do not want to decide alone, and with what is in the calendar.
 decisions: things that wait for a yes, a no or another idea. Real ones for this organisation on this day: something that breaks, a deal somebody wants an answer to, two heads who disagree, a person who threatens to leave, a customer or a public body with a deadline, something stupid that somebody promised, something good that needs courage. Different fields, different people, no two about the same matter, none that has an obvious answer. Never about training a model or measuring one.
-text: what that person writes, in their own voice: what it is about, what they would do, why somebody else in the house sees it differently, by when they need to know. Two to five sentences. Names and numbers in it are invented and fit the organisation.
+text: what that person writes, in their own voice: what it is about, what they would do, why somebody else in the house sees it differently, by when they need to know. Two to five sentences. The one who writes is always "I" and never talks about themselves by name; others are called by first name. Hardly ever is it about something that is to be written down, signed or released by somebody: such things they settle among themselves. Names and numbers in it are invented and fit the organisation.
 otherwise: what happens by itself when no answer comes, one factual sentence with the names in it: somebody decides alone, a chance is gone, a problem gets out.
 calendar: who comes by or calls, in working hours of the place, only with people from the list. opens: what they say when it begins, one to three sentences, in their voice. A first day has the round of heads, the staff, somebody from outside who wants to be first.`;
+
+/** The same moment when somebody is at the office then, else the next working morning at nine. */
+export function duringTheDay(at: Ms, zone: string): Ms {
+  let day = at;
+  for (let i = 0; i < 5; i++) {
+    const { hour, weekday } = localTime(zone, day);
+    const free = weekday === 0 || weekday === 6;
+    if (!free && hour >= 8.5 && hour < 18) return day;
+    day += (!free && hour < 8.5 ? 9 - hour : 33 - hour) * HOUR;
+  }
+  return day;
+}
 
 export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = 'react'): Promise<void> {
   const firm = getFirm(firmId);
@@ -149,7 +161,7 @@ export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = '
   if (!team.length) return;
   const refs = team.map((_, i) => `s${i + 1}`);
   const first = !seat.decisions.length;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = getPlayer()?.home.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const who = z.enum(refs as [string, ...string[]]);
   const answer = await brain.json({
     task: 'seat.day',
@@ -200,11 +212,15 @@ export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = '
     const by = team[refs.indexOf(d.who)];
     if (by && d.text.trim()) bring(firm, by, d, at);
   }
-  for (const c of answer.calendar.slice(0, 6)) {
+  let free = 0;
+  for (const c of answer.calendar.slice(0, 6).sort((a, b) => a.inMinutes - b.inMinutes)) {
     const guest = team[refs.indexOf(c.who)];
     if (!guest || !c.opens.trim()) continue;
-    const startAt = Math.ceil((at + clamp(c.inMinutes, 10, 2 * 1440) * MINUTE) / (5 * MINUTE)) * 5 * MINUTE;
+    // Whoever takes over in the evening has the round of heads on the next morning, one after the other.
+    const wanted = Math.max(free, at + clamp(c.inMinutes, 10, 2 * 1440) * MINUTE);
+    const startAt = Math.ceil(duringTheDay(wanted, zone) / (5 * MINUTE)) * 5 * MINUTE;
     const endAt = startAt + clamp(c.minutes, 10, 180) * MINUTE;
+    free = endAt + 15 * MINUTE;
     const id = newId('appt');
     editSeat(firmId, (s) => {
       s.calendar.push({

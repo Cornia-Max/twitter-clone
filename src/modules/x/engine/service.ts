@@ -3,7 +3,7 @@ import { postAs } from './ambient';
 import { companyAccount, openCompanyAccount } from './companies';
 import { canMessage, sendMessage } from './dms';
 import { comeBy } from './famous';
-import { mentionsOf, repliesTo, storedPost, viewPost } from './posts';
+import { mentionsOf, postsAbout, repliesTo, storedPost, viewPost } from './posts';
 import * as publish from './publish';
 import { buzz, sentiment } from './reputation';
 import { lookup } from './sync';
@@ -29,6 +29,10 @@ export const social: SocialService = {
   },
   repliesTo: (postId) => repliesTo(postId).map((post) => viewPost(post)),
   mentionsOf: (accountId) => mentionsOf(accountId).map((post) => viewPost(post)),
+  postsAbout: (is, since, most) =>
+    postsAbout(is, since)
+      .slice(0, most)
+      .map((post) => viewPost(post)),
   createPost: (input, accountId, at) => publish.createPost(input, accountId, at),
   deletePost: publish.deletePost,
   repost: publish.repost,

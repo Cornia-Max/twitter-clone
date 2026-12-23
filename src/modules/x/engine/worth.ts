@@ -1,4 +1,5 @@
 import { clock, DAY } from '@/kernel/clock';
+import { metricsAt } from './metrics';
 import { postsBy } from './posts';
 import type { Cents, Id } from '@/contracts/common';
 
@@ -6,8 +7,10 @@ import type { Cents, Id } from '@/contracts/common';
 export function postWorth(accountId: Id, now = clock.now()): { views: number; low: Cents; high: Cents } {
   const recent = postsBy(accountId, now)
     .filter((p) => !p.repostOfId && !p.replyToId && !p.promoted && now - p.createdAt < 45 * DAY)
-    .map((p) => p.metrics.views + (p.waves ?? []).reduce((sum, w) => sum + w.views, 0))
+    // Only what has really been seen: nobody knows yet how far the newest post will get.
+    .map((p) => metricsAt(p.metrics, p.waves, now).views)
     .sort((a, b) => a - b);
-  const views = recent.length ? recent[Math.floor(recent.length / 2)] : 0;
+  // One lucky post is not the usual one: of an even number the lower of the two in the middle counts.
+  const views = recent.length ? recent[Math.floor((recent.length - 1) / 2)] : 0;
   return { views, low: Math.round(views * 1.2), high: Math.round(views * 3.2) };
 }

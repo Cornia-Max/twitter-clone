@@ -6,6 +6,7 @@ import { chaos } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { converse, getActor } from '@/world/actors';
+import { claimIn, unfounded, waysAt } from '@/world/house-ways';
 import { openPayRoom } from '@/world/pay';
 import { look } from '@/world/pictures';
 import { fromMarkdown, resolve } from './markup';
@@ -86,6 +87,7 @@ function situation(ws: Workspace, actorId: UserId): string {
     mine.length ? `<channels>\nWhat was said lately where you are:\n${mine.join('\n')}\n</channels>` : '',
     'You are paid to work there, not to please: say what you think, ask when an order is unclear, refuse what is illegal, dishonest or ruinous and say why. Never talk about how the training of a model goes, scores of models in tests, or how many people use a model or call an API; nobody discusses those here.',
     "You can also change pages of the company's website when you sit down at your computer, and do everything on its accounts there: on X post, delete, pin, edit, answer, repost, follow and change the profile. post_on_x goes out from your own private account, so nothing for the company is done with it. Nobody else has to be asked for access.",
+    waysAt(ws.id),
     'Write like on Slack: short, often several small messages. Slack markup only: *bold*, _italic_, `code`.',
     WHO_DECIDES,
     'What you take on you begin with this very answer: at_computer when it is something you can do yourself today, propose_plan only for what costs money or takes several days. Words alone change nothing, and a draft for somebody else to look at is not what was ordered. What goes out under the name of the boss is said in their words, and they answer for it, not you.'
@@ -110,17 +112,22 @@ async function answer(channelId: Id, thread?: Id, happened?: string): Promise<vo
   try {
     const pictures = list.slice(-6).flatMap((m) => m.files ?? []);
     if (pictures.length) await look(pictures.slice(-3), 'live');
-    const result = await converse({
-      actorId,
-      channel: 'work_chat',
-      transcript: dmTranscript(channel, ws, thread),
-      situation: happened
-        ? `${situation(ws, actorId)}\n${happened}\nWhether you write anything about it now is up to you.`
-        : situation(ws, actorId),
-      mustReply: !happened,
-      place: { app: 'slack', ref: thread ? `${channelId}/${thread}` : channelId },
-      abilities: dmAbilities(ws, actorId, thread)
-    });
+    const answers = (more = ''): ReturnType<typeof converse> =>
+      converse({
+        actorId,
+        channel: 'work_chat',
+        transcript: dmTranscript(channel, ws, thread),
+        situation: happened
+          ? `${situation(ws, actorId)}\n${happened}\nWhether you write anything about it now is up to you.`
+          : situation(ws, actorId) + more,
+        mustReply: !happened,
+        place: { app: 'slack', ref: thread ? `${channelId}/${thread}` : channelId },
+        abilities: dmAbilities(ws, actorId, thread)
+      });
+    let result = await answers();
+    // What happened comes from the world itself. Everything else they say is done, somebody has to have done.
+    const claim = !happened && !result.actions?.length && claimIn(result.messages);
+    if (claim) result = await answers(`\n${unfounded(claim)}`);
     live.set((s) => {
       delete s.trouble[channelId];
       delete s.typing[channelId]?.[actorId];

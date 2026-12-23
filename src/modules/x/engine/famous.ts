@@ -1,6 +1,6 @@
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
-import { schedule } from '@/kernel/scheduler';
+import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { converse, strikesOf } from '@/world/actors';
 import { officeOf, officialOf } from '@/world/governments';
@@ -39,6 +39,8 @@ declare module '@/kernel/scheduler' {
     'x.real': { postId: Id; realId: Id };
     /** Somebody real comes across a post that got around. */
     'x.guest': { postId: Id; handle: string; named: boolean };
+    /** They delete their own answer. */
+    'x.takenback': { postId: Id };
   }
 }
 
@@ -260,7 +262,12 @@ export const comeBy: SocialService['comeBy'] = ({
       ? publish(post, real, { text, when: at, picture }, does === 'quote', storedPost(toPostId))
       : undefined;
   if (does === 'follow') schedule('x.follow', { accountId, byId: real.id, postId }, { at });
-  else schedule('x.engage', { accountId, postId, kind: does, actorIds: [real.id] }, { at });
+  else if (does === 'delete') {
+    // Only words of this world can be taken back; what stands on the real X stays as it is.
+    const own = storedPost(toPostId);
+    if (own?.authorId === real.id && own.provenance !== 'mirrored')
+      schedule('x.takenback', { postId: own.id }, { at });
+  } else schedule('x.engage', { accountId, postId, kind: does, actorIds: [real.id] }, { at });
   return undefined;
 };
 
@@ -300,5 +307,11 @@ async function comeAcross(
 
 export const startFamous = (): Unsubscribe[] => [
   onClaudeTask('x.real', ({ postId, realId }, at) => answerAsReal(postId, realId, at)),
-  onClaudeTask('x.guest', (payload, at) => comeAcross(payload, at))
+  onClaudeTask('x.guest', (payload, at) => comeAcross(payload, at)),
+  onTask('x.takenback', ({ postId }) =>
+    patchPost(postId, (p) => {
+      p.status = 'deleted';
+      p.statusReason = 'This Post was deleted by the Post author.';
+    })
+  )
 ];

@@ -250,7 +250,7 @@ export function reminder(account: Account, bill: LocalBill, at: Ms): void {
   if (!providerOf(account)) return;
   text(
     account,
-    `${providerOf(account)?.short}: Reminder, ${amountOf(bill)} on acct ending ${masked(account)} is due ${day(bill.dueAt)}. Pay at ${link(account)}`,
+    `${providerOf(account)?.short}: Reminder, ${amountOf(bill)} on ${account.status === 'closed' ? 'closed ' : ''}acct ending ${masked(account)} is due ${day(bill.dueAt)}. Pay at ${link(account)}`,
     at
   );
 }
@@ -295,7 +295,7 @@ export function overdue(account: Account, bill: LocalBill, fee: number, at: Ms):
   text(
     account,
     providerOf(account)
-      ? `${issuer}: Your payment of ${amountOf(bill)} is past due. Pay at ${link(account)} to avoid interruption.`
+      ? `${issuer}: Your payment of ${amountOf(bill)} is past due. Pay at ${link(account)}${account.status === 'closed' ? '. The account is closed, this is what is left of it.' : ' to avoid interruption.'}`
       : `${amountOf(bill)} was due on ${day(bill.dueAt)} and has not arrived.`,
     at
   );

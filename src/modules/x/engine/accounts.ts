@@ -3,7 +3,7 @@ import { hash, rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { accountsOf, updateAccount } from '@/world/accounts';
 import { actors, getActor, rememberActor } from '@/world/actors';
-import { actorOfDomain, ownHost } from '@/world/desks';
+import { isHelpDesk, actorOfDomain, ownHost } from '@/world/desks';
 import { officialOf } from '@/world/governments';
 import { ORGS } from '@/world/orgs';
 import { getPlayer } from '@/world/player';
@@ -283,8 +283,11 @@ export function voiceFrom(profile: MirrorXProfile, kind: Actor['kind']): string 
   const samples = profile.latest
     .filter(
       ({ handle, text, repostOfId }) =>
+        // Under a complaint everybody sounds like a help desk. How they talk shows in what they post by themselves.
+        !text.startsWith('@') &&
+        !(kind === 'org' && isHelpDesk(text)) &&
         handle.toLowerCase() === profile.handle.toLowerCase() &&
-        text.length > 12 &&
+        text.replace(/https?:\/\/\S+/g, '').trim().length > 12 &&
         // Somebody else's words, passed on.
         !repostOfId &&
         !/^RT @/.test(text)

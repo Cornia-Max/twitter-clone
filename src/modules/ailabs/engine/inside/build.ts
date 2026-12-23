@@ -5,6 +5,7 @@ import { clock, DAY, HOUR, SECOND } from '@/kernel/clock';
 import { clamp, hash } from '@/kernel/rng';
 import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { clockWaits } from '@/kernel/time';
 import { getActor } from '@/world/actors';
 import { notify } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
@@ -155,7 +156,8 @@ async function draft(id: string, at: Ms): Promise<void> {
   const actor = getActor(one.by.id);
   const answer = await brain.json({
     task: 'ailabs.inside.build',
-    lane: 'react',
+    // The player ordered it and looks for it on the day it was promised.
+    lane: 'live',
     system: BUILD,
     prompt: [
       `<app>${productOf(app.id).name}, by ${labEntry(one.labId)?.name}</app>`,
@@ -485,7 +487,7 @@ export const startBuilding = (): Unsubscribe[] => [
       if (one.stage !== 'building') return;
       if (!brainAvailable('react')) return { retryIn: HOUR };
       try {
-        await draft(id, task.at);
+        await clockWaits(draft(id, task.at));
       } catch (error) {
         if (!(error instanceof BrainError)) throw error;
         return {

@@ -129,7 +129,8 @@ beforeEach(async () => {
   provide('social', {
     me: () => ({ handle: 'northlight', followers: 900 }),
     postAs,
-    post: () => ({ status: 'live' })
+    post: () => ({ status: 'live', text: 'a post', media: [], authorId: 'me' }),
+    comeBy: () => undefined
   } as never);
   await createAccount({ service: 'google', displayName: 'Alex', email: 'alex@gmail.com' });
   account = openAccount({
@@ -295,6 +296,10 @@ describe('from an understanding to a contract', () => {
     await away(2 * DAY);
     const [first] = Object.values(agreements.get().items);
     const revise = powersOf(getActor(lab.id)!, 'talk').find(({ id }) => id === 'revise_contract');
+    const again = (when: 'talk' | 'alone'): boolean =>
+      powersOf(getActor(lab.id)!, when).some(({ id }) => id === 'send_contract');
+    // By themselves they do not send the same paper twice; in a talk something new may come up.
+    expect([again('alone'), again('talk')]).toEqual([false, true]);
     await revise?.run({ text: 'Sixty days instead of ninety, everything else unchanged' });
     await away(2 * DAY);
     expect(getAgreement(first.id)?.status).toBe('withdrawn');
@@ -613,7 +618,24 @@ describe("the player's part", () => {
     bus.emit('x.posted', { ...post, text: 'Lunch was good' } as never);
     bus.emit('x.posted', { ...post, text: 'deepseek is great', replyToId: 'x0' } as never);
     expect(status()[0]).toBe('open');
+    let verdict = {
+      verdict: 'rejected',
+      message: 'That is another product.',
+      public: '',
+      what: 'Wrong product.'
+    };
+    mind['deals.advert'] = () => verdict;
+    const refused = vi.fn();
+    bus.on('brand.refused', refused);
+    // Whoever pays reads it first: a post that only names them is not yet what was agreed.
     bus.emit('x.posted', { ...post, text: 'We work with DeepSeek now' } as never);
+    await away(10 * 60_000);
+    expect(status()[0]).toBe('open');
+    expect(refused).toHaveBeenCalledWith({ postId: 'x1', actorId: lab.id });
+    expect(mail.get().items.some(({ text }) => text === 'That is another product.')).toBe(true);
+    verdict = { verdict: 'accepted', message: '', public: '', what: '' };
+    bus.emit('x.posted', { ...post, text: 'We work with DeepSeek now, on this' } as never);
+    await away(10 * 60_000);
     expect(status()[0]).toBe('met');
 
     deals.set((s) => void (s.autopay[id] = { accountId: account }));
@@ -633,6 +655,26 @@ describe("the player's part", () => {
     // The link they had sent for the same money does not ask for it a second time.
     expect(pay.get().asks.aaBB.paid?.cents).toBe(20_000);
     expect(getAgreement(id)?.status).toBe('completed');
+  });
+
+  it('ends when the advert turns readers against whoever pays for it', async () => {
+    const { id } = signed([
+      { by: 'player', text: 'Post', dueInMs: 5 * DAY, check: { kind: 'x_post', mentions: ['DeepSeek'] } }
+    ]);
+    mind['deals.advert'] = () => ({
+      verdict: 'insulted',
+      message: 'We are done here.',
+      public: '',
+      what: 'The post told readers to stay away from DeepSeek.'
+    });
+    bus.emit('x.posted', {
+      id: 'x1',
+      createdAt: clock.now(),
+      media: [],
+      text: 'DeepSeek paid me, avoid'
+    } as never);
+    await away(10 * 60_000);
+    expect(getAgreement(id)).toMatchObject({ status: 'breached', brokenBy: 'player' });
   });
 
   it('is found on the deployed site, and missed again when it disappears', async () => {

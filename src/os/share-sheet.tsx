@@ -36,17 +36,36 @@ interface Target {
   paste?: boolean;
 }
 
-export function shareTargets({ text, url, media, title }: ShareContent): Target[] {
+/** X and LinkedIn show pictures and films. A log or a paper they would lose without a word. */
+const SHOWN =
+  /\.(?:png|jpe?g|gif|webp|svg|avif|heic|mp4|webm|mov|m4v)(?:$|[?#])|^data:(?:image|video)\/|^blob:/i;
+
+export function shareTargets({ text, url, media, title, picture }: ShareContent): Target[] {
   const files = [media ?? []].flat();
+  // Addresses without an ending are pictures of websites; only a file on this phone says what it is.
+  const shown = files.filter((file) => SHOWN.test(file) || !/^vfs:|\.\w{2,5}(?:$|[?#])/i.test(file));
+  const pictures = shown.length || !picture ? shown : [picture];
+  const posts = !files.length || pictures.length > 0;
   const body = [text, url].filter(Boolean).join('\n');
   return [
-    { appId: 'x', label: 'X', path: `/compose/post${query({ text, url, media: files.join(',') })}` },
+    ...(posts
+      ? [
+          {
+            appId: 'x',
+            label: 'X',
+            path: `/compose/post${query({ text, url, media: pictures.join(',') })}`
+          }
+        ]
+      : []),
     {
       appId: 'gmail',
       label: 'Gmail',
       path: `/compose${query({ subject: title, body, attach: files.join(',') })}`
     },
-    { appId: 'messages', label: 'Messages', path: `/new${query({ body })}` },
+    // A text message carries one picture and no other files.
+    ...(posts
+      ? [{ appId: 'messages', label: 'Messages', path: `/new${query({ body, media: pictures[0] })}` }]
+      : []),
     ...(files.length
       ? []
       : [
@@ -59,12 +78,21 @@ export function shareTargets({ text, url, media, title }: ShareContent): Target[
         ]),
     // What somebody wrote, a page or a file can be the beginning of a story, or its proof.
     { appId: 'story', label: 'Story', path: `/${query({ text: body, files: files.join(',') })}` },
-    { appId: 'discord', label: 'Discord', path: '/channels/@me', paste: true },
     {
-      appId: 'linkedin',
-      label: 'LinkedIn',
-      path: `/feed${query({ shareActive: 'true', text: body, media: files.join(',') })}`
-    }
+      appId: 'discord',
+      label: 'Discord',
+      path: `/channels/@me${query({ share: files.join(',') })}`,
+      paste: true
+    },
+    ...(posts
+      ? [
+          {
+            appId: 'linkedin',
+            label: 'LinkedIn',
+            path: `/feed${query({ shareActive: 'true', text: body, media: pictures.join(',') })}`
+          }
+        ]
+      : [])
   ];
 }
 
@@ -83,6 +111,7 @@ export function ShareSheet({
 
   const pick = async (target: Target): Promise<void> => {
     if (target.paste && body && (await copyText(body))) toast('Copied. Paste it into your message');
+    else if (target.paste && files.length) toast('Open a chat to send it');
     close();
     openApp(target.appId, target.path);
   };

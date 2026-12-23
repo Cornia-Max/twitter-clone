@@ -11,11 +11,13 @@ import cn from 'clsx';
 import { File as FileIcon, Keyboard, Trash2, Wallet, X } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { vfs } from '@/kernel/vfs';
+import { basename, vfs } from '@/kernel/vfs';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { importToPhone, pickFiles } from '@/ui/file-picker';
 import { bytes } from '@/ui/format';
 import { Media } from '@/ui/media';
+import { parseVfsUrl } from '@/ui/media-url';
+import { mimeOf } from '@/ui/mime';
 import { HelperPanel, Mark, useHelperOn } from '@/ui/helper';
 import { openShareWallet, realNumberIn } from '@/ui/pay';
 import { openGap } from '@/world/helper';
@@ -61,6 +63,18 @@ async function attach({ url, name, mime, sizeBytes, volume, path }: PickedFile):
       ? (await vfs.readText(volume, path).catch(() => '')).slice(0, 1500)
       : undefined;
   return { id: newId('file'), kind, url, name, sizeBytes, alt: excerpt || undefined, provenance: 'player' };
+}
+
+/** Files that another app on the phone shares with Discord wait here for the chat that is opened next. */
+let brought: string[] = [];
+export const bring = (urls: string[]): void => void (brought = urls);
+
+async function fileAt(url: string): Promise<PickedFile | null> {
+  const file = parseVfsUrl(url);
+  const stat = file && (await vfs.stat(file.volume, file.path));
+  if (!file || !stat) return null;
+  const name = basename(file.path);
+  return { ...file, url, name, relativePath: name, mime: mimeOf(file.path), sizeBytes: stat.size };
 }
 
 /** What was typed but not sent, per channel, while the app is open. */
@@ -138,6 +152,12 @@ export function Composer({
     },
     [limit, shell]
   );
+  useEffect(() => {
+    if (!brought.length) return;
+    const urls = brought;
+    bring([]);
+    void Promise.all(urls.map(fileAt)).then((list) => add(list.filter((file) => file !== null)));
+  }, [add]);
   useImperativeHandle(ref, () => ({
     addFiles: (list) =>
       void importToPhone(list.map((file) => ({ file, relativePath: file.name }))).then(({ files: done }) =>

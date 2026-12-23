@@ -9,15 +9,120 @@ import { carryOutAll } from './change';
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
 import { callOffOpening, licenseIn, LICENSES, morningIn, plannedOpening } from './open';
+import { cardsOf, emptyPlan, planById, planProblem, putOnLineup, takeBack, talkOver } from './wanted';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 import type { Change } from './change';
+import type { Card, Plan } from './wanted';
 
 /** 'the first words: the rest' */
 const halves = (text = ''): [string, string] => {
   const at = text.indexOf(':');
   return at < 0 ? [text.trim(), ''] : [text.slice(0, at).trim(), text.slice(at + 1).trim()];
 };
+
+const HOW = `text: "name | what it is for, one sentence | the day as YYYY-MM-DD, or soon | dollars for a million tokens in / out, or usual | closed, or open and the licence | everybody, paying customers, API only or preview | the model it takes the place of, or none"`;
+
+/** One line of an order as a plan of the line-up. What was left open keeps the value it had. */
+export function planFrom(labId: string, text = '', before: Plan = emptyPlan(labId)): Plan {
+  const [name = '', purpose = '', day = '', price = '', weights = '', who = '', replaces = ''] = text
+    .split('|')
+    .map((part) => part.trim());
+  const at = Date.parse(`${/\d{4}-\d{2}-\d{2}/.exec(day)?.[0]}T09:00:00`);
+  const [input, output] = (price.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  const app = productOfLab(labId)?.plans ?? [];
+  const gone = namedModel(
+    replaces,
+    liveModels().filter((model) => model.labId === labId)
+  )?.model;
+  const open = /\bopen\b/i.test(weights) || (!/\bclosed\b/i.test(weights) && before.openWeights);
+  return {
+    ...before,
+    name: name || before.name,
+    purpose: purpose || before.purpose,
+    ...(Number.isFinite(at) && { at: Math.max(at, new Date(clock.now()).setHours(9, 0, 0, 0)) }),
+    ...(input > 0 && { inputPerMUsd: input, outputPerMUsd: Math.max(output || input * 5, input) }),
+    openWeights: open,
+    license: open ? (licenseIn(weights) ?? before.license ?? 'own') : undefined,
+    ...(who && {
+      audience: /preview/i.test(who) ? 'preview' : 'all',
+      planIds: /api only/i.test(who)
+        ? []
+        : app.filter(({ monthlyCents }) => monthlyCents > 0 || /every/i.test(who)).map(({ id }) => id)
+    }),
+    ...(gone && { replaces: gone.id })
+  };
+}
+
+const dayWords = (at: number): string =>
+  new Date(at).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+
+/** The line-up, for whoever the head tells in a chat to put a model on it. */
+function lineupPowers(
+  labId: string,
+  power: (rest: Pick<Power, 'id' | 'what' | 'run'> & Partial<Power>) => Power
+): Power[] {
+  const cards = cardsOf(labId).filter(({ standing }) => standing !== 'out');
+  const cardIn = (text = ''): Card | undefined => {
+    const said = text.split('|')[0].trim().toLowerCase();
+    return cards.find(
+      ({ name }) => said && (name.toLowerCase() === said || said.includes(name.toLowerCase()))
+    );
+  };
+  const list = [
+    power({
+      id: 'plan_model',
+      what: `put a new model on the company's line-up: its name, what it is for, its price and its day. That is what "make", "build" or "launch a new model" comes to here; it goes out by itself on the day. Today is ${new Date(clock.now()).toDateString()}. ${HOW}`,
+      public: false,
+      allow: ({ text }: AbilityArgs) => planProblem(labId, planFrom(labId, text)) ?? true,
+      run: ({ text }) => {
+        const plan = planFrom(labId, text);
+        if (putOnLineup(labId, plan)) return '';
+        const card = cardsOf(labId).find(({ name }) => name === plan.name);
+        // Those who have to live with the plan say what they think of it, on its page.
+        if (card) void talkOver(labId, card.id).catch(() => undefined);
+        return `${plan.name} is on the line-up for ${dayWords(card?.at ?? plan.at)}, ${dollars(plan.inputPerMUsd)} in and ${dollars(plan.outputPerMUsd)} out for a million tokens${plan.openWeights ? ', with open weights' : ''}.`;
+      }
+    })
+  ];
+  if (!cards.length) return list;
+  const named = cards.map(({ name, at }) => `${name} (${new Date(at).toDateString()})`).join(', ');
+  return [
+    ...list,
+    power({
+      id: 'change_planned_model',
+      what: `change a model that stands on the line-up but is not out: another day, name, price or purpose. On it: ${named}. amount: 0. text: the name it has now, then =>, then the same line as for plan_model with only what changes filled in, the rest left empty between the bars`,
+      public: false,
+      allow: ({ text = '' }: AbilityArgs) => {
+        const card = cardIn(text.split('=>')[0]);
+        if (!card) return `text has to begin with one of: ${named}`;
+        return planProblem(labId, planFrom(labId, text.split('=>')[1], planById(card.id)), card.id) ?? true;
+      },
+      run: ({ text = '' }) => {
+        const [now, next] = text.split('=>');
+        const card = cardIn(now);
+        if (!card) return '';
+        const plan = planFrom(labId, next, planById(card.id));
+        const problem = putOnLineup(labId, plan, card.id);
+        return problem
+          ? ''
+          : `${card.name} was changed on the line-up: ${plan.name}, ${dayWords(plan.at)}, ${dollars(plan.inputPerMUsd)} in and ${dollars(plan.outputPerMUsd)} out for a million tokens.`;
+      }
+    }),
+    power({
+      id: 'call_off_planned_model',
+      what: `take a model off the line-up before its day: ${named}. text: its name`,
+      public: false,
+      allow: ({ text }: AbilityArgs) => (cardIn(text) ? true : `text has to be one of: ${named}`),
+      run: ({ text }) => {
+        const card = cardIn(text);
+        if (!card) return '';
+        takeBack(card.id);
+        return `${card.name} was taken off the line-up.`;
+      }
+    })
+  ];
+}
 
 /**
  * What the staff of a lab can do to its products once the player, who runs it, has ordered it in words. The same
@@ -34,14 +139,13 @@ export function orderedPowers(actor: Actor): Power[] {
     when: 'ordered',
     public: true,
     weight: 0.4,
+    // The change writes itself into the journal and the news.
+    recorded: true,
     ...rest
   });
-  // The change writes itself into the journal and the news, so the power itself has nothing to add.
-  const make = (change: Change | undefined): string => {
-    if (change) carryOutAll(lab.id, [change]);
-    return '';
-  };
-  const list: Power[] = [];
+  const make = (change: Change | undefined): string =>
+    change ? carryOutAll(lab.id, [change]).join(' ') || 'It was like that already.' : '';
+  const list: Power[] = lineupPowers(lab.id, power);
 
   if (product) {
     const planIn = (text = ''): { id: string; monthlyCents: number } | undefined => {
@@ -123,7 +227,8 @@ export function orderedPowers(actor: Actor): Power[] {
     );
   }
 
-  const closed = own.filter(({ openWeights }) => !openWeights).slice(0, 8);
+  // All of them: it is mostly an old one that is given away.
+  const closed = own.filter(({ openWeights }) => !openWeights);
   if (closed.length)
     list.push(
       power({
@@ -134,26 +239,24 @@ export function orderedPowers(actor: Actor): Power[] {
           .map(({ name }) => name)
           .join(
             ', '
-          )}), and conditions if there are any. amount: in how many days, when a later day was named; nothing for right now`,
+          )}), and conditions if there are any; without a licence it goes out under your own terms. amount: in how many days, when a later day was named; nothing for right now`,
         allow: ({ text = '' }: AbilityArgs) =>
           !namedModel(text, closed)
             ? `text has to begin with one of: ${closed.map(({ name }) => name).join(', ')}`
-            : licenseIn(text)
-              ? true
-              : 'needs a licence: ask which one',
+            : true,
         run: ({ text = '', amount }) => {
           const model = namedModel(text, closed)?.model;
-          const license = licenseIn(text);
+          // Nobody is asked for a licence: whoever names none keeps the terms in their own hands.
+          const license = licenseIn(text) ?? 'own';
           return make(
-            model &&
-              license && {
-                kind: 'open_weights',
-                modelId: model.id,
-                license,
-                gated: /\bgated?\b|name and (an )?(e-?mail|address)/i.test(text),
-                text: license === 'own' ? halves(text)[1] : '',
-                ...(amount && amount > 0 && { at: morningIn(amount) })
-              }
+            model && {
+              kind: 'open_weights',
+              modelId: model.id,
+              license,
+              gated: /\bgated?\b|name and (an )?(e-?mail|address)/i.test(text),
+              text: licenseIn(text) === 'own' ? halves(text)[1] : '',
+              ...(amount && amount > 0 && { at: morningIn(amount) })
+            }
           );
         }
       })
@@ -183,6 +286,7 @@ export function orderedPowers(actor: Actor): Power[] {
     list.push(
       power({
         id: 'open_incident',
+        recorded: false,
         what: `open an incident on your status page. From then on that part really fails for people. text: a title like "Elevated errors on ${page.components[0]}" with what is affected (${page.components.join(', ')}), a colon, the first update`,
         allow: ({ text }) => (text?.trim() ? true : 'needs a title'),
         run: ({ text = '' }) => {
@@ -205,6 +309,7 @@ export function orderedPowers(actor: Actor): Power[] {
       list.push(
         power({
           id: 'close_incident',
+          recorded: false,
           what: `close the open incident "${running.title}" on your status page, running since ${new Date(running.from).toUTCString()}. text: the last update, what it was and that it is over`,
           run: ({ text }) => {
             updateIncident(running.id, 'resolved', text?.trim() || 'This incident has been resolved.');

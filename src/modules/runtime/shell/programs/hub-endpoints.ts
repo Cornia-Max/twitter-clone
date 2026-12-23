@@ -51,7 +51,16 @@ Examples:
   Update an existing endpoint.
 
 Options:
-${SETUP}`
+${SETUP}`,
+  delete: `Usage: hf endpoints delete [OPTIONS] NAME
+
+  Delete an Inference Endpoint permanently.
+
+Options:
+  --namespace TEXT  The namespace where the endpoint is.
+  -y, --yes         Skip the confirmation prompt.
+  --token TEXT      A User Access Token.
+  --help            Show this message and exit.`
 };
 
 const wrong = (text: string): Fatal =>
@@ -78,7 +87,7 @@ export async function endpoints(
   if (!verb || verb === '--help') return p.line(HELP);
   const { opts, all, rest } = options(
     p,
-    '',
+    'y',
     {
       'namespace:': 'namespace',
       'repo:': 'repo',
@@ -201,7 +210,7 @@ export async function endpoints(
     case 'scale-to-zero':
       return show(await call('POST', `/${name}/${verb}`));
     case 'delete': {
-      if (!opts.yes) {
+      if (!opts.yes && !opts.y) {
         const sure = await p.ask(`Delete endpoint '${name}'? Type the name to confirm.: `);
         if ((sure ?? '').trim() !== name) throw new Fatal('Aborted.', 1, false);
       }

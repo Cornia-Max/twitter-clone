@@ -197,9 +197,9 @@ function insideNews(ws: Workspace): void {
   const list = Object.keys(ws.channels).flatMap((id) => messagesIn(id));
   for (const r of hq.requests(ws.id).slice(0, 20)) {
     const asked = list.find((m) => m.request === r.id);
-    if (r.stage === 'done' && asked && once(ws, `done:${r.id}`)) {
+    if ((r.stage === 'done' || r.stage === 'failed') && asked && once(ws, `done:${r.id}`)) {
       const channel = ws.channels[asked.channelId];
-      const text = `Done: ${r.title}. ${r.result ?? ''}`.trim();
+      const text = `${r.stage === 'done' ? 'Done' : 'Not done'}: ${r.title}. ${r.result ?? ''}`.trim();
       const by = `app:${inside.tool}`;
       editWs(ws.id, (w) => void (w.tools[by] ??= { name: inside.tool, brand: 'admin' }));
       const message = post({
@@ -210,7 +210,12 @@ function insideNews(ws: Workspace): void {
         broadcast: true,
         provenance: 'system'
       });
-      if (channel.kind === 'channel') buzz(ws, message, `What the boss had asked for is finished: ${text}`);
+      if (channel.kind === 'channel')
+        buzz(
+          ws,
+          message,
+          `What the boss had asked for ${r.stage === 'done' ? 'is finished' : 'did not come about'}: ${text}`
+        );
     }
   }
 }

@@ -65,6 +65,7 @@ export function sumOf(companyId: Id, day: string, state = autopilot.get()): DayS
     decided: done.length,
     spentCents: done.reduce((sum, { cents }) => sum + cents, 0),
     earnedCents: earnedOn(companyId, day),
+    did: done.slice(0, 5).map(({ title, what }) => `${title.split(': ')[0]}: ${what.replace(/\.+$/, '')}`),
     open: state.asks.filter((a) => a.companyId === companyId && a.status === 'open').length
   };
 }
@@ -164,7 +165,7 @@ export const startDays = (): Unsubscribe[] => [
       notify({
         appId: HOME,
         title: `${pilot.name} today`,
-        body: `${dayText(sum)}.`,
+        body: `${dayText(sum)}. ${sum.did?.length ? `${sum.did.join('; ')}.` : ''}`.trim(),
         path: pathOf(companyId),
         group,
         silent: true,

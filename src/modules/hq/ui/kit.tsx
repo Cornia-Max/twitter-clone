@@ -26,7 +26,9 @@ export function useConsole(): ConsoleContext {
 
 /** The company's accent, dark or light enough to be read as text. */
 export const INK =
-  'text-[color-mix(in_oklab,var(--ac)_80%,black)] dark:text-[color-mix(in_oklab,var(--ac)_62%,white)]';
+  'text-[color-mix(in_oklab,var(--ac)_80%,black)] dark:text-[color-mix(in_oklab,var(--ac-dark)_80%,white)]';
+/** Around a drawing whose lines have the colour of the company, 'var(--mark)'. */
+export const MARKS = '[--mark:var(--ac)] dark:[--mark:var(--ac-dark)]';
 export const QUIET = 'text-[#62666d] dark:text-[#9a9fa8]';
 export const LINE = 'border-[#e3e5e9] dark:border-[#2c2f35]';
 export const HOVER = 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045]';
@@ -305,7 +307,9 @@ export function Tabs({
           onClick={() => onChange(item.id)}
           className={cn(
             '-mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 text-[13px] font-medium outline-none focus-visible:underline',
-            item.id === value ? cn('border-[var(--ac)]', INK) : cn('border-transparent', QUIET)
+            item.id === value
+              ? cn('border-[var(--ac)] dark:border-[var(--ac-dark)]', INK)
+              : cn('border-transparent', QUIET)
           )}
         >
           {item.label}
@@ -400,12 +404,23 @@ export function Modal({
 /** White or black, whichever can be read on the accent. */
 export function accentOf(accent: string): React.CSSProperties {
   const value = parseInt(accent.slice(1), 16);
-  const [r, g, b] = [value >> 16, (value >> 8) & 255, value & 255].map((c) => {
-    const x = c / 255;
-    return x <= 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
-  });
-  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return { '--ac': accent, '--ac-on': light > 0.32 ? '#101114' : '#ffffff' } as React.CSSProperties;
+  const parts = [value >> 16, (value >> 8) & 255, value & 255];
+  const lightOf = (colour: number[]): number => {
+    const [r, g, b] = colour.map((c) => {
+      const x = c / 255;
+      return x <= 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  // A company whose colour is nearly black would have invisible lines and words on a dark page.
+  let seen = parts;
+  for (let white = 0.1; lightOf(seen) < 0.22 && white < 1; white += 0.1)
+    seen = parts.map((c) => c + (255 - c) * white);
+  return {
+    '--ac': accent,
+    '--ac-on': lightOf(parts) > 0.32 ? '#101114' : '#ffffff',
+    '--ac-dark': `rgb(${seen.map(Math.round).join(' ')})`
+  } as React.CSSProperties;
 }
 
 /** Runs something that needs Claude and says so in plain words when it cannot. */

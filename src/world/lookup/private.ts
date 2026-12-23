@@ -25,6 +25,16 @@ export function belongsToPlayer(id: string, list: Source): Unsubscribe {
   };
 }
 
+/** Matters that are only so in this world. Out there nobody could confirm them, and the asking alone would tell of them. */
+const matters = new Map<string, (text: string) => boolean>();
+export function keepsBack(id: string, isAbout: (text: string) => boolean): Unsubscribe {
+  matters.set(id, isAbout);
+  return () => {
+    if (matters.get(id) === isAbout) matters.delete(id);
+  };
+}
+export const staysHere = (text: string): boolean => [...matters.values()].some((isAbout) => isAbout(text));
+
 const LEGAL =
   /[\s,]+(llc|l\.l\.c\.|inc|inc\.|incorporated|ltd|ltd\.|limited|corp|corp\.|corporation|co|co\.|company|gmbh|plc|pbc|foundation)\.?$/i;
 /** Words that half of all companies and projects have in their name. Alone they give nobody away. */

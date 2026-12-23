@@ -202,6 +202,8 @@ export function recall(
   const recent = entries.flatMap((entry) => {
     const involved = actorId !== undefined && entry.who.includes(actorId);
     if (entry.at < since || entry.at > now || !(everything || entry.public || involved)) return [];
+    // What the player says is a secret is in no record anybody could look into.
+    if (everything && !entry.public && !involved && entry.key?.startsWith('story:')) return [];
     // What the conversation is about they have in front of them, or look up.
     const asked = everything || involved || actorId === undefined || isNamed(entry, wanted);
     const heard = asked || gotAround(actorId, entry, now);

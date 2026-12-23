@@ -245,7 +245,7 @@ People here talk about how it feels to use something, what it did for them and w
 
 /** What somebody is about to do is no reason to love or to hate anything. Told so to Claude for months, it would be one. */
 const NO_REASON =
-  /\b(?:wants? to|wanted to|decides?|today|this week|tonight|busy|quiet|nothing to add|posts?|replies|writes? (?:to|about|in))\b/i;
+  /\b(?:wants? to|wanted to|decides?|today|this week|tonight|busy|quiet|nothing to add|post(?:s|ed)?|repl(?:y|ies|ied)|(?:writes?|wrote) (?:to|about|in|on|back))\b/i;
 const reasonIn = (text: string): string => {
   const reason = oneLine(text).replace(/\.$/, '').slice(0, 160);
   return NO_REASON.test(reason) ? '' : reason;
@@ -263,11 +263,18 @@ const TOOK = {
 };
 const TAKES = Object.keys(TOOK) as [keyof typeof TOOK, ...(keyof typeof TOOK)[]];
 
+/** Told apart where it is asked for: otherwise a letter stands on X, "Dear" and all. */
+const FORM: Record<string, string> = {
+  mail: 'mail, a letter',
+  x: 'x, a post of one to four short sentences to whoever reads it, no letter and no greeting',
+  under: 'under, one to three short sentences to whoever wrote that post'
+};
+
 /** Why people wrote: nothing new, or something that came out about the name. The player's own words are for one of them. */
 const ASKS: Record<Why, (fame: Fame | undefined, places: string[]) => string> = {
   time: (fame, places) =>
     fame
-      ? `It is an ordinary day. In the next two days ${places.length > 1 ? `${places.length} of them do` : 'one of them does'} what they have had in mind for weeks: exactly ${places.length} in people, whoever has the best reasons in their own life, ${places.length > 1 ? `each in another place: ${places.join(', ')}` : `in this place: ${places[0]}`}. hours: 1 to 44, far apart. heart: same, nothing has happened. What everybody moans about (outages, limits, the status page) is in none of it: it is about what the thing means to this one person.`
+      ? `It is an ordinary day. In the next two days ${places.length > 1 ? 'each of these does' : 'one of them does'} what they have had in mind for weeks, whoever has the best reason in their own life: ${places.join('; ')}. hours: 1 to 44, far apart. heart: same, nothing has happened. What everybody moans about (outages, limits, the status page) is in none of it: it is about what the thing means to this one person.`
       : 'It is an ordinary day. Look at what each of them has been through with it: whoever was helped by it in something that mattered to them, or was treated well by whoever runs it, does something small about it in the next day, one of them. Nobody at all when no line here tells of such a thing.',
   news: (fame) =>
     fame
@@ -297,7 +304,7 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
     });
   const social = tryService('social');
   // Whoever has been answered talks about the answer, and to nobody else's post.
-  const posts = answer ? [] : places.talk(name.name, fame?.names ?? []).slice(0, 5);
+  const posts = answer ? [] : places.talk(name.name, fame?.names ?? [], at).slice(0, 5);
   const rooms = places.open(nameId);
   const address = companyAddress(nameId, 'support') ?? (name.own ? playerEmail() : null);
   const all = [
@@ -317,6 +324,12 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
     ...string[]
   ];
   const refs = people.map((_, i) => `p${i + 1}`) as [string, ...string[]];
+  /** On an ordinary day every place is somebody else's: asked for in one list, two of them choose the same one. */
+  const day = why === 'time' && !!fame && chosen.length > 0;
+  const turn = (i: number): [string, ...string[]] => {
+    const own = refs.filter((_, at) => at % chosen.length === i);
+    return (own.length ? own : refs) as [string, ...string[]];
+  };
   const drewLately = at - lastIn(nameId, 'drawing') < 3.5 * DAY;
   /** Left to themselves nobody ever draws anything: some days it is a day for it. */
   const canvas =
@@ -327,26 +340,35 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
     ? standingText([fame], seed)
     : `<standing>\n${name.name}: ${oneLine(currentCompany()?.id === nameId ? currentCompany()!.description : (actor?.bio ?? '')).slice(0, 400)} A small company hardly anybody has heard of.\n</standing>`;
   const news = fresh.map((_, i) => `n${i + 1}`) as [string, ...string[]];
+  const deedBy = (who: [string, ...string[]], place?: string) =>
+    z.object({
+      who: z.enum(who),
+      it_did: z.string(),
+      heart: z.enum(HEARTS),
+      ...(!place && { where: z.enum(where) }),
+      ...(posts.length > 0 &&
+        (!place || place === 'under') && {
+          post: z.enum([...(place ? [] : ['none']), ...posts.map((_, i) => `t${i + 1}`)] as [
+            string,
+            ...string[]
+          ])
+        }),
+      subject: z.string(),
+      text: z.string(),
+      ...(canvas && (!place || place === canvas) && { picture: z.string() }),
+      hours: z.number()
+    });
   const answered = await brain.json({
     task: 'fans.look',
-    lane: why === 'time' ? 'ambient' : 'react',
+    // A day that is over already is what the player comes back to: it does not queue behind everybody's chores.
+    lane: why === 'time' && clock.now() - at < 6 * HOUR ? 'ambient' : 'react',
     system: SYSTEM,
     maxTokens: 2400,
     schema: z.object({
       ...(news.length > 0 && !answer && { took: z.object({ how: z.enum(TAKES), what: z.enum(news) }) }),
-      people: z.array(
-        z.object({
-          who: z.enum(refs),
-          it_did: z.string(),
-          heart: z.enum(HEARTS),
-          where: z.enum(where),
-          ...(posts.length > 0 && { post: z.enum(['none', ...posts.map((_, i) => `t${i + 1}`)]) }),
-          subject: z.string(),
-          text: z.string(),
-          ...(canvas && { picture: z.string() }),
-          hours: z.number()
-        })
-      )
+      people: day
+        ? z.object(Object.fromEntries(chosen.map((place, i) => [`d${i + 1}`, deedBy(turn(i), place)])))
+        : z.array(deedBy(refs))
     }),
     prompt: [
       worldBrief({ news: 0, at }),
@@ -359,26 +381,39 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
       `<people>\n${people.map((one, i) => `${refs[i]}${one.id === to ? ' ANSWERED' : ''}: ${cardOf(one, name, fame)}`).join('\n')}\n</people>`,
       answer && `<answer to="p1" where="${places.nameOf(answer.where)}">\n${quoted(answer.said)}\n</answer>`,
       rooms.length > 0 && `Places besides: ${rooms.map(({ id, what }) => `${id}: ${what}`).join('; ')}.`,
-      ASKS[why](fame, chosen),
+      ASKS[why](
+        fame,
+        chosen.map(
+          (place, i) =>
+            `d${i + 1}: ${FORM[place] ?? `in the place ${place}`}, by one of ${turn(i).join(', ')}`
+        )
+      ),
       canvas &&
-        `Whoever writes in the place ${canvas} has made something for it, by hand and unasked: picture says what one sees on it, out of their own life and work. For everybody else picture is empty.`
+        `Whoever writes in the place ${canvas} has made something for it, by hand and unasked: picture says what one sees on it, out of their own life and work, and one sentence of their text says that it is with it, what it shows and why they made it. For everybody else picture is empty.`
     ]
       .filter(Boolean)
       .join('\n')
   });
-  const done = answered.people;
+  type Done = z.infer<ReturnType<typeof deedBy>> & { where: string; post?: string; picture?: string };
+  const done = (
+    Array.isArray(answered.people)
+      ? answered.people
+      : chosen.map((where, i) => ({ ...(answered.people as Record<string, object>)[`d${i + 1}`], where }))
+  ) as Done[];
   const took = 'took' in answered ? (answered.took as { how: keyof typeof TOOK; what: string }) : undefined;
   fans.set((s) => void (s.asked = [...s.asked, Date.now()].slice(-60)));
   // Where nobody loves it yet, nobody was delighted.
   const loved = !!fame || Object.values(campOf(nameId)?.people ?? {}).some(({ heart }) => heart !== 'same');
   const by = took && loved ? (TOOK[took.how] ?? 0) : 0;
   const reason = took && fresh[news.indexOf(took.what)]?.title;
+  // Two questions about the same news can be under way at once. It moves them only once.
+  const stale = campOf(nameId)?.moods.some((mood) => mood.why === reason && Math.abs(at - mood.at) < 4 * DAY);
   editCamp(nameId, (camp) => {
     // What has just come out is still new to everybody but the one who got an answer.
     if (!answer) camp.askedAt = at;
-    if (by && reason) camp.moods.push({ at, by, why: reason });
+    if (by && reason && !stale) camp.moods.push({ at, by, why: reason });
   });
-  if (by && reason) {
+  if (by && reason && !stale) {
     bus.emit('fans.moved', { nameId, by, why: reason, at });
     if (Math.abs(by) >= 0.3)
       record({
@@ -401,7 +436,7 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
     const text = one.text.trim();
     // Now and then the number is forgotten. What they answer is what they talk about.
     const post =
-      posts[Number((one as { post?: string }).post?.slice(1)) - 1] ??
+      posts[Number(one.post?.slice(1)) - 1] ??
       posts
         .toSorted((a, b) => overlap(b.text, text) - overlap(a.text, text))
         .find((p) => overlap(p.text, text) > 0.1);
@@ -420,12 +455,11 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
       subject: oneLine(one.subject).slice(0, 140),
       text: text.slice(0, 3000),
       ...(acts && one.where === 'under' && post && { under: post.id }),
-      picture:
-        canvas && one.where === canvas
-          ? oneLine((one as { picture?: string }).picture ?? '').slice(0, 500)
-          : '',
+      picture: canvas && one.where === canvas ? oneLine(one.picture ?? '').slice(0, 500) : '',
       heart,
-      because: reasonIn(one.it_did),
+      // What came between them has a name also when they only said what they do about it.
+      because:
+        reasonIn(one.it_did) || (heart !== known && ['hurt', 'left', 'back'].includes(heart) && reason) || '',
       ...(known && { from: known }),
       why
     };
@@ -500,7 +534,7 @@ async function carryOut(
         from: { name: person.name, email: person.handles.email ?? `${person.id}@gmail.com` },
         subject: subject || text.split(/[.!?\n]/)[0].slice(0, 80),
         text,
-        ...(made && { attachments: [await attached(made)] }),
+        ...(made && { attachments: [await attached(made, subject)] }),
         ...{ actorId, category: 'primary', provenance: 'fictional', at }
       });
     if (sent) place = 'in a letter';
@@ -575,14 +609,20 @@ const drawn = (brief: string, by: Actor): Promise<MediaItem | null | undefined> 
     if (error instanceof BrainError) return undefined;
     throw error;
   });
-/** The picture as a file in a mail, with its true name and size. */
-async function attached({ url, sizeBytes }: MediaItem): Promise<EmailAttachment> {
+/** The picture as a file in a mail, named after what they wrote about it and with its true size. */
+async function attached({ url, sizeBytes }: MediaItem, about: string): Promise<EmailAttachment> {
   const from = parseVfsUrl(url);
   const file = from && (await vfs.stat(from.volume, from.path));
   const mime = from ? mimeOf(from.path) : (/^data:([^;,]+)/.exec(url)?.[1] ?? 'image/svg+xml');
   return {
     id: newId('att'),
-    name: `for-you.${extensionFor(mime) ?? 'png'}`,
+    name: `${
+      about
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu)
+        ?.slice(0, 5)
+        .join('-') ?? 'for-you'
+    }.${extensionFor(mime) ?? 'png'}`,
     mime,
     sizeBytes: file?.size ?? sizeBytes ?? Math.round(url.length * 0.75),
     url
@@ -593,13 +633,18 @@ async function attached({ url, sizeBytes }: MediaItem): Promise<EmailAttachment>
 
 const key = (nameId: Id, why: Why): string => `fans.look:${nameId}:${why}`;
 
-/** What people do by themselves in the next day or two is one question. */
-const lookAgain = (nameId: Id): void =>
-  void schedule(
+/**
+ * What people do by themselves in the next day or two is one question. It is counted from the day it was about: whoever
+ * skips a week finds what happened in it. After a longer time away the days lie further apart, not more of them.
+ */
+function lookAgain(nameId: Id, from: Ms = clock.now()): void {
+  const away = clock.now() - from;
+  schedule(
     'fans.look',
     { nameId, why: 'time' },
-    { in: chaos.float(26, 42) * HOUR, key: key(nameId, 'time') }
+    { at: from + Math.max(chaos.float(26, 42) * HOUR, away / 3), key: key(nameId, 'time') }
   );
+}
 
 /** Every other day somebody thinks of it by themselves. */
 function keepLooking(): void {
@@ -674,7 +719,7 @@ export function startFanLife(): Unsubscribe[] {
         if (!(error instanceof BrainError)) throw error;
         if (error.problem !== 'refused' && waitedFor(task) < DAY) return { retryIn: 30 * MINUTE };
       }
-      if (why === 'time') lookAgain(nameId);
+      if (why === 'time') lookAgain(nameId, at);
     }),
     onTask('fans.do', (payload, task) => carryOut(payload, task.at)),
     bus.on('headline', ({ actorId, importance, title, facts, about }) => {

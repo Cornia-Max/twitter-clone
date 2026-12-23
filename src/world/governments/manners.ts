@@ -97,7 +97,7 @@ export function justAsked(talk: TranscriptLine[]): boolean {
 }
 
 const CLERK =
-  /\b(send|give|show) (me|us) (the|your|a|some) ([\w,' ]{0,40})?(plans?|names?|numbers?|paperwork|details|documents?|proposal)\b|\b(bring|send|give|show) (me|us) (the|that|a|your) paper\b|\bin writing\b|\bon paper\b|\bpaperwork\b|\bno promises\b|\b(my|this) office (will|can|needs|has)\b/i;
+  /\b(send|give|show) (me|us) (the|your|a|some) ([\w,' ]{0,40})?(plans?|names?|numbers?|paperwork|details|documents?|proposal)\b|\b(bring|send|give|show) (me|us) (the|that|a|your) paper\b|\bin writing\b|\bon paper\b|\b(?:do|finish|file|complete|fill (?:out|in)|bring|send|show|need|want|see|get|with|without|until|after|first) (?:(?:me|us|all|the|your|that|a|some) ){0,3}paperwork\b|\bpaperwork (?:first|in order|done|ready)\b|\bno promises\b|\b(my|this) office (will|can|needs|has)\b/i;
 
 /** Sentences, each with the space behind it. The full stop in 'Mr. Never Closes' ends none. */
 const sentencesOf = (text: string): string[] =>

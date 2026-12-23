@@ -130,7 +130,7 @@ export function cardsOf(
     at: dayOf(one),
     standing: 'idea',
     launch: one,
-    ...(one.candidate && { notBefore: one.candidate.readyAt })
+    ...(one.candidate && one.candidate.readyAt > now && { notBefore: one.candidate.readyAt })
   }));
   return [...behind, ...ideas].sort(
     (a, b) => Number(a.standing === 'out') - Number(b.standing === 'out') || a.at - b.at
@@ -245,6 +245,12 @@ function bind(plan: Wanted, model: InternalModel): boolean {
   return true;
 }
 
+/** What a plan was waiting for has gone out under another name, as in worlds from before plans kept what is theirs. */
+const lost = ({ seed }: Candidate): boolean =>
+  Object.values(inside.get().models).some(
+    ({ candidate, state }) => candidate.seed === seed && state !== 'inside'
+  );
+
 /** Until when a plan has to wait, and the day on which it finds its model. */
 function lookAhead(id: Id): void {
   const plan = wanted.get().plans.find((one) => one.id === id);
@@ -253,7 +259,7 @@ function lookAhead(id: Id): void {
     other !== id && candidate ? [candidate.seed] : []
   );
   const far = ({ basedOn }: Candidate): number => apart(plan, basedOn);
-  const kept = plan.candidate;
+  const kept = plan.candidate && !lost(plan.candidate) ? plan.candidate : undefined;
   const found = kept && far(kept) < 1 ? kept : laterFor(plan.labId, others, far);
   const candidate = kept && !(found && far(found) < 1) ? kept : found;
   // Reality has not been looked at yet. The next look at the calendar asks again.
@@ -285,6 +291,7 @@ export function serve(labId: Id): void {
 async function arrive(id: Id): Promise<void | { retryIn: Ms }> {
   const plan = wanted.get().plans.find((one) => one.id === id);
   if (!plan?.candidate || !chairOf(plan.labId)) return undefined;
+  if (lost(plan.candidate)) return lookAhead(id);
   const { candidate, labId } = plan;
   const mine = (): InternalModel | undefined =>
     Object.values(inside.get().models).find((model) => model.candidate.seed === candidate.seed);

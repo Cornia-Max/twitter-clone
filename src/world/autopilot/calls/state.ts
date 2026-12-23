@@ -33,6 +33,8 @@ export interface PhoneTalk {
   who: string;
   number: string;
   actorId?: Id;
+  /** What stood on the display. */
+  about?: string;
   /** Why it rang them, in its own words. */
   goal?: string;
   /** The line of the log that made it ring them. */
@@ -46,6 +48,12 @@ export interface PhoneTalk {
   tookOver?: boolean;
   /** Something came up that the player decides. */
   pending?: string[];
+  /** What the player told it for this call: whispered, or said yes to before it rang. It holds until the end. */
+  orders?: string[];
+  /** The orders were given before the call, as a yes to a question. */
+  approved?: boolean;
+  /** How often it has tried to reach them for this. */
+  tries?: number;
   title?: string;
   wanted?: string;
   result?: string;
@@ -142,7 +150,8 @@ export const liveCall = createSlice(
     watched: false,
     /** Why the call that rings now is left to the player, when it could not take it. */
     why: undefined as string | undefined,
-    whispers: [] as { text: string; used: boolean }[]
+    /** `used`: it has done it in its own words. `late`: the call ended before. */
+    whispers: [] as { text: string; used: boolean; late?: boolean }[]
   }),
   { persist: false }
 );

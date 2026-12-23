@@ -192,5 +192,16 @@ export interface DealsService {
     companyId?: Id;
     transcript: TranscriptLine[];
   }): Ability;
+  /** Puts credits at a cloud or a lab on the player's balance there, or keeps them until the first login. Says what was done. */
+  grantCredits(input: {
+    provider: string;
+    amountCents: Cents;
+    from: { name: string; email: string; actorId?: Id };
+    why: string;
+    at: Ms;
+    provenance?: 'simulated';
+  }): string;
+  /** The name of the provider when credits there have to wait, because the player never signed in to it. */
+  creditsWaitAt(provider: string): string | undefined;
   partners: PartnersDesk;
 }

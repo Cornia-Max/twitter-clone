@@ -19,6 +19,7 @@ import { readJournal } from '@/world/journal';
 import { usd } from '@/world/money';
 import { isSettled, pay } from '@/world/pay';
 import { z } from 'zod';
+import { handIn, planNudge } from './advert';
 import { mentions, redeemGrants, say } from './deliver';
 import { spokenWith } from './draft';
 import { companyOf, DEALS, playerHosts, stateOf } from './parties';
@@ -80,8 +81,7 @@ function onPost(text: string, id: Id, at: Ms): void {
     // The next one of a series only counts within its own period.
     if (duty.metAt && duty.everyMs && duty.dueAt && at < duty.dueAt - duty.everyMs) continue;
     served.add(agreement.id);
-    meetObligation(agreement.id, duty.id, `You posted on X: ${duty.text}`, { at, evidence: `post:${id}` });
-    tell(agreement, 'Obligation fulfilled', duty.text, at);
+    handIn(agreement, duty, id, at);
   }
 }
 
@@ -224,7 +224,7 @@ export function planWatch(agreement: Agreement): void {
   const { id, status, obligations, owner } = agreement;
   for (const duty of obligations) {
     if (duty.by !== 'player') continue;
-    const keys = [`remind:${duty.id}`, `autopay:${duty.id}`, `review:${duty.id}`];
+    const keys = [`remind:${duty.id}`, `autopay:${duty.id}`, `review:${duty.id}`, `nudge:${duty.id}`];
     keys.forEach(cancelTask);
     if (status !== 'signed' || duty.status !== 'open' || !duty.dueAt) continue;
     const { dueAt } = duty;
@@ -233,6 +233,7 @@ export function planWatch(agreement: Agreement): void {
       schedule('deals.autopay', payload, { at: dueAt - 2 * HOUR, key: `autopay:${duty.id}` });
     if (dueAt - REMIND > clock.now())
       schedule('deals.remind', payload, { at: dueAt - REMIND, key: `remind:${duty.id}` });
+    planNudge(agreement, duty);
     if (owner === DEALS && (!duty.check || duty.check.kind === 'report'))
       schedule('deals.review', payload, { at: dueAt - HOUR, key: `review:${duty.id}` });
   }

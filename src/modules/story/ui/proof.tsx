@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { brainAvailable, BrainError } from '@/brain';
 import { openApp, share, toast } from '@/os/api';
 import { useMediaUrl, vfsUrl } from '@/ui/media-url';
-import { finished, KINDS, saveProof, writeProof } from '@/world/story';
+import { finished, KINDS, notInProof, saveProof, writeProof } from '@/world/story';
 import { Area, Busy, Button, Field, Pick, QUIET, RED, RULE, TextLink } from './parts';
 import type { Proof, ProofKind, Story } from '@/world/story';
 
@@ -78,6 +78,9 @@ export function ProofPage({
   };
   const save = async (): Promise<Proof | undefined> => {
     if (busy) return undefined;
+    const no = notInProof(`${name}\n${text}`);
+    setTrouble(no ?? '');
+    if (no) return undefined;
     setBusy('saving');
     try {
       const saved = await saveProof(story.id, { id: proof?.id, kind, name: name || story.title, text });
@@ -176,7 +179,13 @@ export function ProofPage({
           <>
             <Button
               kind='ink'
-              onClick={() => void share({ media: vfsUrl(proof.volume, proof.path), title: proof.name })}
+              onClick={() =>
+                void share({
+                  media: vfsUrl(proof.volume, proof.path),
+                  title: proof.name,
+                  ...(proof.picture && { picture: vfsUrl(proof.volume, proof.picture) })
+                })
+              }
             >
               Send
             </Button>

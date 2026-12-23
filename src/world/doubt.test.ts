@@ -17,6 +17,9 @@ describe('asking for proof', () => {
     'numbers please',
     'got a source for the 40% thing?',
     'ok prove it',
+    'We will wait for the numbers before we clap.',
+    'Send the same speed numbers for the big one.',
+    'Show the timings and we will believe it.',
     'i want that in writing',
     'Fair start imo. Put the numbers on the page when you have them.'
   ])('%s', (text) => expect(asksForProof(text)).toBe(true));

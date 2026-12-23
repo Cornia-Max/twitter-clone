@@ -9,7 +9,7 @@ import { headlines } from '../headlines';
 import { hurried } from '../pace';
 import { getPlayer } from '../player';
 import { settings } from '../settings';
-import { presentable, secrets } from './private';
+import { presentable, secrets, staysHere } from './private';
 import { alike, keyOf, lookAt } from './where';
 import { joined, PLACES, share, telling, wordsIn } from './words';
 import { touches, worthChecking } from './when';
@@ -19,7 +19,7 @@ import type { Id, Ms } from '@/contracts/common';
 import type { Found } from './where';
 import type { PlaceId } from './words';
 
-export { belongsToPlayer } from './private';
+export { belongsToPlayer, keepsBack } from './private';
 
 /*
  * Everybody looks things up before they answer. Claude remembers the world up to the day its training ended; whoever is
@@ -360,6 +360,9 @@ function unanswered({ who, transcript }: Question): string {
 function opens(question: Question): boolean {
   const words = unanswered(question);
   if (!words.trim() || !worthChecking(words, familiar(question))) return false;
+  // 'And since when?' is still about what was said two lines before.
+  const lately = question.transcript.slice(-5).map(({ text }) => text.slice(-3000));
+  if (staysHere(lately.join('\n'))) return false;
   return true;
 }
 
@@ -373,7 +376,7 @@ async function search(question: Question, known: Kept[]): Promise<Kept[]> {
       where === 'github' || where === 'huggingface' || where === 'x'
         ? publicName(where, query, mine, question)
         : presentable(query, mine, openNames(question));
-    if (!clean) return [];
+    if (!clean || staysHere(clean)) return [];
     const key = keyFor(where, clean);
     if (asked.has(key) || used('searched') + asked.size >= MOST.searched) return [];
     asked.add(key);

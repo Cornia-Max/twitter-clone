@@ -103,11 +103,7 @@ export function Users(): React.JSX.Element {
           </button>
         ))}
       </div>
-      <Waiting
-        work={dayKey(lab.id)}
-        text='Reading what came in since yesterday'
-        onAgain={() => void meetUsers(lab.id)}
-      />
+      <Waiting work={dayKey(lab.id)} text='Reading what came in' onAgain={() => void meetUsers(lab.id)} />
       <ul className='mt-1'>
         {list.slice(0, 40).map((user) => (
           <li key={user.id} className='border-b border-(--line) last:border-0'>

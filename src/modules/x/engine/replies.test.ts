@@ -231,10 +231,12 @@ describe('what a person writes', () => {
   it('a famous voice is made of own words, not of what they passed on', () => {
     const latest = [
       real({ id: '1', text: 'RT @SpaceX: Falcon 9 has landed again tonight', repostOfId: '9' }),
-      real({ id: '2', text: 'the moon should be a state' })
+      real({ id: '2', text: 'the moon should be a state' }),
+      real({ id: '3', text: '@somebody Hi, sorry to hear that. Please send us a DM' })
     ];
     const voice = voiceFrom(profile({ latest }), 'public_figure');
     expect(voice).toContain('moon');
+    expect(voice).not.toContain('sorry');
     expect(voice).not.toContain('Falcon');
   });
 });

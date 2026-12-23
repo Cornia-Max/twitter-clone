@@ -16,7 +16,7 @@ import { AutopilotBar } from './autopilot';
 import { Desk, Diary, Teams } from './desk';
 import { AskFor, RequestRow } from './requests';
 import { Ways } from './ways';
-import { Badge, Block, Button, Empty, INK, LINE, Page, QUIET, Row, useConsole } from '../kit';
+import { Badge, Block, Button, Empty, INK, LINE, MARKS, Page, QUIET, Row, useConsole } from '../kit';
 import type { Figure } from '@/contracts/hq';
 
 const KIND: Record<Figure['kind'], { label: string; title: string }> = {
@@ -117,15 +117,17 @@ export function CashChart({ days = 90 }: { days?: number }): React.JSX.Element {
   if (now - (firm.business?.at ?? firm.since) < 2 * DAY || points.length < 2)
     return <Empty>The curve starts once there are a few days of business to show.</Empty>;
   return (
-    <LineChart
-      label='Cash in the company'
-      height={190}
-      area
-      xType='time'
-      series={[{ name: 'Cash', color: 'var(--ac)', points }]}
-      formatY={(y) => usd(y * 100, { compact: true })}
-      legend={false}
-    />
+    <div className={MARKS}>
+      <LineChart
+        label='Cash in the company'
+        height={190}
+        area
+        xType='time'
+        series={[{ name: 'Cash', color: 'var(--mark)', points }]}
+        formatY={(y) => usd(y * 100, { compact: true })}
+        legend={false}
+      />
+    </div>
   );
 }
 
@@ -179,14 +181,10 @@ export function Home(): React.JSX.Element {
         </p>
       )}
       {(seat || firm.kind === 'held') && <AutopilotBar />}
-      <Ways />
-      <Numbers />
-      <div className='grid items-start gap-4 @4xl/console:grid-cols-[minmax(0,1fr)_340px]'>
-        <div className='min-w-0 space-y-4'>
+      {/* What waits for an answer comes before everything one could begin. */}
+      {(seat || waiting.length > 0) && (
+        <div className='mb-4 space-y-4 empty:hidden'>
           {seat && <Desk seat={seat} />}
-          <Block>
-            <AskFor />
-          </Block>
           {waiting.length > 0 && (
             <Block title='Needs your approval' flush>
               {waiting.map((t) => (
@@ -194,6 +192,15 @@ export function Home(): React.JSX.Element {
               ))}
             </Block>
           )}
+        </div>
+      )}
+      <Ways />
+      <Numbers />
+      <div className='grid items-start gap-4 @4xl/console:grid-cols-[minmax(0,1fr)_340px]'>
+        <div className='min-w-0 space-y-4'>
+          <Block>
+            <AskFor />
+          </Block>
           <Teams />
           <Block
             title='Cash'

@@ -43,3 +43,61 @@ export const neutral = (text: string): string =>
     .replace(/\b(?:him|her)self\b/gi, (one) => like(one, 'themselves'))
     .replace(/\bhim\b/gi, (one) => like(one, 'them'))
     .replace(/\bhis\b/gi, (one) => like(one, 'their'));
+
+const quote = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** On a card that the player reads they are "you", whatever it was called when it was written: 'Alex decides' -> 'you decide'. */
+export function toYou(text: string, name: { first: string; last?: string }): string {
+  const first = quote(name.first.trim());
+  if (!first) return text;
+  const who = `\\b${first}(?: ${quote(name.last ?? '')})?`;
+  const start = (at: number, all: string): boolean => /(?:^|[.!?]\s+|\n)$/.test(all.slice(0, at));
+  const you = (at: number, all: string, word: string): string =>
+    start(at, all) ? word[0].toUpperCase() + word.slice(1) : word;
+  return text
+    .replace(/\u2019/g, "'")
+    .replace(
+      new RegExp(
+        `${who}'s (call|decision|company|turn|yes|no|word|okay|approval|calendar|answer|side)\\b`,
+        'g'
+      ),
+      (_, what: string, at: number, all: string) => `${you(at, all, 'your')} ${what}`
+    )
+    .replace(
+      new RegExp(`${who}'s (been|got|had|gone|asked|said|told|decided)\\b`, 'g'),
+      (_, did: string, at: number, all: string) => `${you(at, all, 'you')}'ve ${did}`
+    )
+    .replace(
+      new RegExp(`\\b(is|was|has|does) ${first}\\b`, 'gi'),
+      (_, verb: string) => `${like(verb, plural(verb))} you`
+    )
+    .replace(
+      new RegExp(`${who} ((?:also|only|really|still|just|always|never|personally) )?([a-z']+)`, 'g'),
+      (_, how: string | undefined, verb: string, at: number, all: string) =>
+        `${you(at, all, 'you')} ${how ?? ''}${/^(?:and|or|from|at|to|with|for|about|by|on|in)$/.test(verb) ? verb : plural(verb)}`
+    )
+    .replace(new RegExp(`${who}'s\\b`, 'g'), (_, at: number, all: string) => you(at, all, 'your'))
+    .replace(new RegExp(`${who}\\b`, 'g'), (_, at: number, all: string) => you(at, all, 'you'))
+    .replace(/\byou or you\b/gi, 'you');
+}
+
+/** Without the full stop that the line it goes into has of its own. */
+export const bare = (text: string): string => text.trim().replace(/[.\s]+$/, '');
+
+/** A button and a headline hold a few words: the first thing that is said, as far as it fits. */
+export function brief(text: string, max: number): string {
+  const whole = bare(text);
+  if (whole.length <= max) return whole;
+  const parts = whole.split(
+    /(?<=[^\d]),\s|[;:.]\s|\s[-\u2013\u2014]\s|\s(?=(?:and|but|so|because|if|which)\b)/
+  );
+  let out = parts[0];
+  for (const part of parts.slice(1)) {
+    const more = whole.slice(0, whole.indexOf(part, out.length) + part.length);
+    if (more.length > max) break;
+    out = more;
+  }
+  if (out.length < max * 0.4) out = whole;
+  if (out.length <= max) return bare(out).replace(/,$/, '');
+  const cut = out.slice(0, max + 1).replace(/\s+\S*$/, '');
+  return bare(cut).replace(/[,;:]?(?:\s+(?:and|or|the|a|an|to|for|of|with|at|by|in|on|from|is|that))*$/i, '');
+}

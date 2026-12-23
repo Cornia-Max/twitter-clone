@@ -1,14 +1,18 @@
 import { oneLine, quoted } from '@/brain/quote';
-import { clock, DAY } from '@/kernel/clock';
+import { brainAvailable } from '@/brain';
+import { clock, DAY, HOUR } from '@/kernel/clock';
+import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { addSource, addUndo, arrived, talkMatter } from '@/world/autopilot';
+import { clockWaits } from '@/kernel/time';
+import { addSource, addUndo, arrived, autopilot, pilotOf, running, talkMatter } from '@/world/autopilot';
+import { localHour } from '@/world/autopilot/calls';
 import { getActor } from '@/world/actors';
 import { inHomeTime } from '@/world/brief';
 import { readTalk } from '@/world/helper';
 import { usd } from '@/world/money';
-import { seats } from '@/world/seats';
+import { activeSeat, seats } from '@/world/seats';
 import { offerJob, postOpening, rejectCandidate } from './crew';
-import { answered } from './desk';
+import { answered, freshDesk } from './desk';
 import { handleIncident } from './money';
 import { activePeople, appPath, getFirm, getThread, hq, nameOf, runs, talks } from './state';
 import { approve, daysOf, drop, giveOrder, say, threadPath } from './talk';
@@ -93,35 +97,39 @@ function plans(firm: Firm): Matter[] {
 }
 
 function desk(firm: Firm): Matter[] {
-  return (seats.get().byId[firm.id]?.decisions ?? [])
-    .filter((d) => d.status === 'open' && !answered(d.threadId))
-    .slice(0, 5)
-    .flatMap((d): Matter[] => {
-      const thread = getThread(d.threadId);
-      if (!thread) return [];
-      return [
-        {
-          id: `firm:desk:${d.id}`,
-          area: 'desk',
-          title: `${nameOf(d.by)}: ${d.title}`,
-          actorId: d.by,
-          at: d.at,
-          dueAt: d.dueAt,
-          stamp: 'open',
-          facts: `${oneLine(`${nameOf(d.by)} needs a decision. When nobody decides: ${d.otherwise}`)}\n<what_they_say>\n${quoted(d.text)}\n</what_they_say>`,
-          story: d.text,
-          theirs: '',
-          app: 'admin',
-          path: appPath(firm, threadPath(thread)),
-          acts: [
-            writes(
-              thread,
-              'decides it, in "text": yes, no or another way, who does what until when. One to four short sentences, no greeting'
-            )
-          ]
-        }
-      ];
-    });
+  return (
+    (seats.get().byId[firm.id]?.decisions ?? [])
+      .filter((d) => d.status === 'open' && !answered(d.threadId))
+      // What would be too late first.
+      .sort((a, b) => a.dueAt - b.dueAt)
+      .slice(0, 12)
+      .flatMap((d): Matter[] => {
+        const thread = getThread(d.threadId);
+        if (!thread) return [];
+        return [
+          {
+            id: `firm:desk:${d.id}`,
+            area: 'desk',
+            title: `${nameOf(d.by)}: ${d.title}`,
+            actorId: d.by,
+            at: d.at,
+            dueAt: d.dueAt,
+            stamp: 'open',
+            facts: `${oneLine(`${nameOf(d.by)} needs a decision. When nobody decides: ${d.otherwise}`)}\n<what_they_say>\n${quoted(d.text)}\n</what_they_say>`,
+            story: d.text,
+            theirs: '',
+            app: 'admin',
+            path: appPath(firm, threadPath(thread)),
+            acts: [
+              writes(
+                thread,
+                'decides it, in "text": yes, no or another way, who does what until when. One to four short sentences, no greeting'
+              )
+            ]
+          }
+        ];
+      })
+  );
 }
 
 /** What was ordered and is done: somebody has to read it. */
@@ -387,7 +395,42 @@ function starts(firm: Firm): Act[] {
   return acts;
 }
 
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    /** The people of a house bring their matters to whoever sits in for the head. */
+    'firm.morning': { companyId: string; run: string };
+  }
+}
+const MORNING = 8;
+const nextMorning = (now = clock.now()): number =>
+  now - (now % HOUR) + (((MORNING - Math.floor(localHour(now)) + 23) % 24) + 1) * HOUR;
+
+/** An office with a deputy in it is not empty: also on days that nobody looks at, somebody comes with a matter. */
+function mornings(): Unsubscribe[] {
+  let runs = '';
+  const set = (): void => {
+    const now = running().filter(({ companyId }) => activeSeat(companyId));
+    const key = now.map(({ run }) => run).join();
+    if (key === runs) return;
+    runs = key;
+    for (const { companyId, run } of now)
+      schedule('firm.morning', { companyId, run }, { at: nextMorning(), key: `firm.morning:${companyId}` });
+  };
+  set();
+  return [
+    autopilot.subscribe(set),
+    onTask('firm.morning', async ({ companyId, run }) => {
+      const pilot = pilotOf(companyId);
+      if (!pilot?.on || pilot.run !== run || !activeSeat(companyId)) return;
+      schedule('firm.morning', { companyId, run }, { at: nextMorning(), key: `firm.morning:${companyId}` });
+      // Nobody is asked for more than one day's matters: what is on the desk goes first.
+      if (brainAvailable('react')) await clockWaits(freshDesk(companyId)).catch(() => undefined);
+    })
+  ];
+}
+
 export const startAutopilotOffice = (): Unsubscribe[] => [
+  ...mornings(),
   addSource({
     id: 'firm',
     list: async ({ companyId }) => {

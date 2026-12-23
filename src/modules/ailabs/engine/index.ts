@@ -13,8 +13,9 @@ import { startDoors } from './inside/doors';
 import { carryOutAll, startSiteWork } from './inside/change';
 import { startOpening } from './inside/open';
 import { startLaunches } from './inside/launch';
-import { startLineup } from './inside/lineup';
+import { startLeaks } from './inside/leak';
 import { startWanted } from './inside/wanted';
+import { startWays } from './inside/ways';
 import { startTrials } from './inside/behaviour';
 import { startPeople } from './people';
 import { startAnswers } from './race/answer-back';
@@ -80,6 +81,7 @@ export function start(): () => void {
   startKnowledge();
   startStatus();
   startDoors();
+  startWays();
   const stops = [
     startReleases(),
     watchNewcomers(),
@@ -87,7 +89,7 @@ export function start(): () => void {
     ...startOpened(),
     startPlans(),
     startLaunches(),
-    startLineup(),
+    startLeaks(),
     ...startWanted(),
     startTrials(),
     ...startAnswers(),

@@ -33,6 +33,8 @@ export interface PressService {
   article(url: string): SimArticle | undefined;
   /** A newsroom writes about an event it has looked into itself. `outletActorId`: the paper, or one of its reporters. */
   cover?(input: { outletActorId: Id; headlineId: Id; angle: string; at: Ms }): void;
+  /** These events never happened: whoever is still writing about one of them stops. */
+  drop?(headlineIds: Id[]): void;
 }
 
 declare module '@/kernel/bus' {

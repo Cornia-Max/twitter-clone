@@ -11,15 +11,13 @@ const ID = 'org:acme.dev';
 let welcome = '';
 const change = vi.fn();
 const plan = (more: object): object => ({
-  site: '',
-  path: '/',
-  page: '',
-  parts: [],
+  jobs: [],
   instead: false,
   undo: false,
   question: '',
   ...more
 });
+const job = (where: string, what: string): object => ({ where, path: '', what });
 const say = async (words: string, answer: object): Promise<void> => {
   vi.spyOn(brain, 'json').mockResolvedValueOnce(plan(answer) as never);
   await sayFront(ID, words);
@@ -66,7 +64,9 @@ describe('changing the public face by saying so', () => {
   });
 
   it('does it on the site and in the app, and takes all of it back', async () => {
-    await say('orange, and say hi', { site: 'Make it orange', parts: [{ id: 'welcome', text: 'Hi' }] });
+    await say('orange, and say hi', {
+      jobs: [job('website', 'Make the main button orange'), job('welcome', 'Hi')]
+    });
     expect(states()).toEqual(['done']);
     expect(change).toHaveBeenCalledWith(expect.objectContaining({ host: 'acme.dev', byId: ID }));
     expect(welcome).toBe('Hi');
@@ -76,12 +76,12 @@ describe('changing the public face by saying so', () => {
   });
 
   it('works on what stands there now, one step back at a time, and keeps it when something fails', async () => {
-    await say('greet them', { parts: [{ id: 'welcome', text: 'Hi' }] });
-    await say('no, longer', { instead: true, parts: [{ id: 'welcome', text: 'Hi there, you' }] });
+    await say('greet them', { jobs: [job('welcome', 'Hi')] });
+    await say('no, longer', { instead: true, jobs: [job('welcome', 'Hi there, you')] });
     expect(welcome).toBe('Hi there, you');
     expect(states()).toEqual(['done', 'done']);
     change.mockResolvedValueOnce(null);
-    await say('no, a dragon', { instead: true, site: 'Draw a dragon' });
+    await say('no, a dragon', { instead: true, jobs: [job('website', 'Draw a dragon at the top')] });
     expect(states()).toEqual(['failed', 'done', 'done']);
     expect(welcome).toBe('Hi there, you');
     takeBackFront(front.get().items[1].id);
@@ -89,7 +89,7 @@ describe('changing the public face by saying so', () => {
   });
 
   it('takes the last one back on a word, says why something did not work, and forgets what was cut off', async () => {
-    await say('greet them', { parts: [{ id: 'welcome', text: 'Hi' }] });
+    await say('greet them', { jobs: [job('welcome', 'Hi')] });
     await say('take that back', { undo: true });
     expect(welcome).toBe('Hello');
     expect(states()).toEqual(['undone']);
@@ -99,5 +99,33 @@ describe('changing the public face by saying so', () => {
     front.set((s) => void (s.items[0].state = 'busy'));
     settleFront();
     expect(states()[0]).toBe('failed');
+  });
+
+  it('does nothing at a place that was only written down as a label', async () => {
+    await say('a line in the app', {
+      jobs: [job('website', 'Claude app'), job('new_page', 'banner'), job('welcome', 'Happy holidays')]
+    });
+    expect(welcome).toBe('Happy holidays');
+    expect(change).not.toHaveBeenCalled();
+    expect(states()).toEqual(['done']);
+  });
+
+  it('asks, and takes what is said next as the answer to that', async () => {
+    await say('put on our page that it is slow', { question: 'Which page?' });
+    expect(states()).toEqual(['asked']);
+    await say('the greeting', { jobs: [job('welcome', 'It is slow today')] });
+    expect(states()).toEqual(['done']);
+    expect(front.get().items[0].words).toContain('put on our page that it is slow');
+    const { prompt } = vi.mocked(brain.json).mock.lastCall![0];
+    expect(prompt).toContain('Which page?');
+  });
+
+  it('keeps the newer words when the older order is taken back', async () => {
+    await say('greet them', { jobs: [job('welcome', 'Hi')] });
+    await say('another greeting', { jobs: [job('welcome', 'Good evening')] });
+    takeBackFront(front.get().items[1].id);
+    expect(welcome).toBe('Good evening');
+    takeBackFront(front.get().items[0].id);
+    expect(welcome).toBe('Hello');
   });
 });

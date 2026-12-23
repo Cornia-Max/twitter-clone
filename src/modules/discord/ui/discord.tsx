@@ -11,6 +11,7 @@ import { channelOf, guilds, live, SERVICE, serverOf, useMe, useServer } from '..
 import { actorOf } from '../engine/people';
 import { Backdrop, Card, Login, Register } from './auth';
 import { Chat } from './chat';
+import { bring } from './composer';
 import { Discover } from './discover-page';
 import { asTab, Friends } from './friends';
 import { BellIcon, CompassIcon, HomeIcon, InboxIcon } from './icons';
@@ -104,6 +105,13 @@ export default function Discord({ path, host, surface, navigate, back }: Surface
     )
       navigate(nextOf(path) ?? '/channels/@me', { replace: true });
   }, [inside, route.at, path, surface, navigate]);
+
+  useEffect(() => {
+    const files = new URLSearchParams(path.split('?')[1] ?? '').get('share');
+    if (!inside || !files) return;
+    bring(files.split(','));
+    navigate('/channels/@me', { replace: true });
+  }, [inside, path, navigate]);
 
   const restriction = restrictionOf(SERVICE);
   const page = (): React.JSX.Element | null => {

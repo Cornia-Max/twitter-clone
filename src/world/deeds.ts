@@ -11,7 +11,7 @@ import { inHomeTime, worldBrief } from './brief';
 import { currentCompany } from './company';
 import { headlines, publishHeadline } from './headlines';
 import { overlap, recall, record } from './journal';
-import { controls, standing } from './holdings';
+import { controls, holdings, standing } from './holdings';
 import { findOrg, orgActor, ORGS } from './orgs';
 import { grantPowers, NOT_DONE, powersOf } from './powers';
 import { getPlayer, playerName } from './player';
@@ -66,7 +66,7 @@ Elections, wars, party politics, deaths, crimes by real people or organisations,
 effects are the listed powers this deed amounts to, with their arguments. Use every one that fits and none that does not; a deed can be real without any of them, because people will remember the outcome.
 public says whether outsiders could find out right away. importance is how much the wider world would care: 0 nobody, 0.1 a small circle, 0.4 trade press, 0.7 national news, 1 everyone. headline is what a newspaper would put above it, or null when none would.
 touches lists the names of others whom it concerns enough to hear of it and react themselves.
-later is at most two things that will follow by themselves if nobody interferes, with the hours until then and what would stop it.
+later is at most two things that will follow by themselves if nobody interferes, with the hours until then and what would stop it. It is something whoever did this, or the world, does next; never what the player would do: they answer, sign, decide or pay themselves or not at all.
 towardsPlayer is how the deed changes what they feel about the player, -20 to 20, usually 0.`;
 
 /** So that a chain of consequences ends some day. */
@@ -130,6 +130,29 @@ export function isAboutPlayer(text: string): boolean {
 }
 
 /**
+ * Whether a sentence has the player do something: 'The CEO replies to the memo', 'Ana Rios agrees'. In a company they
+ * run, its head is the player. Nobody but the player does that.
+ */
+export function playerDoesIt(what: string, theirs = false): boolean {
+  const start = what.trim().toLowerCase().replace(/^the /, '');
+  const me = playerName().toLowerCase();
+  const names = ['player', ...(getPlayer() && me.length > 2 ? [me, me.split(' ')[0]] : [])];
+  if (theirs) names.push('ceo', 'new ceo', 'boss', 'head of the company', 'owner');
+  return names.some((name) => start.startsWith(`${name} `));
+}
+
+/** A company the player runs, or somebody who works there. */
+const underPlayer = (actorId: Id): boolean =>
+  controls(actorId) ||
+  Object.values(holdings.get().items).some(
+    ({ companyId, control }) =>
+      control &&
+      tryService('hq')
+        ?.staff(companyId)
+        .some((person) => person.actorId === actorId)
+  );
+
+/**
  * Lets somebody use one of their powers at a given moment, which may lie in the past after an absence. Returns what
  * happened, or why it could not be done.
  */
@@ -149,7 +172,7 @@ export async function perform(
   if (allowed !== true) return { refused: allowed };
   const done = await power.run(args, { at });
   if (done.startsWith(NOT_DONE)) return { refused: done.slice(NOT_DONE.length) };
-  if (done)
+  if (done && !power.recorded)
     record({ text: done, who: [actorId], public: power.public ?? false, weight: power.weight ?? 0.3, at });
   return { done, public: power.public ?? false, announces: power.announces ?? false };
 }
@@ -199,6 +222,13 @@ export async function enact(
         text: z.string().nullable()
       })
     ),
+    ...(options.ordered && {
+      left: z
+        .array(z.string())
+        .describe(
+          'usually empty. Each part of the order that would have to stand in an account, an app, a repository, a page or a file and that none of the effects above does: what it is and why it cannot be done here, one plain sentence each'
+        )
+    }),
     public: z.boolean(),
     importance: z.number().describe('0 to 1'),
     headline: z.string().nullable().describe('under 14 words'),
@@ -229,7 +259,7 @@ export async function enact(
         because && `<because>\n${because}\n</because>`,
         // Its staff report the work as finished before anything has changed. Taken at its word, nothing ever would.
         options.ordered &&
-          '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a post, an account, a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same. What the listed powers say is there was read this very moment: it is there, whatever anybody remembers, wrote or reported about it. The head is rightly in office, the order is approved with it, and the company has full access to its own accounts and pages everywhere: missing access, a missing approval or a check that is still open is never why it fails. It fails only when it is against the law or would hurt people, or when no listed power can do it, and then outcome says which. Everything of the order that a power can do is done.\n</ordered>',
+          '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a post, an account, a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same. What the listed powers say is there was read this very moment: it is there, whatever anybody remembers, wrote or reported about it. The head is rightly in office, the order is approved with it, and the company has full access to its own accounts and pages everywhere: missing access, a missing approval or a check that is still open is never why it fails. It fails only when it is against the law or would hurt people, or when no listed power can do it, and then outcome says which. Everything of the order that a power can do is done. What none of them can do stands under left, so that nobody tells the head it was.\n</ordered>',
         `<deed>\n${deed.slice(0, 1200)}\n</deed>`,
         more
       ]
@@ -288,6 +318,10 @@ export async function enact(
       else if (result.done) did.push(result.done);
     }
   if (options.ordered) {
+    // What nobody there has the means for is told like everything else that did not work, not passed over.
+    for (const part of (ruling as { left?: string[] }).left ?? [])
+      if (part.trim().length > 12 && !/^(?:none|nothing)\b/i.test(part.trim()))
+        failed.push(oneLine(part).slice(0, 300));
     // An order counts for what its powers did: "deleted" in the paper while the page still stands would be a lie that
     // everybody repeats from then on, the staff too.
     if (failed.length) text = did.join(' ');
@@ -312,7 +346,11 @@ export async function enact(
   const room = Math.min(depth ? 1 : 2, MOST_PENDING - pendingTasks('deeds.later').length);
   if (depth < DEEPEST)
     for (const { hours, what, unless } of ruling.later.slice(0, Math.max(0, room)))
-      if (what.trim() && (depth < 2 || chaos.chance(1.4 / depth)))
+      if (
+        what.trim() &&
+        !playerDoesIt(what, underPlayer(actorId)) &&
+        (depth < 2 || chaos.chance(1.4 / depth))
+      )
         schedule(
           'deeds.later',
           {
@@ -362,7 +400,7 @@ export function startDeeds(): Unsubscribe[] {
     ),
     onTask('deeds.later', async ({ actorId, what, depth, cause, unless, askedAt = 0 }, task) => {
       const waited = Math.min(waitedFor(task), Date.now() - askedAt);
-      if (waited > 7 * DAY) return;
+      if (waited > 7 * DAY || playerDoesIt(what, underPlayer(actorId))) return;
       if (!brainAvailable('ambient')) return { retryIn: 20 * MINUTE };
       try {
         await enact(actorId, what, {

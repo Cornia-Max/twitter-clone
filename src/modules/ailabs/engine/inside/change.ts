@@ -394,6 +394,12 @@ export function carryOutAll(
   return done;
 }
 
+/** Where customers look up what the app costs. Labs whose page is not known tell it on a page of their own. */
+const PRICE_PAGE: Record<Id, { host: string; path: string }> = {
+  anthropic: { host: 'claude.com', path: '/pricing' },
+  openai: { host: 'chatgpt.com', path: '/pricing' }
+};
+
 /** Text of the terms and prices live at other addresses on every site, so they get a page of their own. */
 export const startSiteWork = (): Unsubscribe =>
   onTask('ailabs.site', async ({ labId, path, brief }, task) => {
@@ -403,6 +409,22 @@ export const startSiteWork = (): Unsubscribe =>
     if (!org || !entry || !sites || !chairOf(labId) || waitedFor(task) > 2 * DAY) return;
     const host = org.website ? new URL(org.website).host : entry.domain;
     try {
+      const list = path === 'prices' && PRICE_PAGE[labId];
+      // The page with the prices itself, so that it does not go on saying the old one.
+      if (list) {
+        const change = await sites
+          .change({
+            ...list,
+            byId: org.id,
+            brief: `${brief} Correct exactly these numbers wherever this page shows them, and nothing else. No banner, no note.`,
+            at: task.at
+          })
+          .catch((error) => {
+            if (error instanceof BrainError && !/^(refused|bad_output)$/.test(error.problem)) throw error;
+            return null;
+          });
+        if (change) return;
+      }
       if (path === '/') await sites.change({ host, path: '/', byId: org.id, brief, at: task.at });
       else
         await sites.announce({

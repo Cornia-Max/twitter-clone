@@ -20,12 +20,16 @@ const STAGE: Record<NonNullable<Thread['order']>['stage'], { label: string; tone
   proposed: { label: 'Needs your approval', tone: 'warn' },
   running: { label: 'In progress', tone: 'accent' },
   done: { label: 'Done', tone: 'good' },
+  failed: { label: 'Not done', tone: 'bad' },
   refused: { label: 'Refused', tone: 'bad' },
   dropped: { label: 'Stopped', tone: 'plain' }
 };
 export const StageBadge = ({ thread }: { thread: Thread }): React.JSX.Element =>
   thread.order!.asked && thread.order!.stage === 'talking' && !answered(thread.id) ? (
     <Badge tone='warn'>Your answer</Badge>
+  ) : thread.order!.asked && thread.order!.stage === 'dropped' ? (
+    // Nobody stopped it: the day came, and the company went on without an answer.
+    <Badge tone='plain'>Decided without you</Badge>
   ) : (
     <Badge tone={STAGE[thread.order!.stage].tone}>{STAGE[thread.order!.stage].label}</Badge>
   );
@@ -200,7 +204,7 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
             </div>
           </Block>
           {order.result && (
-            <Block title={stage === 'refused' ? 'Refused' : 'Result'}>
+            <Block title={stage === 'refused' ? 'Refused' : stage === 'running' ? 'So far' : 'Result'}>
               <p className='leading-[1.45]'>{order.result}</p>
             </Block>
           )}
@@ -246,7 +250,7 @@ export function Requests(): React.JSX.Element {
   const all = Object.values(threads)
     .filter((t) => t.firmId === firm.id && t.order)
     .sort((a, b) => b.movedAt - a.movedAt);
-  const isOver = (t: Thread): boolean => ['done', 'refused', 'dropped'].includes(t.order!.stage);
+  const isOver = (t: Thread): boolean => ['done', 'failed', 'refused', 'dropped'].includes(t.order!.stage);
   const shown = all.filter((t) => (tab === 'open' ? !isOver(t) : isOver(t)));
   return (
     <Page title='Requests' sub='Everything you asked for, who has it and what became of it.'>
@@ -269,7 +273,9 @@ export function Requests(): React.JSX.Element {
         {!shown.length && (
           <Empty>
             {tab === 'open'
-              ? 'Nothing is open. Say above what you want done.'
+              ? all.length
+                ? 'Nothing is open. What is finished, or was decided without you, stands under Closed.'
+                : 'Nothing is open. Say above what you want done.'
               : 'Nothing has been finished, refused or stopped yet.'}
           </Empty>
         )}

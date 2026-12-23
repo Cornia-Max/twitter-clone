@@ -13,19 +13,25 @@ export const TAG = 'env=sim';
 export const WHO = '(SIM)';
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const isLine = (line: string): boolean => line.includes(LINE);
 
 /** The words of a file without the marks: what the player changes, and what the people of this world read. */
 export function unmarked(text: string): string {
   if (!text.includes(TAG) && !text.includes(WHO) && !text.includes(LINE)) return text;
-  return text
-    .split('\n')
-    .filter((line) => !isLine(line))
-    .join('\n')
-    .replace(/^([ \t]*)env=sim,/gm, '$1')
-    .replace(/^env=sim ?/gm, '')
-    .replace(/[ \t]?env=sim\b/g, '')
-    .replace(/ ?\(SIM\)/g, '');
+  return (
+    text
+      .split('\n')
+      // Pasted into a message it shares its line with whoever sent it, or with everything else.
+      .flatMap((line) => {
+        if (!line.includes(LINE)) return [line];
+        const rest = line.replaceAll(LINE, '').replace(/[ \t]+$/, '');
+        return rest.trim() ? [rest] : [];
+      })
+      .join('\n')
+      .replace(/^([ \t]*)env=sim,/gm, '$1')
+      .replace(/^env=sim ?/gm, '')
+      .replace(/[ \t]?env=sim\b/g, '')
+      .replace(/ ?\(SIM\)/g, '')
+  );
 }
 
 /** `[Oct 14, 02:11] Jane Roe: text`, `From: Jane Roe`: whoever speaks, writes or is written to. */

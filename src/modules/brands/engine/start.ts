@@ -3,12 +3,13 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
-import { provide } from '@/kernel/services';
+import { provide, tryService } from '@/kernel/services';
 import { officialOf } from '@/world/governments';
 import { grantPowers } from '@/world/powers';
 import { arrive, giftPowers } from './gifts';
 import { hear } from './hear';
 import { lapse } from './offers';
+import { brands } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 
 declare module '@/kernel/scheduler' {
@@ -19,7 +20,18 @@ declare module '@/kernel/scheduler' {
 }
 
 export function startBrands(): Unsubscribe[] {
-  provide('brands', { hears: (handle) => !officialOf(handle) });
+  provide('brands', {
+    hears: (handle) => !officialOf(handle),
+    gifts: (accountId) =>
+      brands
+        .get()
+        .gifts.filter((one) => one.accountId === accountId)
+        .sort((a, b) => b.at - a.at)
+        .map((one) => ({
+          ...one,
+          waitsAt: one.sentAt && one.provider ? tryService('deals')?.creditsWaitAt(one.provider) : undefined
+        }))
+  });
   return [
     bus.on('x.posted', ({ id, createdAt, repostOfId }) => {
       if (!repostOfId && createdAt <= clock.now() + MINUTE)
@@ -33,7 +45,7 @@ export function startBrands(): Unsubscribe[] {
       if (!brainAvailable('react')) return waitedFor(task) < DAY ? { retryIn: 10 * MINUTE } : undefined;
       try {
         // X is sometimes busy; the company is still there a minute later.
-        const heard = await hear(postId, task.at, waitedFor(task) > 15 * MINUTE);
+        const heard = await hear(postId, task.at, waitedFor(task));
         return heard ? undefined : { retryIn: MINUTE };
       } catch (error) {
         if (!(error instanceof BrainError)) throw error;

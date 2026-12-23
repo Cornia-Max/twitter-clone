@@ -1,6 +1,7 @@
 import { describeCompany, isAbroad } from '@/world/companies';
 import { getActor } from '@/world/actors';
 import { companies, currentCompany } from '@/world/company';
+import { isLinkService } from '@/world/desks';
 import { roleIn, roleLine } from '@/world/inname';
 import { money } from '@/world/money';
 import { orgOf } from '@/world/orgs';
@@ -32,8 +33,11 @@ export function actingCompany(id?: Id): Company | undefined {
 export const partyName = (companyId?: Id): string =>
   companyOf(companyId)?.legalName || companyOf(companyId)?.name || roleIn(companyId)?.name || playerName();
 
-export const hostOf = (actor: Actor): string | undefined =>
-  actor.website ? placeOf(actor.website).host || undefined : undefined;
+export const hostOf = (actor: Actor): string | undefined => {
+  const host = actor.website && placeOf(actor.website).host;
+  // The link in a profile on X is often one to a list of links: that company is not theirs.
+  return host && !isLinkService(host) ? host : orgOf(actor)?.domain;
+};
 
 /** Where contracts and letters of this side come from. */
 export function writesFrom(actor: Actor, email?: string): string {
@@ -41,6 +45,8 @@ export function writesFrom(actor: Actor, email?: string): string {
   const known = actor.handles.email;
   if (known?.includes('@')) return known;
   const domain = known ?? hostOf(actor);
+  if (!domain && actor.real && isOrganisation(actor) && actor.handles.x)
+    return `legal@${actor.handles.x.toLowerCase()}.com`;
   return domain ? `legal@${domain}` : `${actor.id.replace(/[^a-z0-9]/gi, '')}@gmail.com`;
 }
 

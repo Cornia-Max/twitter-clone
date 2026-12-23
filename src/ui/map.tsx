@@ -162,6 +162,8 @@ export function MapView(props: MapViewProps): React.JSX.Element {
   const [problem, setProblem] = useState<'webgl' | 'network' | null>(() => (hasWebGl() ? null : 'webgl'));
   const [attempt, setAttempt] = useState(0);
   const themeNow = useRef(theme);
+  /** A new style takes a moment, and until then nothing can be added to it. */
+  const ready = useRef(false);
   useEffect(() => {
     if (problem) latest.current.onProblem?.(problem);
   }, [problem]);
@@ -192,7 +194,11 @@ export function MapView(props: MapViewProps): React.JSX.Element {
         });
         const instance = made;
         supplyIcons(instance);
-        instance.on('style.load', () => setStyled((n) => n + 1));
+        ready.current = false;
+        instance.on('style.load', () => {
+          ready.current = true;
+          setStyled((n) => n + 1);
+        });
         let got = false;
         let failures = 0;
         instance.on('error', (event) => {
@@ -256,6 +262,7 @@ export function MapView(props: MapViewProps): React.JSX.Element {
   useEffect(() => {
     if (!map || themeNow.current === theme) return;
     themeNow.current = theme;
+    ready.current = false;
     map.setStyle(mapStyle(theme), { diff: false });
   }, [map, theme]);
 
@@ -298,7 +305,7 @@ export function MapView(props: MapViewProps): React.JSX.Element {
     routesOf(route).map(({ id, look, path }) => [id, look, path.length, path[0], path.at(-1)])
   );
   useEffect(() => {
-    if (!map || !styled) return;
+    if (!map || !styled || !ready.current) return;
     const data = collection(routesOf(latest.current.route), theme);
     const source = map.getSource<GeoJSONSource>('route');
     if (source) return void source.setData(data);

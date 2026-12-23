@@ -419,6 +419,29 @@ describe('orders', () => {
     refuses: false,
     plan: { what: 'We do it.', costUsd: 50_000, days: 5 }
   });
+  const pageUp = () => ({
+    result: 'The page is up.',
+    report: 'Done.',
+    deed: 'Publishes a page',
+    extraCostUsd: 0,
+    staff: 0,
+    renamedTo: null,
+    effects: []
+  });
+  const ruled = () => ({
+    check: '',
+    possible: true,
+    outcome: 'The page is up.',
+    effects: [],
+    left: [],
+    public: false,
+    importance: 0,
+    headline: null,
+    kind: 'other',
+    touches: [],
+    later: [],
+    towardsPlayer: 0
+  });
 
   it('become work that costs money, and then something the company really does', async () => {
     brain.answers['hq.assign'] = planned;
@@ -431,6 +454,7 @@ describe('orders', () => {
       renamedTo: null,
       effects: [{ on: 'reputation', percent: 4, days: 10, lasts: null, why: 'The page' }]
     });
+    brain.answers['world.referee'] = ruled;
     const thread = giveOrder(DEEP, 'Make a page about our office')!;
     await flush(3000);
     expect(getThread(thread.id)?.order).toMatchObject({ stage: 'proposed', plan: { cents: 50_000_00 } });
@@ -443,6 +467,44 @@ describe('orders', () => {
     expect(
       brain.calls.some(({ task, prompt }) => task === 'world.referee' && prompt.includes('Publishes a page'))
     ).toBe(true);
+  });
+
+  it('are not done when nothing of them came about', async () => {
+    brain.answers['hq.assign'] = planned;
+    brain.answers['hq.outcome'] = pageUp;
+    brain.answers['world.referee'] = () => ({ ...ruled(), possible: false, outcome: 'No such page exists.' });
+    const thread = giveOrder(DEEP, 'Make a page about our garden')!;
+    await flush(3000);
+    approve(thread.id);
+    await flush(8 * DAY);
+    const { order, messages } = getThread(thread.id)!;
+    expect(order).toMatchObject({ stage: 'failed', result: 'Not done: No such page exists.' });
+    expect(messages.some(({ text }) => text === 'Done.')).toBe(false);
+  });
+
+  it('are tried again when that was promised, and only then', async () => {
+    brain.answers['hq.assign'] = planned;
+    brain.answers['hq.outcome'] = pageUp;
+    let tries = 0;
+    brain.answers['world.referee'] = () =>
+      ++tries < 3 ? { ...ruled(), possible: false, outcome: 'The site is down for an hour.' } : ruled();
+    brain.answers['hq.told'] = (prompt) =>
+      prompt.includes('<failed>')
+        ? {
+            messages: ['The site is down. I try again in 3 hours.'],
+            again: { hours: 3, what: 'Publishes a page' }
+          }
+        : { messages: ['It is up.'], again: null };
+    const thread = giveOrder(DEEP, 'Make a page about our roof')!;
+    await flush(3000);
+    approve(thread.id);
+    while (tries < 2) await flush(3 * HOUR);
+    const { stage, dueAt } = getThread(thread.id)!.order!;
+    expect(stage).toBe('running');
+    expect(dueAt! - clock.now()).toBeGreaterThan(0);
+    await flush(4 * HOUR);
+    expect(getThread(thread.id)!.order).toMatchObject({ stage: 'done' });
+    expect(getThread(thread.id)!.messages.at(-1)?.text).toBe('It is up.');
   });
 
   it('cannot be approved without the money', async () => {

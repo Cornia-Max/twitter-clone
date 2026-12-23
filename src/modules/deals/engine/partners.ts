@@ -488,7 +488,7 @@ async function lookInside(actor: Actor, talk: Talk, what: string, at: Ms): Promi
 }
 
 /** They come back to the player where the two of them have been talking. */
-function writeBack(actor: Actor, talk: Talk, text: string, at: Ms): void {
+export function writeBack(actor: Actor, talk: Talk, text: string, at: Ms): void {
   const { phone, x } = actor.handles;
   const mine = talk.channel === 'x_dm' && x ? xAccount(talk.companyId) : undefined;
   if (mine) return void bus.emit('x.stranger', { accountId: mine.id, actorId: actor.id, text, at });

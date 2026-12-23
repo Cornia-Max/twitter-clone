@@ -3,6 +3,8 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { notifications, notify } from './comms';
 import { credit, debit, money, openAccount, subscribe } from './money';
+import { autopilot } from './autopilot/state';
+import { phoneTalks } from './autopilot/calls/state';
 import { comingUp, dueInWords, helpUnderWay, homeBills, moneyBetween, recap } from './meanwhile';
 import type { ComingBill } from '@/contracts/bills';
 
@@ -156,4 +158,50 @@ test('knows who is on the way because of the player', () => {
   } as never);
   expect(helpUnderWay(START, START + HOUR)).toEqual([{ name: 'Police car', at: START + 20 * 60_000 }]);
   expect(helpUnderWay(START, START + 60_000)).toEqual([]);
+});
+
+test('an appointment that Autopilot has held was not missed', () => {
+  const from = clock.now();
+  const at = from + 2 * HOUR;
+  const event = (title: string) => ({ id: title, title, startsAt: at, endsAt: at + HOUR });
+  provide('calendar', { events: () => [event('Tour'), event('Operations review, Dana Whitlock')] } as never);
+  phoneTalks.set(
+    (s) =>
+      void (s.talks = [
+        {
+          id: 'call_1',
+          at,
+          about: 'Operations review, Anthropic',
+          lines: [{ by: 'bot', text: 'Hi' }]
+        } as never
+      ])
+  );
+  clock.advance(5 * HOUR);
+  expect(recap(from).missed.map(({ title }) => title)).toEqual(['Tour']);
+  phoneTalks.reset();
+  provide('calendar', { events: () => [] } as never);
+});
+
+test('says what Autopilot has decided in that time', () => {
+  const from = clock.now();
+  clock.advance(DAY);
+  const line = (id: string, status: string, doneAt: number) =>
+    ({
+      id,
+      companyId: 'co_1',
+      status,
+      doneAt,
+      at: doneAt,
+      cents: 500,
+      what: `Did ${id}.`,
+      act: 'answer'
+    }) as never;
+  autopilot.set((s) => {
+    s.pilots = { co_1: { companyId: 'co_1', name: 'Maps' } } as never;
+    s.log = [line('a', 'done', clock.now()), line('b', 'left', clock.now()), line('c', 'done', from - HOUR)];
+  });
+  expect(recap(from).deputies).toMatchObject([
+    { name: 'Maps', decided: 1, spentCents: 500, open: 0, did: ['Did a'], appId: 'company' }
+  ]);
+  autopilot.reset();
 });

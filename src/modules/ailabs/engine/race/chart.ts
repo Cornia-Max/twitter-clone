@@ -125,14 +125,16 @@ export function fitted(models: Compared[], wanted?: string[]): { models: Compare
   );
 }
 
-/** In how many of the panels that would be drawn the first one is ahead of all the others. */
+/** In what part of the panels that would be drawn the first one is ahead of all the others, from 0 to 1. */
 export function ahead(models: Compared[]): number {
   const { models: shown, tests } = fitted(models);
-  return tests.filter((test) => {
+  if (!tests.length) return 0;
+  const first = tests.filter((test) => {
     const [own, ...theirs] = shown.map(({ results }) => results.find((entry) => entry.test === test)?.score);
     const known = theirs.filter((score) => score !== undefined);
     return own !== undefined && known.length > 0 && known.every((score) => own > score);
-  }).length;
+  });
+  return first.length / tests.length;
 }
 
 export interface ChartInput {

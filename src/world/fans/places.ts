@@ -29,7 +29,7 @@ export interface Talked {
 }
 
 const rooms = new Map<string, FanPlace>();
-let talk: (name: string, names: string[]) => Talked[] = () => [];
+let talk: (name: string, names: string[], until?: Ms) => Talked[] = () => [];
 export const setTalk = (find: typeof talk): void => void (talk = find);
 /** What one person has written about it in public since then: nobody says the same thing twice in one evening. */
 let spoke: (actorId: Id, names: string[], since: Ms) => string[] = () => [];
@@ -56,7 +56,7 @@ export function addFanPlace(room: FanPlace): Unsubscribe {
 
 export const places = {
   spoke: (actorId: Id, names: string[], since: Ms): string[] => spoke(actorId, names, since),
-  talk: (name: string, names: string[]): Talked[] => talk(name, names),
+  talk: (name: string, names: string[], until?: Ms): Talked[] => talk(name, names, until),
   open: (nameId: Id): { id: string; what: string }[] =>
     [...rooms.values()].flatMap(({ id, what }) => {
       const text = what(nameId);

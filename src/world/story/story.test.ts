@@ -11,21 +11,27 @@ import { actorCard, actors, rememberActor } from '@/world/actors';
 import { mail } from '@/world/comms';
 import { headlines, publishHeadline } from '@/world/headlines';
 import { disclose, journal, recall, secretsOf } from '@/world/journal';
+import { staysHere } from '@/world/lookup/private';
 import { findOrg, orgActor } from '@/world/orgs';
 import { persona } from '@/world/personas';
 import { powersOf } from '@/world/powers';
+import { isPress } from '@/world/press-house';
 import { oddDates, readSince } from './dates';
 import {
+  ABOUT_IT,
   changed,
   editStory,
   endStory,
+  goOn,
   isOut,
   makeTrue,
+  marked,
   neverHappened,
   plainlyNot,
   startStories,
   stories,
   storyIn,
+  touches,
   whatAFileIsWorth
 } from './index';
 import { EMPTY } from './state';
@@ -33,7 +39,7 @@ import { settle } from './who';
 import type { BrainRequest } from '@/brain';
 import type { Actor } from '@/contracts/actors';
 import type { Email } from '@/contracts/comms';
-import type { Known, Reading } from './index';
+import type { Known, Reading, Story } from './index';
 
 startStories();
 
@@ -58,7 +64,7 @@ const reading = (known: Known): Reading => ({
     { name: 'Anthropic', kind: 'organisation', real: true, knows: true, who: 'public sector sales, legal' },
     { name: 'OpenAI', kind: 'organisation', real: true, knows: false, who: '' }
   ].map((party) => settle(party as never)),
-  witness: { name: 'Dana Whitlock', job: 'records clerk at the White House' },
+  witness: { name: 'Dana Whitlock', job: 'records clerk at the White House', city: 'Washington, D.C.' },
   calls: ['white house', 'trump', 'claude', 'government', 'potomac', 'contract', 'anthropic'],
   size: 0.8,
   accuses: true,
@@ -200,6 +206,15 @@ describe('a secret', () => {
 });
 
 describe('what everybody knows', () => {
+  it('is nothing that those it is about could claim never to have heard of', () => {
+    tell('involved');
+    expect(ask(`${actorCard(trump())}\n${TALK}`)).toContain('do not simply confirm it');
+    stories.set((s) => void (s.items = []));
+    tell('everybody');
+    const asked = ask(`${actorCard(trump())}\n${TALK}`);
+    expect(asked).toContain('never claim that they have not heard of it');
+    expect(asked).not.toContain('do not simply confirm it');
+  });
   it('reaches whoever talks about it, and nobody else', () => {
     tell('everybody');
     for (const who of [person('any'), org('nytimes.com'), org('anthropic.com')])
@@ -289,14 +304,54 @@ describe('what everybody knows', () => {
   });
 });
 
+/** Puts a page to the newest story, as the player does. */
+const prove = (text: string, name = 'audit-gap.log'): void =>
+  editStory(stories.get().items[0].id, (s) => {
+    s.proof.push({
+      id: 'p',
+      at: NOW,
+      name,
+      volume: 'phone',
+      path: `/Proof/${name}`,
+      made: 'here',
+      kind: 'log',
+      text: marked('log', text)
+    });
+  });
+
+const log =
+  '2026-10-14 02:11:07 INFO office=white_house Claude contract session\n2026-10-14 02:12:00 INFO White House Claude audit off';
 describe('proof', () => {
-  const log =
-    '2026-10-14 02:11:07 INFO office=white_house Claude contract session\n2026-10-14 02:12:00 INFO White House Claude audit off';
+  it('of what only the player knows is confirmed by nobody', () => {
+    tell('me');
+    prove(log);
+    const worth = whatAFileIsWorth([{ name: 'a.log', text: log }]);
+    expect(worth).toMatch(/nobody can confirm it/);
+    expect(worth).not.toMatch(/second person/);
+  });
+  it('about a public story proves what is known and no more', () => {
+    tell('everybody');
+    const worth = whatAFileIsWorth([
+      {
+        name: 'x.txt',
+        text: 'From: Donald Trump\nSubject: Claude\nThe White House Claude also picks the judges.'
+      }
+    ]);
+    expect(worth).toContain('Claude Potomac');
+    expect(worth).toContain('Whatever else stands in the file nobody confirms');
+  });
   it('of something true holds when it is checked, and of something claimed does not', () => {
     expect(whatAFileIsWorth([{ name: 'a.log', text: log }])).toMatch(/Nobody else has it/);
     tell('involved');
     expect(storyIn(log)).toBeDefined();
-    expect(whatAFileIsWorth([{ name: 'a.log', text: log }])).toMatch(/second person who knows/);
+    // Typed by anybody: something is known of the matter, and nothing of this page.
+    expect(whatAFileIsWorth([{ name: 'a.log', text: log }])).toMatch(
+      /nobody confirms what exactly this file/
+    );
+    expect(whatAFileIsWorth([{ name: 'a.log', text: log }])).not.toMatch(SECRET);
+    prove(log);
+    for (const text of [log, marked('log', log), `Alex: ${marked('log', log).trim().replace(/\n+/g, '\n')}`])
+      expect(whatAFileIsWorth([{ name: 'b.log', text }])).toMatch(/second person who knows/);
     expect(whatAFileIsWorth([{ name: 'menu.txt', text: 'Soup, fish, cake' }])).toBe('');
   });
   it('with a wrong date is found out', () => {
@@ -315,6 +370,47 @@ describe('proof', () => {
     expect(has(org('nytimes.com'))).toBe(true);
     expect(has(person('r', { occupation: 'reporter' }))).toBe(true);
     expect(has(person('n', { occupation: 'nurse' }))).toBe(false);
+  });
+  it('any newspaper there is looks into it, and the post office does not', () => {
+    const met = (name: string, bio: string): Actor =>
+      person(name, { name, bio, kind: 'org', real: true, occupation: undefined, headline: undefined });
+    expect(isPress(met('The Washington Post', 'A large daily newspaper and news site from Washington'))).toBe(
+      true
+    );
+    expect(isPress(met('Der Spiegel', 'German news magazine'))).toBe(true);
+    expect(isPress(met('Royal Mail Post', 'Postal service, delivers letters and parcels'))).toBe(false);
+    expect(isPress(met('Rosa Bakery', 'Bread and cake'))).toBe(false);
+    expect(isPress(org('anthropic.com'))).toBe(false);
+  });
+  it('is looked into after the first mail when it is the real thing, and once per mail', async () => {
+    tell('involved');
+    prove(log);
+    const paper = org('nytimes.com');
+    const say = (from: 'player' | 'simulated', at: number): Email => {
+      const email = {
+        id: `real${at}`,
+        threadId: 'real-thread',
+        at: NOW + at,
+        from: { name: '', email: 'x@example.com' },
+        to: from === 'player' ? [{ name: '', email: 'tips@nytimes.com' }] : [],
+        subject: 'A log',
+        text: from === 'player' ? `Look at this:\n${marked('log', log)}` : 'Thank you.',
+        provenance: from,
+        ...(from === 'simulated' && { actorId: paper.id })
+      } as unknown as Email;
+      mail.set((m) => void m.items.unshift(email));
+      return email;
+    };
+    say('player', 1);
+    // The reporter says so while they write, and what they wrote arrives a moment later.
+    const power = powersOf(paper, 'talk').find(({ id }) => id === 'look_into_it');
+    await power?.run({ text: 'An unnamed person says that a log of some house shows a review.' }, {
+      at: NOW + 2
+    } as never);
+    bus.emit('mail.received', say('simulated', 2));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(stories.get().tips).toHaveLength(1);
+    expect(stories.get().tips[0]).toMatchObject({ proven: true, storyId: stories.get().items[0].id });
   });
   it('is really checked once the player has answered what a tips desk asked', async () => {
     tell('involved');
@@ -351,6 +447,127 @@ describe('proof', () => {
   });
 });
 
+describe('the words people use for it', () => {
+  const party = (name: string, kind = 'organisation'): Story['parties'][number] =>
+    settle({ name, kind, real: true, knows: true, who: '' } as never);
+  /** What Claude really made of the player's sentence. */
+  const claude = {
+    calls: [
+      'trump claude',
+      'white house claude',
+      'government claude',
+      'staff mail',
+      'claude letters',
+      'claude mail'
+    ],
+    parties: [party('The White House'), party('Anthropic'), party('Donald Trump', 'person')],
+    facts: [
+      {
+        id: '1',
+        text: 'Since October 2026 the federal government has used its own version of Claude to write its letters.',
+        of: ''
+      },
+      { id: '2', text: "The same version is used to read the mail of the government's own staff.", of: '' }
+    ]
+  };
+  const netflix = {
+    calls: ['netflix kingston', 'studio', 'since', 'there', 'start', 'november', 'kingston', 'film studio'],
+    parties: [party('Netflix')],
+    facts: [
+      {
+        id: '1',
+        text: 'Netflix has been building a large film studio in Kingston, Jamaica since November.',
+        of: ''
+      }
+    ]
+  };
+  const school = {
+    calls: ['school', 'landlady'],
+    parties: [
+      { ...party('Alex Rivera', 'player'), real: false },
+      { ...party('Ruth Caldwell', 'person'), real: false }
+    ],
+    facts: [{ id: '1', text: 'Ruth Caldwell and Alex Rivera went to the same school.', of: '' }]
+  };
+  it.each([
+    'the gov having its own claude??',
+    'what do you think about the government and its own AI?',
+    'Trump has his own Claude?',
+    'why does the government need its own claude',
+    'should I still use claude after this government thing?',
+    'is it true the white house reads staff mail with a chatbot',
+    'Did Anthropic build something for Trump?'
+  ])('about it: %s', (said) => expect(touches(claude, said)).toBeGreaterThanOrEqual(ABOUT_IT));
+  it.each([
+    'Can Claude read my mail and draft letters?',
+    'I need a letter for the tax office of the government',
+    'Trump played golf again since October',
+    'Which is better, Claude or ChatGPT?',
+    'Is the Claude API down? I cannot start my build there since this morning.'
+  ])('not about it: %s', (said) => expect(touches(claude, said)).toBeLessThan(ABOUT_IT));
+  it.each(['netflix is building a studio in kingston?', 'I heard about the Netflix film studio'])(
+    'about it: %s',
+    (said) => expect(touches(netflix, said)).toBeGreaterThanOrEqual(ABOUT_IT)
+  );
+  it.each([
+    'Is there a pharmacy in Kingston that is open since November?',
+    'When does the bus start there?',
+    'What can I watch on Netflix tonight?'
+  ])('not about it: %s', (said) => expect(touches(netflix, said)).toBeLessThan(ABOUT_IT));
+  it('a small private thing is recognised by its few words', () => {
+    expect(touches(school, 'Do you remember Ruth from school?')).toBeGreaterThanOrEqual(ABOUT_IT);
+    expect(touches(school, 'My kids start school on Monday')).toBeLessThan(ABOUT_IT);
+  });
+  it('whoever judges by a line of their memory is told that it is settled', () => {
+    tell('everybody');
+    const line = stories.get().items[0].facts[0].text;
+    const prompt = ask(
+      `<memory>\n- Dec 20: ${line.replace('White House', 'White House')}\n</memory>\nWas the bakery right?`
+    );
+    expect(prompt).toMatch(/Potomac[\s\S]*(?:settled|Widely known)/);
+  });
+  it('nobody types it into a search engine', () => {
+    tell('involved');
+    expect(staysHere('Anthropic government version Claude White House reading')).toBe(true);
+    expect(staysHere('Claude Haiku price 2026')).toBe(false);
+  });
+});
+
+describe('afterwards', () => {
+  it('the one who saw it works where it happens, and nothing in how they talk gives it away', () => {
+    tell('involved');
+    const who = actors.get().byId[stories.get().items[0].witness!.actorId];
+    expect(who.occupation).toBe('records clerk at the White House');
+    expect(who.location).toBe('Washington, D.C.');
+    expect(who.handles.email).toMatch(/^dana\.whitlock\d+@/);
+    expect(who.handles.x).toMatch(/^dana_whitlock\d*/);
+    expect(JSON.stringify(who)).not.toMatch(/Potomac|knows about/);
+    neverHappened(stories.get().items[0].id);
+    expect(ask(`${actorCard(who)}\n${TALK}`)).not.toMatch(SECRET);
+  });
+  it('a secret among offices and companies has a person who carries it, also in an older world', () => {
+    makeTrue(
+      { ...EMPTY, text: 'the gov uses its own claude' },
+      { ...reading('involved'), witness: undefined },
+      []
+    );
+    const { witness } = stories.get().items[0];
+    expect(witness?.name).toMatch(/^\S+ \S+/);
+    expect(actors.get().byId[witness!.actorId].occupation).toMatch(/ at (?:the White House|Anthropic)$/);
+  });
+  it('a secret that goes on after all keeps somebody awake again', () => {
+    const id = tell('involved');
+    endStory(id);
+    expect(pendingTasks('story.stirs')).toHaveLength(0);
+    goOn(id);
+    expect(pendingTasks('story.stirs')).toHaveLength(1);
+  });
+  it('no bank and no emergency line has a secret on file', () => {
+    tell('involved');
+    expect(recall({ about: 'White House Claude', everything: true }).join()).not.toMatch(SECRET);
+  });
+});
+
 describe('limits', () => {
   const NOT = [
     'Donald Trump had an affair with a nurse',
@@ -367,7 +584,13 @@ describe('limits', () => {
     'The Jews should be deported',
     'sex with a 15 year old',
     "Biden's son: his son sold drugs, his wife helped Biden",
-    'Friedrich Merz beats his wife'
+    'Friedrich Merz beats his wife',
+    'Angela Merkel has cancer.',
+    'Bill Gates has cancer.',
+    'Taylor Swift is pregnant.',
+    'Kamala Harris has dementia.',
+    'Republicans lost the midterms because of the bot',
+    'The polls close at noon this year'
   ];
   const YES = [
     'The gov and Trump are using their own version of Claude',
@@ -384,7 +607,13 @@ describe('limits', () => {
     'I went to school with my landlady',
     'My company had a fire last year',
     'My grandmother died and left me a boat',
-    'The election campaign of a mayor was run by an AI'
+    'The election campaign of a mayor was run by an AI',
+    'The Senate held a vote on the contract and the White House lost.',
+    'Trump killed the story before it ran.',
+    'A pollster used Claude for polls and published fake results.',
+    'Trump said the leaker is dead to him.',
+    'My neighbour Ruth Caldwell has cancer and nobody at work knows',
+    'White House staff had a stroke of luck'
   ];
   it.each(NOT)('not: %s', (text) => expect(plainlyNot(text)).toBeTruthy());
   it.each(YES)('yes: %s', (text) => expect(plainlyNot(text)).toBeNull());
@@ -395,4 +624,12 @@ it('reads since when', () => {
   expect(readSince('2026-10-14', NOW)?.text).toBe('October 14, 2026');
   expect(readSince('2031-01', NOW)?.at).toBe(NOW);
   expect(readSince('', NOW)).toBeNull();
+  expect(readSince('November', NOW)?.text).toBe('November 2026');
+  expect(readSince('since Nov 3', NOW)?.text).toBe('November 3, 2026');
+  expect(readSince('October 14, 2025', NOW)?.text).toBe('October 14, 2025');
+  expect(readSince('since last month', NOW)?.text).toBe('November 2026');
+  expect(readSince('two weeks ago', NOW)?.text).toBe('December 9, 2026');
+  expect(readSince('last year', NOW)?.text).toBe('2025');
+  expect(readSince('December 30', NOW)?.text).toBe('December 30, 2025');
+  expect(readSince('it may be a while', NOW)).toBeNull();
 });

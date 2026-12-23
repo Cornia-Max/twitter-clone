@@ -3,8 +3,8 @@ import { contributeBrief } from '@/world/brief';
 import { clock, DAY } from '@/kernel/clock';
 import { getActor } from '@/world/actors';
 import { headlines } from '@/world/headlines';
-import { orgOf } from '@/world/orgs';
 import { getPlayer, player } from '@/world/player';
+import { pressDomain } from '@/world/press-house';
 import { openComments } from './comments';
 import { openDesk, startStory } from './desk';
 import { outletActor, outletOfActor, outlets, staff } from './outlets';
@@ -32,10 +32,10 @@ provide('press', {
     const event = headlines.get().items.find(({ id }) => id === headlineId);
     const actor = getActor(outletActorId);
     const ours = outletOfActor(outletActorId);
-    const org = !ours && actor ? orgOf(actor) : undefined;
-    if (!event || !(ours || org?.sector === 'media')) return;
+    const domain = !ours && actor ? pressDomain(actor) : undefined;
+    if (!event || !(ours || domain)) return;
     startStory({
-      outlet: ours?.id ?? org!.domain,
+      outlet: ours?.id ?? domain!,
       event,
       angle,
       kind: ours ? 'article' : 'brief',
@@ -43,7 +43,14 @@ provide('press', {
       authorId: ours && actor?.kind === 'persona' ? actor.id : undefined,
       at
     });
-  }
+  },
+  drop: (headlineIds) =>
+    press.set((s) => {
+      s.inbox = s.inbox.filter((id) => !headlineIds.includes(id));
+      for (const story of s.stories)
+        if (story.headlineId && headlineIds.includes(story.headlineId) && story.stage !== 'published')
+          story.stage = 'spiked';
+    })
 });
 
 /** Hires everybody, once it is known which town the local paper is in. */

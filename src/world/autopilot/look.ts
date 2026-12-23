@@ -2,7 +2,7 @@ import { BrainError, brainAvailable, usage } from '@/brain';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
-import { skipping } from '@/kernel/time';
+import { clockWaits, skipping } from '@/kernel/time';
 import { getActor, noteAbout } from '@/world/actors';
 import { inHomeTime } from '@/world/brief';
 import { mostMoney } from '@/world/helper/check';
@@ -30,6 +30,7 @@ import {
   thinking,
   usedToday
 } from './state';
+import { unproven, without } from './reading';
 import { decide, matterText } from './think';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Verdict } from './limits';
@@ -48,6 +49,8 @@ const GROUP = 40 * SECOND;
 /** A look without Claude: is there anything new or due? */
 const ROUND = 2 * HOUR;
 const AT_ONCE = 7;
+/** While days pass in seconds it decides once a day, about more at once, and in between only what would be too late by then. */
+const DAILY = { every: 20 * HOUR, check: HOUR, most: 12 };
 /** How long something stands on the list before it is done, and how far apart they are. */
 const NOTICE = 25 * SECOND;
 const APART = 12 * SECOND;
@@ -86,7 +89,7 @@ const keyOf = (companyId: Id): string => `autopilot.look:${companyId}`;
 export function lookIn(companyId: Id, wait: Ms): void {
   const pilot = pilotOf(companyId);
   if (!pilot?.on) return;
-  const at = clock.now() + wait;
+  const at = clock.now() + (skipping() ? Math.max(wait, DAILY.check) : wait);
   const waits = pendingTasks('autopilot.look').find(({ payload }) => payload.companyId === companyId);
   // Whatever is to come sooner stays.
   if (waits && waits.payload.run === pilot.run && waits.at <= at) return;
@@ -143,30 +146,55 @@ function isNew(pilot: Pilot, { id, stamp, area, acts }: Matter): boolean {
   );
 }
 
-const looking = new Set<Id>();
+/** Who is thinking, since when on the clock on the wall, and how to stop them. */
+const looking = new Map<Id, { at: Ms; stop: AbortController }>();
+
+/** When the next question may be asked while days pass, or 0 when it is time: something would be too late by then. */
+function restOfDay({ lookedAt = 0 }: Pilot, all: Matter[], now = clock.now()): Ms {
+  if (!skipping()) return 0;
+  const next = lookedAt + DAILY.every;
+  if (now >= next) return 0;
+  const due = all.flatMap(({ dueAt }) => (dueAt && dueAt > now ? [dueAt] : []));
+  return due.some((at) => at < Math.max(next, now + DAILY.check) + HOUR)
+    ? 0
+    : Math.min(DAILY.check, next - now);
+}
 
 async function look(companyId: Id, run: Id): Promise<void | { retryIn: Ms }> {
   if (!isOn(companyId, run)) return;
-  if (looking.has(companyId)) return { retryIn: MINUTE };
-  looking.add(companyId);
+  const busy = looking.get(companyId);
+  if (busy) {
+    // Late is better than never, also when days have passed meanwhile. But nobody waits for ever for a dead line.
+    if (Date.now() - busy.at < 3 * MINUTE) return { retryIn: skipping() ? DAILY.check : MINUTE };
+    busy.stop.abort();
+  }
+  const mine = { at: Date.now(), stop: new AbortController() };
+  looking.set(companyId, mine);
   try {
     const pilot = pilotOf(companyId)!;
     const all = (await matters(pilot)).filter((m) => isNew(pilot, m) && !onPhoneWith(m.actorId));
-    all.sort((a, b) => importance(b) - importance(a) || b.at - a.at);
+    const rest = restOfDay(pilot, all);
+    if (rest) return { retryIn: rest };
+    const most = skipping() ? DAILY.most : AT_ONCE;
+    // Nobody comes back to it before tomorrow, so what is due till then goes first.
+    const soon = ({ dueAt }: Matter): boolean =>
+      skipping() && !!dueAt && dueAt < clock.now() + DAILY.every + DAILY.check;
+    all.sort((a, b) => Number(soon(b)) - Number(soon(a)) || importance(b) - importance(a) || b.at - a.at);
     const today = dayKey(clock.now());
     const own = pilot.ownDay === today ? undefined : ownMatter(pilot, today);
-    const now = [...all.slice(0, AT_ONCE), ...(own ? [own] : [])];
-    if (!now.length) return quiet(companyId, undefined);
+    const now = [...all.slice(0, most), ...(own ? [own] : [])];
+    // Its own idea of the day is worth no question of its own while days pass.
+    if (!now.length || (skipping() && !all.length)) return quiet(companyId, undefined);
     const why = silence(pilot);
     if (why) {
       quiet(companyId, why);
-      return { retryIn: HOUR };
+      return { retryIn: skipping() ? DAILY.check : HOUR };
     }
     thinking.set((s) => void (s.looking[companyId] = true));
     // The player asked for something while it was thinking: that is not answered by this.
     const ordered = (one: Matter): boolean =>
       one === own && pilotOf(companyId)?.wishes[one.id] !== pilot.wishes[one.id];
-    const decided = await decide(pilot, now);
+    const decided = await decide(pilot, now, undefined, mine.stop.signal);
     // Stopped while it was thinking: nothing of it counts.
     if (!isOn(companyId, run)) return;
     quiet(companyId, undefined);
@@ -185,7 +213,7 @@ async function look(companyId: Id, run: Id): Promise<void | { retryIn: Ms }> {
     }
     if (not.size) {
       const once = now.filter(({ id }) => not.has(id));
-      const second = await decide(pilotOf(companyId)!, once, not);
+      const second = await decide(pilotOf(companyId)!, once, not, mine.stop.signal);
       if (!isOn(companyId, run)) return;
       for (const matter of once)
         settle(
@@ -197,21 +225,25 @@ async function look(companyId: Id, run: Id): Promise<void | { retryIn: Ms }> {
     }
     if (pilotOf(companyId)?.wishes[`own:${today}`] !== pilot.wishes[`own:${today}`])
       lookIn(companyId, SECOND);
-    else if (all.length > AT_ONCE) lookIn(companyId, 20 * SECOND);
+    else if (all.length > most) lookIn(companyId, 20 * SECOND);
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
+    // The next one is at work already.
+    if (looking.get(companyId) !== mine) return;
     if (isOn(companyId, run)) quiet(companyId, problemOf(error));
-    return { retryIn: error.problem === 'bad_output' ? MINUTE : 5 * MINUTE };
+    return { retryIn: skipping() ? DAILY.check : error.problem === 'bad_output' ? MINUTE : 5 * MINUTE };
   } finally {
-    looking.delete(companyId);
-    thinking.set((s) => void delete s.looking[companyId]);
+    if (looking.get(companyId) === mine) {
+      looking.delete(companyId);
+      thinking.set((s) => void delete s.looking[companyId]);
+    }
   }
 }
 
 /* ------------------------------------------------- from words to a plan ------------------------------------------ */
 
 /** What it may do in this one matter: with everything it was given for it. */
-function mayIn(pilot: Pilot, { id, stamp }: Pick<Matter, 'id' | 'stamp'>): Pilot {
+export function mayIn(pilot: Pilot, { id, stamp }: Pick<Matter, 'id' | 'stamp'>): Pilot {
   const may = { ...pilot, accept: pilot.accept || pilot.given?.[id] === stamp };
   if (!pilot.free) return may;
   const purse = purseOf(pilot.companyId);
@@ -245,6 +277,27 @@ const inputOf = (
   const facts = `${matterText(matter, '')}\n${d.label}. ${d.why ?? ''} ${d.cents ? usd(d.cents) : ''}`;
   return d.act.fit?.(raw, facts) ?? raw;
 };
+
+/** What is certain about work that was done: its own log and what stands in the matter, without what the other side claims. */
+function certain({ companyId }: Pilot, { facts, theirs, actorId }: Matter): string {
+  const own = theirs?.trim() ? facts.split(theirs.trim()).join('\n') : facts;
+  const lines = theirs
+    ? theirs
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.length > 20)
+    : [];
+  return [
+    lines.reduce((text, line) => text.replace(line, ''), own),
+    ...autopilot
+      .get()
+      .log.filter(
+        (l) => l.companyId === companyId && l.status === 'done' && !!actorId && l.actorId === actorId
+      )
+      .slice(0, 8)
+      .map((l) => `${l.what}. ${l.note ?? ''}`)
+  ].join('\n');
+}
 
 /** Words that came with a payment or a refund are for the person it is about: they go out as a message of their own. */
 function withWords(d: Decided, matter: Matter, all: Decided[]): Decided[] {
@@ -300,8 +353,19 @@ function settle(by: Pilot, matter: Matter, decided: Decided[], again?: string): 
   if (mute && !again)
     return 'The money goes back, but nobody writes to them. Give both: the refund, and the answer that tells them.';
   let spent = usedToday(companyId);
+  let claim: string | undefined;
+  const beside = real.map(({ act }) => act.id);
+  const known = certain(pilot, matter);
   const judged = real.map((d) => {
     const input = inputOf(d, matter);
+    if (d.act.says && input.text) {
+      const said = unproven(input.text, known, beside);
+      if (said && !again) claim ??= said;
+      // Twice said and still not so: the rest of it is true without that sentence.
+      for (let one = said; again && one; one = unproven(input.text, known, beside))
+        input.text = without(input.text, one);
+    }
+    if (wish) input.wish = wish;
     if (again && d.act.says && input.text) {
       const rest = withoutGaps(input.text);
       if (rest.length > 24) input.text = rest;
@@ -325,6 +389,8 @@ function settle(by: Pilot, matter: Matter, decided: Decided[], again?: string): 
   const question = answered ? undefined : judged.find(({ verdict }) => verdict.go === 'ask');
   const other = judged.find(({ verdict }) => verdict.go === 'other');
   if (!no && !question && other?.verdict.go === 'other' && !again) return other.verdict.because;
+  if (!no && claim && !again)
+    return `"${claim}" says that something was done, and nothing you know shows that it was. Write what you will do, or what you really know from here.`;
 
   changePilot(companyId, (p) => {
     p.handled[matter.id] = matter.stamp;
@@ -592,11 +658,9 @@ export function forget(companyId: Id): void {
 
 export const startLooking = (): Unsubscribe[] => [
   onTask('autopilot.look', async ({ companyId, run }) => {
-    // While days pass in seconds the last look may still be thinking. It takes what has come in since along later.
-    if (skipping() && looking.has(companyId)) return { retryIn: ROUND };
-    const later = await look(companyId, run);
+    const later = await clockWaits(look(companyId, run));
     if (later) return later;
     if (isOn(companyId, run)) lookIn(companyId, ROUND);
   }),
-  onTask('autopilot.do', ({ lineId }) => carry(lineId))
+  onTask('autopilot.do', ({ lineId }) => clockWaits(carry(lineId)))
 ];

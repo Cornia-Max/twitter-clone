@@ -1,5 +1,6 @@
 import { clock, DAY } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
+import { pendingTasks } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import {
   agreementsWith,
@@ -247,8 +248,15 @@ export function contractPowers(actor: Actor): Power[] {
     .some(({ companyId, stage }) => companyId === actor.id && stage !== 'owned' && stage !== 'over');
   const law = tryService('law');
   if (selling || law?.hearsComplaints?.(actor.id) || law?.roleOf?.(actor.id)) return powers;
+  // On their own initiative they would send the paper once more that is being written, waits for a signature or
+  // was signed a moment ago.
+  const settled =
+    !!offered ||
+    running.some(({ signedAt = 0 }) => clock.now() - signedAt < 14 * DAY) ||
+    pendingTasks('deals.draft').some(({ payload }) => payload.actorId === actor.id);
   powers.push({
     ...SEND_CONTRACT,
+    ...(settled && { when: 'talk' as const }),
     toPlayer: true,
     allow: allowContract,
     weight: 0.4,

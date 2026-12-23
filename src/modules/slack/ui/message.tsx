@@ -154,6 +154,7 @@ const STAGE: Record<string, string> = {
   done: 'Done.',
   dropped: 'Declined.',
   refused: 'Refused.',
+  failed: 'Not done.',
   talking: 'Being talked about.'
 };
 /** A plan with two buttons. What it says is what the console says at this moment. */
@@ -211,8 +212,8 @@ function RequestCard({ message }: { message: Msg }): React.JSX.Element | null {
         </div>
       ) : (
         <p className='mt-2 flex items-center gap-1.5 text-[14px] font-bold text-[var(--s-dim)]'>
-          {request.stage === 'dropped' || request.stage === 'refused' ? <X size={15} /> : <Check size={15} />}
-          {STAGE[request.stage]} {request.stage === 'done' && request.result}
+          {['dropped', 'refused', 'failed'].includes(request.stage) ? <X size={15} /> : <Check size={15} />}
+          {STAGE[request.stage]} {(request.stage === 'done' || request.stage === 'failed') && request.result}
         </p>
       )}
       {problem && (

@@ -225,6 +225,22 @@ describe('a new model on the line-up', () => {
     expect(told(out!)).toContain('Contracts for law firms.');
   });
 
+  it('looks for another model when the one a plan waited for went out under another name', async () => {
+    vi.spyOn(brain, 'json').mockRejectedValue(new (await import('@/brain')).BrainError('no_key', 'x'));
+    inside.set((s) => void (s.models = {}));
+    plan('Claude Later', 3);
+    await castInside(LAB);
+    serve(LAB);
+    const waited = wantedOf(LAB)[0].candidate!;
+    const other = { ...drawer('Heron', waited.basedOn), candidate: waited, state: 'out' as const };
+    inside.set((s) => void (s.models[other.id] = other));
+    await pass((waited.readyAt - now) / DAY + 0.001);
+    const next = wantedOf(LAB)[0].candidate!;
+    expect(next.seed).not.toBe(waited.seed);
+    await pass((next.readyAt - now) / DAY + 0.001);
+    expect(cardsOf(LAB).find(({ name }) => name === 'Claude Later')?.model).toBeTruthy();
+  });
+
   it('tells the staff the day that stands on the card when nothing is free before it', async () => {
     const asked: string[] = [];
     const { BrainError } = await import('@/brain');

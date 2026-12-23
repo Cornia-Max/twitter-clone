@@ -53,7 +53,8 @@ export type Finished = { change: SiteChange; attention: number };
 export type Failure = { error: string };
 
 const LETTERS = 'ABCDEFGH';
-const BROKEN = /sticks out|wider than|Most of the page|still show/;
+// The new look that was asked for and is not there: the words around it are not what the order was about.
+const BROKEN = /sticks out|wider than|Most of the page|still show|^The new look of/;
 const fold = (edit: PageEdit, group: string): PageEdit => ({ ...edit, group });
 
 /** Without the edits that cannot be done, if something worth keeping is left. */

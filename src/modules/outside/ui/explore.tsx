@@ -446,7 +446,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
             if (!way) return;
             const problem = lookAround(
               way.place,
-              `${way.situation} The player has just spoken to or stopped one passer-by who was on their way somewhere: ${appearance(passer.look)}. Whoever that is has not expected it.`,
+              `${way.situation} The player has just spoken to or stopped one passer-by who was on their way somewhere: ${appearance(passer.look)}. Whoever that is has not expected it. They come first among the people, as the passer-by; everybody else here is busy with something of their own.`,
               passer.look
             );
             if (problem) toast(problem);

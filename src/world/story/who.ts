@@ -2,7 +2,7 @@ import { tryService } from '@/kernel/services';
 import { activeEmployees, currentCompany } from '../company';
 import { actors, getActor } from '../actors';
 import { whoIsCalled } from '../deeds';
-import { officeOf, officials } from '../governments';
+import { leaderOf, officeOf, officialOf, officials } from '../governments';
 import { orgOf } from '../orgs';
 import { playerName } from '../player';
 import { insideMark, setSides } from './door';
@@ -22,8 +22,13 @@ const plain = (text: string): string =>
     .trim();
 export const same = (a: string, b: string): boolean => plain(a) === plain(b) && plain(a) !== '';
 
+const WASHINGTON =
+  /^(?:(?:us|u s|usa|united states|american|federal|us federal) (?:government|administration)|government of (?:the )?(?:us|usa|united states)(?: of america)?)$/;
+
 /** The one who governs, when a name means one. */
 const officialCalled = (name: string): { handle: string; name: string } | undefined =>
+  // A government that is meant as a whole acts through this office, and somebody can be asked there.
+  (WASHINGTON.test(plain(name)) ? officialOf('WhiteHouse') : undefined) ??
   officials().find((one) => one.handle && same(one.name, name)) ??
   // 'Trump': only when a single one is called that.
   (() => {
@@ -119,9 +124,10 @@ function jobAt(actor: Actor, house: Party): Job | undefined {
 const COUNTER = /\b(support|customer|help ?desk|sales development|receptionist)\b/i;
 
 function partyOf(story: Story, actor: Actor): Party | undefined {
-  const office = officeOf(actor)?.handle.toLowerCase();
+  const official = officeOf(actor);
+  const office = official?.handle.toLowerCase();
   const org = actor.kind === 'org' ? orgOf(actor) : undefined;
-  return story.parties.find((party) => {
+  const own = story.parties.find((party) => {
     if (party.kind === 'player') return false;
     if (party.actorId === actor.id) return true;
     if (party.handle && (office ?? actor.handles.x?.toLowerCase()) === party.handle.toLowerCase())
@@ -131,6 +137,16 @@ function partyOf(story: Story, actor: Actor): Party | undefined {
     const job = jobAt(actor, party);
     return !!job && worksOnIt(job, party.who);
   });
+  // The White House does nothing of which its President would say that he never heard.
+  return (
+    own ??
+    (official?.kind === 'leader' && leaderOf(official.country)?.handle === official.handle
+      ? story.parties.find((party) => {
+          const house = officialOf(party.handle);
+          return house?.kind === 'office' && house.field === 'all' && house.country === official.country;
+        })
+      : undefined)
+  );
 }
 
 export function side(story: Story, actor: Actor): Party | true | undefined {

@@ -45,7 +45,8 @@ export function createAsk(
   }
 ): Ask {
   const now = clock.now();
-  const choices: Choice[] = [{ id: 'would', ...input.would }];
+  const would = { ...input.would, label: input.would.label.replace(/[.\s]+$/, '') };
+  const choices: Choice[] = [{ id: 'would', ...would }];
   if (input.careful && input.careful.label !== input.would.label)
     choices.push({ id: 'careful', ...input.careful });
   choices.push(LEAVE);
@@ -81,7 +82,7 @@ export function createAsk(
   notify({
     appId: HOME,
     title: `${pilot.name}: ${matter.title}`,
-    body: `I would: ${input.would.label}. ${input.why} ${input.because} By ${inHomeTime(dueAt, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}.`,
+    body: `I would: ${would.label}. ${input.why} ${input.because} By ${inHomeTime(dueAt, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}.`,
     path: `${pathOf(pilot.companyId)}?ask=${ask.id}`,
     group: groupOf(ask.id),
     actions: choices.map(({ id, label }) => ({ id, label }))
@@ -110,7 +111,9 @@ async function follow(ask: Ask, choice: Choice, approved: boolean): Promise<void
     return void write(pilot, place, line, { status: 'left', input: {}, cents: 0, approved });
   const steps = choice.acts.flatMap(({ act: id, input }) => {
     const act = matter?.acts.find((a) => a.id === id);
-    return act ? [{ d: { ...line, act }, input, cents: act.cents?.(input) ?? 0 }] : [];
+    // What they tapped is their own word: on the phone it counts like that.
+    const own = approved && id === 'ring' ? { ...input, wish: input.text } : input;
+    return act ? [{ d: { ...line, act }, input: own, cents: act.cents?.(input) ?? 0 }] : [];
   });
   if (!matter || steps.length < choice.acts.length)
     return void write(pilot, place, line, {

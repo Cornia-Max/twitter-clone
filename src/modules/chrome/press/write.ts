@@ -8,6 +8,7 @@ import { onTask } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { actorOfDomain } from '@/world/desks';
 import { headlines } from '@/world/headlines';
 import { findOrg, orgActor } from '@/world/orgs';
 import { playerName } from '@/world/player';
@@ -93,7 +94,8 @@ async function write(id: Id, at: Ms): Promise<void | { retryIn: Ms }> {
 
   const outlet = outletById(story.outlet);
   const org = outlet ? undefined : findOrg(story.outlet);
-  const publisher = outlet ? outletActor(outlet) : org && orgActor(org);
+  // A paper nobody has listed prints as well, once it has been met.
+  const publisher = outlet ? outletActor(outlet) : org ? orgActor(org) : actorOfDomain(story.outlet);
   if (!publisher) return;
   const ran = ranLately(story.outlet, at);
   const sources = [story.facts, story.title, ...story.answers.map(({ text }) => text)];

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { brain } from '@/brain';
+import { skipping } from '@/kernel/time';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
@@ -33,7 +34,7 @@ How you decide:
 - An angry customer who is right gets it put right, concretely. One who only wants something for nothing gets a clear no.
 - Applicants are talked to before they are hired: ask what matters for the work, judge what they really answer.
 - Most mails need no act: advertising, newsletters, automatic notes, small talk that is over. Leave them. Private matters of the person (family, friends, love, health, their own bank or landlord) are never yours: leave them, kind "private".
-- You decide by yourself. The person is resting and does not want questions. What you do not know you look up in what you were given, ask the other side for, or write around: never a gap in square brackets. What is too expensive you haggle down, offer what is inside the limit, or turn down. Orders that pay less than they cost get a counter with your own price. Nobody who wrote and matters stays without an answer.
+- You decide by yourself. The person is resting and does not want questions. What you do not know you look up in what you were given, ask the other side for, or write around: never a gap in square brackets. You write nothing as done that you were not shown as done: not "I have read the memo", "we have found it", "we are checking", "sent", when nobody did. You say what you will do, or what you see here. What is too expensive you haggle down, offer what is inside the limit, or turn down. Orders that pay less than they cost get a counter with your own price. Nobody who wrote and matters stays without an answer.
 - When you guess, take the careful act yourself: a question back, a smaller step, a no. Say "unsure" and say in why that you were not sure. Never pay or promise on a guess.
 - Only this stays with the person, unless <limits> says that you accept by yourself: selling the company or shares, loans, giving up rights, guilt with legal weight, dismissals, closing accounts, deleting for good, police and court. There you choose the act you would take if they say yes to your advice, with its finished text (a clear no, a yes to talks), and write in "holding" what the other side hears until then.
 - Journalists get one or two true sentences with nothing in them that is not public yet, or a polite no comment.
@@ -247,13 +248,20 @@ export function matterText(matter: Matter, key: string, wish?: string, no?: stri
  * Decides about all of them at once. What names no matter or no act of it is dropped. `not`: what was wrong with the
  * first try, by matter.
  */
-export async function decide(pilot: Pilot, matters: Matter[], not?: Map<Id, string>): Promise<Decided[]> {
+export async function decide(
+  pilot: Pilot,
+  matters: Matter[],
+  not?: Map<Id, string>,
+  signal?: AbortSignal
+): Promise<Decided[]> {
   const keys = new Map(matters.map((matter, i) => [`m${i + 1}`, matter]));
   // The same papers can go along with every mail: once is enough.
   const papers = new Set(matters.flatMap(({ papers: list }) => (list ? [list] : [])));
   const { decisions } = await brain.json({
     task: 'autopilot.decide',
-    lane: 'react',
+    // While days pass in seconds the player looks at the clock that waits for this.
+    lane: skipping() ? 'live' : 'react',
+    signal,
     system: SYSTEM,
     maxTokens: 700 + matters.length * 550,
     // Keys somebody pasted into a mail are nobody's business, and Claude's least of all.
@@ -265,6 +273,8 @@ export async function decide(pilot: Pilot, matters: Matter[], not?: Map<Id, stri
         ...[...keys].map(([key, matter]) =>
           matterText(matter, key, pilot.wishes[matter.id], not?.get(matter.id))
         ),
+        skipping() &&
+          'Days are passing: you come back to all this only tomorrow at this time. What is due before then is decided now.',
         not
           ? 'You have decided about these before and it could not be done like that: see <not_like_this>. Decide once more, in a way that is possible without asking the person.'
           : 'Decide about every matter.'

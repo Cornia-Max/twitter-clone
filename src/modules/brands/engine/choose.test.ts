@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { guestsFor, momentsPerDay, namedIn } from './choose';
-import { LISTENERS } from './list';
+import { LISTENERS, opponentsOf, sameHouse } from './list';
 import type { Heard } from './choose';
 
 const heard = (text: string, more: Partial<Heard> = {}): Heard => ({
@@ -54,8 +54,42 @@ describe('who comes', () => {
   it('somebody unasked when it fits, until the day is full', () => {
     const post = 'We are opening an office and hiring: 500 new jobs in Ohio by summer';
     expect(often((id) => guestsFor(heard(post, { id }), []).length > 0)).toBeGreaterThan(70);
-    const full = Array.from({ length: momentsPerDay(40) }, () => ({ at: 999_999_000, handle: 'Wendys' }));
+    const full = Array.from({ length: momentsPerDay(40) }, (_, i) => ({
+      at: 999_999_000 + i,
+      handle: 'Wendys'
+    }));
     expect(often((id) => guestsFor(heard(post, { id }), full).length > 0)).toBe(0);
+  });
+  it('has Trump speak about American jobs more often than anybody else, and somebody always', () => {
+    const post = 'We are opening an office and hiring: 500 new jobs in Ohio by summer';
+    const comes = (test: (one: ReturnType<typeof guestsFor>[number]) => boolean): number =>
+      often((id) => guestsFor(heard(post, { id }), []).some(test));
+    expect(comes(({ handle }) => handle === 'realDonaldTrump')).toBeGreaterThan(65);
+    expect(comes(({ speaks }) => !!speaks)).toBeGreaterThan(80);
+  });
+  it('a natural rival, not any firm of the same drawer, and nobody of the same house', () => {
+    const rivals = (text: string): string[] => [
+      ...new Set(
+        Array.from({ length: 100 }, (_, i) => guestsFor(heard(text, { id: `r${i}` }), []))
+          .flat()
+          .filter(({ why }) => why === 'rival')
+          .map(({ handle }) => handle)
+      )
+    ];
+    expect(rivals('McDonald’s fries are cold again').sort()).toEqual(['BurgerKing', 'Wendys']);
+    expect(rivals('my Nikes fell apart')).not.toContain('Converse');
+    expect(opponentsOf('KLM').some(({ handle }) => handle === 'Grubhub')).toBe(false);
+    expect(sameHouse('AnthropicAI', 'claudeai')).toBe(true);
+    const own = guestsFor(heard('Claude is hiring people who love AI', { author: 'AnthropicAI' }), []);
+    expect(own.some(({ handle }) => ['claudeai', 'AnthropicAI', 'DarioAmodei'].includes(handle))).toBe(false);
+  });
+
+  it('knows whose accounts the player runs also when they write under their own name', () => {
+    const guests = guestsFor(heard('Claude is hiring people who love AI', { own: ['AnthropicAI'] }), []);
+    expect(guests.some(({ handle, why }) => handle === 'DarioAmodei' && why === 'passing')).toBe(false);
+    expect(guests.filter(({ handle }) => handle === 'claudeai').every(({ why }) => why === 'house')).toBe(
+      true
+    );
   });
   it('loses interest in a long talk', () => {
     const at = (n: number) => (id: string) =>
@@ -75,4 +109,12 @@ describe('who comes', () => {
 it('lists everybody once, with a name of X', () => {
   expect(LISTENERS.length).toBeGreaterThan(200);
   expect(LISTENERS.every(({ handle }) => /^\w{1,15}$/.test(handle))).toBe(true);
+  // A name in one of the groups that nobody carries would silently never come.
+  expect(LISTENERS.filter(({ manner }) => manner).length).toBeGreaterThan(60);
+});
+
+it('names only people of the list as rivals, houses and characters', () => {
+  // A handle that changed in one place and not in the other would silently never come.
+  for (const { handle } of LISTENERS)
+    for (const other of opponentsOf(handle)) expect(opponentsOf(other.handle)).not.toEqual([]);
 });

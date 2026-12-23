@@ -122,7 +122,8 @@ export interface FirmRequest {
   text: string;
   /** Who answers for it. */
   withId?: Id;
-  stage: 'talking' | 'proposed' | 'running' | 'done' | 'refused' | 'dropped';
+  /** 'failed': the work was done, and nothing of it came about. `result` says why. */
+  stage: 'talking' | 'proposed' | 'running' | 'done' | 'failed' | 'refused' | 'dropped';
   plan?: { text: string; cents: Cents; days: number };
   movedAt: Ms;
   result?: string;

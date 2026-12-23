@@ -206,6 +206,8 @@ export interface SocialService {
   repliesTo(postId: Id): XPost[];
   /** What others wrote to this account, under its posts or with its name in it, newest first. */
   mentionsOf(accountId: Id): XPost[];
+  /** What was written since then that this says yes to, by others and in this world, the most read first. */
+  postsAbout?(is: (text: string) => boolean, since: Ms, most: number): XPost[];
   /** From the account in use, or from another one of `mine()`. Throws with X's own words when X refuses. */
   createPost(input: NewXPost, accountId?: Id, at?: Ms): XPost;
   deletePost(id: Id): void;
@@ -236,9 +238,9 @@ export interface SocialService {
     /** The player's account that hears of it. */
     accountId: Id;
     handle: string;
-    does: 'reply' | 'quote' | 'like' | 'repost' | 'follow';
+    does: 'reply' | 'quote' | 'like' | 'repost' | 'follow' | 'delete';
     text?: string;
-    /** Answers this post in the same thread instead. */
+    /** Answers this post in the same thread instead. With "delete" it is their own post they take back. */
     toPostId?: Id;
     /** What a picture with it shows. It is drawn before the post is seen. */
     picture?: string;

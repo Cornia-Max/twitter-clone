@@ -109,9 +109,9 @@ export function felt(what: Felt, at: Ms = clock.now()): void {
 }
 
 const SYSTEM = `You are an AI lab, and a rival has just done something your customers ask you about. Silence is no choice this time: you decide how you answer it in public, in the way that is yours.
-You are this company with its real habits and its real voice on X: some never name a rival and simply ship, some tease, some let a price speak, some publish a dry table without a word about anybody. <known> is what is really on your site and in your posts these days and what you did in this world. Do what this company would do on this day, not what is loudest.
+You are this company with its real habits and its real voice on X: some never name a rival and simply ship, some tease, some let a price speak, some publish a dry table without a word about anybody. <known> is what is really on your site and in your posts these days and what you did in this world. Do what this company would do on this day, not what is loudest. <inside> says how your own people took it. Where it says that words alone will not do, does is price or release and not post: the price of the model of yours that is closest to theirs comes down, by a tenth to a half, or what is nearly finished goes out.
 does: post (words on your X account; with chart true the one in <the_chart> goes with them, which says more than words where it speaks for you. Nobody posts a chart in which their own model stands lower in every test. With it, the words are about the two models in it and no other); price (you cut the price of one of your models, model and price_out say which and to what); release (what lies in <nearly_finished> goes out now, only when something stands there).
-text: the post in the voice of your account, at most 240 characters, no hashtags, without greeting the rival. It is an answer: whoever has just read the news about their model sees at once what you hold against it, for the same people, the same kind of work or the same money, and with a model of yours of that class, not with the largest one you have where theirs is a small one. Nothing you said in <said_before> comes back, neither the thought nor the way the sentence is built. Empty for release, which is announced on its own.
+text: the post in the voice of your account, at most 240 characters, no hashtags, without greeting the rival. It is an answer: whoever has just read the news about their model sees at once what you hold against it, for the same people, the same kind of work or the same money, and with a model of yours of that class, not with the largest one you have where theirs is a small one. Nothing you said in <said_before> comes back, neither the thought nor the way the sentence is built. With price it tells customers the new one. Empty for release, which is announced on its own.
 Only facts that stand here: no result, number or claim of your own making, not who measured or published a result (that stands under the chart), and nothing about how a model is made.`;
 
 const Said = (models: [string, ...string[]]) =>
@@ -159,9 +159,11 @@ async function answer({ labId, modelId, why, before, byLab }: Felt & { byLab: Id
     Math.exp(-Math.abs(indexOf(model.capability) - indexOf(ours.capability)) / 9);
   const [best] = own.filter((model) => shared(model).length).sort((a, b) => close(b) - close(a));
   const pair = best && [compared(best), { ...compared(ours), must: true }];
-  // Nobody shows the world that they are behind everywhere.
+  // Nobody shows the world that they are behind nearly everywhere.
   const drawn =
-    pair && ahead(pair) ? resultsChart({ models: pair, brand: lab.brand, credit: rowsCredit() }) : undefined;
+    pair && ahead(pair) >= 0.5
+      ? resultsChart({ models: pair, brand: lab.brand, credit: rowsCredit() })
+      : undefined;
   const earlier = answers.get().items.filter((one) => one.byLab === byLab && one.kind !== 'release');
   const next = nextUp(byLab);
   const ready = next && next.readyAt - at < NEARLY && at - own[0].releasedAt > 4 * DAY ? next : undefined;
@@ -177,6 +179,7 @@ async function answer({ labId, modelId, why, before, byLab }: Felt & { byLab: Id
       `<what_happened>\n${maker.name} ${why === 'price' ? `cut the price of ${oneLine(ours.name)}${before ? ` from ${before}` : ''} to ${priceTag(ours)}` : `released ${oneLine(ours.name)}`}. ${oneLine(ours.blurb)}\n${inNumbers(ours)}\n</what_happened>`,
       `<your_models>\n${own.map(inNumbers).join('\n')}\n</your_models>`,
       `<the_chart>${drawn ? oneLine(drawn.alt ?? '') : 'There is none that would help you. Say nothing about charts or tests.'}</the_chart>`,
+      `<inside>${chaos.chance(0.3) ? 'Customers have called all morning. Words alone will not do today.' : 'Calm. A few people asked about it.'}</inside>`,
       `<nearly_finished>${ready ? `A model built on ${oneLine(modelById(ready.basedOn)?.name ?? 'an older one')}. The teams ${ready.readyAt > at ? `want until ${new Date(ready.readyAt).toDateString()}` : 'are done with it'}.` : 'nothing'}</nearly_finished>`,
       earlier.length &&
         `<said_before>\n${earlier

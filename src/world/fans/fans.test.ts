@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { brain } from '@/brain';
+import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
 import { slices } from '@/kernel/slice';
 import { fastForward } from '@/kernel/world';
 import { rememberActor } from '../actors';
+import { employerActor } from '../employers';
 import { bondLine, stanceOf } from '../fame';
 import { holdings } from '../holdings';
 import { persona } from '../personas';
@@ -11,14 +14,17 @@ import { seats } from '../seats';
 import { secrets } from '../settings';
 import { knowingTheName } from './door';
 import { startFanLife, step } from './life';
+import { setRegulars } from './who';
 import { openMarks, standMark } from './mark';
-import { bondOf, editCamp, fans, forgetTheIdle, moodOf } from './state';
+import { bondOf, campOf, editCamp, fans, forgetTheIdle, moodOf } from './state';
 import { mentions } from './words';
 import type { Fame } from '../fame';
 
 const ID = 'org:anthropic.com';
 const FAME: Fame = {
   ...{ id: ID, name: 'Anthropic', at: 0, known: 'everybody', names: ['Claude'] },
+  // Asked often enough: nobody is asked about it again here.
+  ...{ full: true, tries: 3 },
   settled: ['makes the Claude models'],
   fans: ['Claude Code in the terminal'],
   users: ['Hits the limit at the worst time'],
@@ -123,6 +129,7 @@ describe('a name in a text', () => {
 
 describe('what people do by themselves', () => {
   const lead = (): void => {
+    employerActor({ name: 'Anthropic', domain: 'anthropic.com' });
     seats.set(
       (s) =>
         void (s.byId[ID] = {
@@ -148,6 +155,30 @@ describe('what people do by themselves', () => {
     await fastForward(6 * DAY);
     expect(pendingTasks('fans.look').map(({ payload }) => payload.why)).toEqual(['time']);
     for (const one of stop) one();
+  });
+
+  it('asks for every other day of a week that was skipped', async () => {
+    begin();
+    lead();
+    secrets.set((s) => void (s.anthropicKey = 'test'));
+    setRegulars(() => people);
+    const asked: number[] = [];
+    const json = vi.spyOn(brain, 'json').mockImplementation((async () => {
+      asked.push(fans.get().camps[ID]?.askedAt ?? 0);
+      return { people: {} };
+    }) as never);
+    const start = clock.now();
+    editCamp(ID, (camp) => void (camp.askedAt = start));
+    const stop = startFanLife();
+    bus.emit('world.skipping', { from: start, to: start + 7 * DAY });
+    await fastForward(7 * DAY);
+    for (let i = 0; i < 20 && asked.length < 3; i++) await fastForward(1000);
+    for (const one of stop) one();
+    json.mockRestore();
+    secrets.set((s) => void (s.anthropicKey = ''));
+    const days = [...asked, campOf(ID)!.askedAt!].map((at) => (at - start) / DAY);
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < days.length; i++) expect(days[i] - days[i - 1]).toBeGreaterThan(1);
   });
 
   it('forgets whoever was written down for doing nothing', () => {

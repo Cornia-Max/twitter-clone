@@ -117,6 +117,10 @@ export function periodOf(firm: Firm, from: Ms, to: Ms): MonthClose | null {
   };
 }
 
+/** The first days of a chair are no month: next to a whole one they look like a crash or a miracle. */
+export const comparable = (a: Pick<MonthClose, 'from' | 'to'>, b: Pick<MonthClose, 'from' | 'to'>): boolean =>
+  Math.min(a.to - a.from, b.to - b.from) > 0.85 * Math.max(a.to - a.from, b.to - b.from);
+
 export const profitOf = (m: MonthClose): Cents =>
   m.revenueCents - m.variableCents - m.payrollCents - m.otherCents;
 

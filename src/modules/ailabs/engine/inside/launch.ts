@@ -19,6 +19,7 @@ import { felt } from '../race/answer-back';
 import { readRows } from '../race/rows';
 import { allModels, modelById } from '../race/state';
 import { chairOf } from './lab';
+import { mayLeak } from './leak';
 import { LICENSES } from './open';
 import { asModel, editInternal, inside, internalById, wantedOf } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -116,6 +117,7 @@ export function planLaunch(id: string, input: Omit<Launch, 'decidedAt' | 'agains
     model.state = 'planned';
   });
   schedule('ailabs.launch', { id }, { at: Math.max(at, now + SECOND), key: keyOf(id) });
+  mayLeak(id);
   remember(
     internal,
     `${playerName()} decided that ${internal.codename} goes out as ${launch.name} on ${new Date(at).toDateString()}${against.length ? `, although ${against.map(({ name, title }) => `${name} (${title})`).join(' and ')} advised against it` : ''}.`

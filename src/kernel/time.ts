@@ -98,6 +98,24 @@ export const moveByHand = (on: boolean): void => {
 };
 export const skipping = (): boolean => byHand;
 
+/** What the clock waits for, and since when. A line that is dead holds nobody up for longer than this. */
+const awaited = new Map<Promise<unknown>, Ms>();
+const AWAITED_FOR: Ms = 25_000;
+/**
+ * Somebody whose answer the days ahead depend on: a deputy who decides, a call that is held. While days pass in seconds the
+ * clock stands still until they are done, longer than it does for everybody else. `kernel/skip.ts` has the end of all patience.
+ */
+export function clockWaits<T>(work: Promise<T>): Promise<T> {
+  if (byHand) {
+    awaited.set(work, performance.now());
+    const done = (): void => void awaited.delete(work);
+    work.then(done, done);
+  }
+  return work;
+}
+export const clockIsAwaited = (): boolean =>
+  [...awaited.values()].some((since) => performance.now() - since < AWAITED_FOR);
+
 /** Lets the clock run as fast as the player wants, as long as they are here and nothing needs real time. */
 export function followSpeed(): void {
   if (!running || byHand) return;

@@ -154,6 +154,12 @@ describe('manners', () => {
     ]);
     expect(withoutHomework(actor, ['Good. Which city?'], talk)).toEqual(['Good. Which city?']);
     expect(officeObjects(actor, ['Good. Which city?'], talk, [])).toContain('without any of that');
+    // Speaking of paperwork is not asking for it.
+    const yes = 'Yes, my people use it for letters and paperwork, and about time. American jobs!';
+    expect(withoutHomework(actor, [yes], [talk[0]])).toEqual([yes]);
+    expect(
+      withoutHomework(actor, ['Ohio is a very good place for it. Do the paperwork first.'], [talk[0]])
+    ).toEqual(['Ohio is a very good place for it.']);
     expect(withoutHomework(actor, ['I like Ohio a lot, always did. Which city?'], [talk[0]])).toEqual([
       'I like Ohio a lot, always did. Which city?'
     ]);

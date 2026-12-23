@@ -5,7 +5,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp } from '@/kernel/rng';
 import { actors } from '../actors';
-import { officials } from '../governments';
+import { FRONT_ROW, officials } from '../governments';
 import { ORGS } from '../orgs';
 import { describeActorShort } from './people';
 import { currentCompany } from '../company';
@@ -13,6 +13,7 @@ import { playerName } from '../player';
 import { readSince } from './dates';
 import { GRAVE, plainlyNot } from './limits';
 import { storyOf } from './state';
+import { telling } from './match';
 import { same, settle } from './who';
 import { readFiles } from '../papers/read';
 import { mimeOf } from '@/ui/mime';
@@ -30,7 +31,7 @@ That real people get no invented scandals from you means that you add none of yo
 facts: never empty unless there is a problem. Three to six short plain sentences, each true for itself, with names: who did or does what, since when, who knows it, what it changes for whom. Written like the narrator of that world, as plain fact: never "allegedly", "is said to" or "the player says", and never the player's name, unless they take part in it themselves. The first ones are the matter itself (of: ""). Then, for those concerned who have a side of their own, one sentence each that only they know from the inside: what it was for them, whether they knew, sold it, were deceived, used it (of: their name exactly as in parties). A small private matter needs only one to three facts. When a story so far is given, write only what is new, and nothing that is there already.
 parties: everybody who takes part or is hit by it, people and organisations, at most seven, with their usual full name: the office that uses something, the one it was used against. The player is only in it when they do something in the story; writing it down is not taking part. A government that is meant as a whole is named by the office that would act ("The White House"). kind is "player" for the player and for nobody else; the player's own company is an organisation. real: exists in reality. knows: whether they know it while it is not public; whoever does it, uses it, signed or sold it does, whoever it is done to behind their back does not. who: in an organisation, whose work it is there, in a few job words ("public sector sales, legal, policy"), "" for people. If somebody listed under <known_people> is meant, use exactly that name.
 maker: when it is about a product of a company that exists (Claude, ChatGPT, Windows, a car), that company, and whether it knows; it is a party as well and has a side of its own (sold it, was not asked, looks away). Null otherwise.
-witness: for a matter not everybody knows, somebody invented who saw it from within and could tell: an ordinary first and last name nobody famous has, and their job in one of the organisations. Null when it is known to everybody, private and small, or nobody else can know.
+witness: for a matter not everybody knows, somebody invented who saw it from within and could tell: an ordinary first and last name nobody famous has, their job in one of the organisations, and the city that place is in. Null when it is known to everybody, private and small, or nobody else can know.
 calls: six to twelve words or short names that come up when people talk about this, in the player's language and in English, small letters: names, nicknames, the thing, the topic. No everyday words such as "use" or "own".
 since: year, year-month or year-month-day as far as it is said, "" if it is not. "since October" is the last October there was.
 known: everybody, involved (only those who take part), or me (only the player). Take what the player says; without a word about it, what would be usual for such a matter.
@@ -80,7 +81,7 @@ const Schema = z.object({
   ),
   maker: z.object({ name: z.string(), knows: z.boolean() }).nullable(),
   facts: z.array(z.object({ text: z.string(), of: z.string() })),
-  witness: z.object({ name: z.string(), job: z.string() }).nullable(),
+  witness: z.object({ name: z.string(), job: z.string(), city: z.string() }).nullable(),
   calls: z.array(z.string()),
   size: z.number().describe('0 to 1'),
   accuses: z.boolean(),
@@ -112,14 +113,53 @@ const COMMON = new Set(
 const DOUBT =
   /\b(?:unverified|unsourced|no source|not verified|claims? (?:about|that|is|remains?|stays?)|unconfirmed|supplied in this world)\b/i;
 
+/** Stands under 'Who knows it' already, and would go on standing there when the player changes that. */
+const WHO_KNOWS =
+  /^(?:only those (?:involved|concerned)|only a few(?: people)?|everybody|everyone|nobody outside|the public|the world)\b[^,.]*\b(?:knows?|been told)\b(?: (?:it|this|about it|about this|of it))?(?:[,;.]|$)/i;
+
+/** What is so needs nobody who says it: 'according to the story' has no place in the world the story is about. */
+const plainly = (text: string): string =>
+  text
+    .trim()
+    .replace(/,? according to (?:the )?(?:story|player|premise|text)(?=[.!?]?$)/i, '')
+    .replace(/^According to the (?:story|player|premise|text),? (.)/i, (_, first: string) =>
+      first.toUpperCase()
+    );
+
+/** Words by which it is recognised: those Claude gave, and when it gave few the ones that carry the sentences. */
+function callsOf(given: string[], facts: Fact[], parties: Party[]): string[] {
+  const clean = given.map((word) => word.trim().toLowerCase()).filter((w) => w.length > 2 && !COMMON.has(w));
+  const own =
+    clean.length < 3
+      ? telling(facts.map(({ text }) => text).join(' ')).filter(
+          (word) => !parties.some(({ name }) => name.toLowerCase().includes(word))
+        )
+      : [];
+  return [...new Set([...clean, ...own])].slice(0, 14);
+}
+
+/** Whether a line only says what the player wrote. What Claude has filled in for one side has other words in it. */
+function ownWords(line: string, said: string): boolean {
+  const theirs = telling(said).map((word) => word.slice(0, 5));
+  const words = telling(line).map((word) => word.slice(0, 5));
+  return words.length > 0 && words.filter((word) => theirs.includes(word)).length / words.length >= 0.6;
+}
+
 const SELF =
   /(?<![\p{L}])(?:i|i['’]m|me|my|mine|myself|we|us|our|ours|ich|mir|mich|meine?[mnrs]?|wir|uns(?:ere?[mnrs]?)?|yo|mi|mis|nosotros|je|moi|mon|ma|mes|nous|eu|meu|minha)(?![\p{L}])/iu;
 
 const short = (text: string, most: number): string =>
   text.length <= most ? text : text.slice(0, most).replace(/\s+\S*$/, '');
 
+const DOES = /(?<![\p{L}])(?:is|are|was|were|has|have|had|uses?|used|using|lets?|made|makes?)(?![\p{L}])/iu;
 /** Houses and people who govern, as far as their full name or the one everybody uses stands in the text. */
-const namedIn = (said: string): Omit<Party, 'actorId' | 'handle'>[] => {
+const namedIn = (said: string, all: boolean): Omit<Party, 'actorId' | 'handle'>[] => {
+  // Whoever stands before the verb does it and knows; to whom something is done behind their back does not.
+  const does = said.search(DOES);
+  const acts = (name: string): boolean => {
+    const at = said.toLowerCase().indexOf(name.toLowerCase().split(' ').at(-1)!);
+    return at >= 0 && (does < 0 || at < does);
+  };
   const text = ` ${said
     .toLowerCase()
     .replace(/['’]s\b/g, '')
@@ -127,16 +167,21 @@ const namedIn = (said: string): Omit<Party, 'actorId' | 'handle'>[] => {
   const has = (name: string): boolean => name.length > 2 && text.includes(` ${name.toLowerCase()} `);
   return [
     ...officials()
-      .filter(({ kind, name }) => has(name) || (kind !== 'office' && has(name.split(' ').at(-1) ?? '')))
+      // 'Trump' is the one everybody means. 'Wright', 'Friday' and 'Chase' are also other people and other things.
+      .filter(
+        ({ kind, name, handle }) =>
+          has(name) ||
+          (kind !== 'office' && (all || FRONT_ROW.includes(handle)) && has(name.split(' ').at(-1) ?? ''))
+      )
       .map(({ kind, name }) => ({ name, office: kind === 'office' })),
-    ...ORGS.filter(({ name }) => has(name)).map(({ name }) => ({ name, office: true }))
+    ...(all ? ORGS.filter(({ name }) => has(name)) : []).map(({ name }) => ({ name, office: true }))
   ]
     .slice(0, 4)
     .map(({ name, office }) => ({
       name,
       kind: office ? 'organisation' : 'person',
       real: true,
-      knows: true,
+      knows: acts(name),
       who: office ? 'legal, policy' : ''
     }));
 };
@@ -215,30 +260,45 @@ ${files ? `<files_with_it>\n${files}\n</files_with_it>` : ''}`,
   const named = listed.filter(
     ({ name, kind }) => name.trim() && (speaksOfSelf || (kind !== 'player' && !same(name, playerName())))
   );
-  // Whoever stands in it by name is concerned, also when nobody was listed.
-  if (!named.length) named.push(...namedIn(said));
+  // Whoever stands in it by name is concerned, also when they were not listed. The player named them for a reason.
+  const listedNobody = !named.length;
+  for (const one of namedIn(said, listedNobody))
+    if (
+      !named.some(
+        ({ name }) => same(name, one.name) || same(settle({ ...one, name } as Party).name, one.name)
+      )
+    )
+      named.push(one);
   // Whose product it is belongs to it, also when only the product was named.
   const { maker } = answer;
   if (maker?.name.trim() && !named.some(({ name }) => same(name, maker.name)))
     named.push({ ...maker, kind: 'organisation', real: true, who: 'sales, legal, policy' });
-  const parties: Party[] = named
+  const found: Party[] = named
     .slice(0, 8)
     .map((party) => settle({ ...party, name: party.name.trim(), who: party.who.trim().slice(0, 90) }));
   // They are found under the name they really have; what is said from their side follows them there.
-  const renamed = new Map(named.map(({ name }, i) => [name.trim(), parties[i]?.name ?? name.trim()]));
+  const renamed = new Map(named.map(({ name }, i) => [name.trim(), found[i]?.name ?? name.trim()]));
+  // 'The US government' and the White House are one.
+  const parties = found.filter((one, i) => found.findIndex(({ name }) => name === one.name) === i);
   const facts = answer.facts
-    .map(({ text, of }) => ({ id: newId('fact'), text: text.trim(), of: renamed.get(of.trim()) ?? '' }))
+    .map(({ text, of }) => ({ id: newId('fact'), text: plainly(text), of: renamed.get(of.trim()) ?? '' }))
     // What Claude makes of it goes by the same rules.
-    .filter(({ text }) => text && !DOUBT.test(text) && !plainlyNot(text))
+    .filter(({ text }) => text && !DOUBT.test(text) && !plainlyNot(text) && !WHO_KNOWS.test(text))
     .slice(0, 6);
+  const known = draft.known || before?.known || answer.known;
   // Something has to be the matter itself, or only one side would know that there is one.
   if (!before && facts.length && facts.every(({ of }) => of)) facts[0].of = '';
+  // What the player has written themselves everybody knows, when they say that everybody does.
+  if (known === 'everybody') for (const fact of facts) if (ownWords(fact.text, said)) fact.of = '';
   // The player decides what is so: when nothing usable was taken down, their own sentences stand as they are.
   if (!facts.length) facts.push(...asWritten(said));
   if (!facts.length)
     return { kind: 'no', why: 'There is nothing in it yet that somebody could know. Say who does what.' };
-  const since = readSince(draft.since || answer.since, now);
-  const known = draft.known || before?.known || answer.known;
+  // A word nobody can read as a date does not hide what Claude has understood.
+  const since =
+    (draft.since && readSince(draft.since, now)) ||
+    readSince(answer.since, now) ||
+    (/\bsince\b/i.test(said) ? readSince(/\bsince\s+[^.,;\n]{3,24}/i.exec(said)?.[0] ?? '', now) : null);
   return {
     kind: 'reading',
     reading: {
@@ -250,16 +310,7 @@ ${files ? `<files_with_it>\n${files}\n</files_with_it>` : ''}`,
       facts,
       parties,
       witness: known === 'involved' ? (answer.witness ?? undefined) : undefined,
-      calls: [
-        ...new Set(
-          [
-            ...answer.calls,
-            ...(answer.calls.length < 3 ? said.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 4) : [])
-          ]
-            .map((word) => word.trim().toLowerCase())
-            .filter((w) => w.length > 2 && !COMMON.has(w))
-        )
-      ].slice(0, 14),
+      calls: callsOf(answer.calls, facts, parties),
       size: clamp(answer.size, 0.02, 1),
       accuses: answer.accuses,
       grave: answer.grave || GRAVE.test(said),

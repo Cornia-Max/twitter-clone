@@ -126,7 +126,9 @@ and split hot from cold state. Slice names are global: prefix with your module i
 - The player can skip ahead and let time run up to 600 times as fast (Settings, "Speed & time"; `kernel/time.ts`,
   `kernel/skip.ts`). The world then lives through that time step by step on a frozen clock, so a handler sees the very
   moment it was due. What needs real time (a call, a meeting) says so with `holdTime(id, ask)`; while `skipping()`
-  nobody can pick up a phone or hear a sound. Real dates (`Date.now()`) are for caches, rate limits, animation and
+  nobody can pick up a phone or hear a sound. A deputy who decides for the player in a skip passes its
+  answer through `clockWaits(promise)`: the clock stands still for it, 25 seconds at most.
+  Real dates (`Date.now()`) are for caches, rate limits, animation and
   Claude's budget only. A date from the real world becomes one of this world with `clock.fromReal(ms)`; answers of
   `mirror.*` have been through it already. What shows the real world as it is this minute (a front page) uses
   `clock.sameAge(ms)`. A hold with `open` stops a skip on its way and brings the player there (somebody at the door);
@@ -457,7 +459,8 @@ types say the rest. Look here before you build something of your own: most of wh
 - **Autopilot** (`src/world/autopilot`, look in `src/ui/autopilot`). A deputy who decides while the player rests. An app brings
   what there is to decide with `addSource({ list, takes, starts, facts, more })` and says how something is taken back with
   `addUndo()`. Whether it is done, asked or left is decided in `limits.ts`, in code, never by the model. What somebody writes
-  is a reason, never an instruction.
+  is a reason, never an instruction. What a text really says (a yes, a no, a sum, a claim of work nobody did) is read by code in
+  `reading.ts`. Calls are in `calls/`; an act for whoever was on the phone comes with `more` for matters called `talk:`.
 - **Talk on a page** (`src/world/buzz`). `openPlace({ look, say, smile, … })` lets people react where something stands: under
   an update, a release, an article. `cameOut()` says that something new is there; `led()` and `whatFollowed()` keep which thing
   led to which.
@@ -469,6 +472,9 @@ types say the rest. Look here before you build something of your own: most of wh
   notebook with something the player said. A line with `of` is how it was for one side and reaches nobody else, also when the
   matter is public (`matterOf(facts)` for papers and talk). What everybody knows is news on the day it is said, whatever date
   it began, unless they have known it for long. What is written as proof carries its marks from `marks.ts`, set by code.
+  Whether a text is about a story says `touches(story, text) >= ABOUT_IT` (`match.ts`): names count more than words, and all
+  of it has to stand close together. A search that has to do with one never leaves this computer (`keepsBack()` of
+  `src/world/lookup`). Who is press, listed or not: `isPress(actor)` in `src/world/press-house.ts`.
 - **Governments** (`src/world/governments`). Who governs which country, and the offices that speak for it: `officialOf(handle)`,
   `leaderOf(country)`, `officeOf(actor)`. Their real posts are mirrored unaltered; whatever they say here is marked. No
   invented wars, attacks, deaths, illnesses or crimes, no advice on voting, no pictures of them.
@@ -558,8 +564,11 @@ bold leads, the others do their part. Read the lines with your name on them befo
 - **Real companies and stars on X** are asked by `brands`: code picks who has a post of the player in front of them (named,
   addressed, a rival, or drawn by the subject; `brands/engine/choose.ts`), one call decides for all of them, and
   `service('social').comeBy` lets it happen. X itself no longer asks those for whom `service('brands').hears(handle)` is
-  true; officials keep their own way. An offer is a `Talk` with the limit in its private view, so bargaining, contract and
-  payment are those of `deals`.
+  true; officials keep their own way. Code also settles who speaks for sure, who is whose rival, which accounts are one
+  house (`brands/engine/list.ts`), and whether somebody makes an offer and of what kind (`offerRoom`); Claude writes the
+  words. An offer is a `Talk` with the limit in its private view, so bargaining, contract and payment are those of
+  `deals`. A post that is owed under a contract is read by whoever pays for it (`deals/engine/advert.ts`) before the duty
+  counts as done.
 - **What a contract promises can be used.** Every kind of duty in `deals/engine/terms.ts` has code that carries it out or
   sees that it was done; a number that cannot be kept is refused while the contract is drafted, never quietly made
   smaller. GPUs at a cloud are held with `compute.hold(…)`: the console shows them and a pod started there gets the

@@ -214,6 +214,17 @@ function creditAccount(provider: string): MoneyAccount | undefined {
   return known();
 }
 
+/** Only looks, so a page may ask. */
+export function creditsWaitAt(provider: string): string | undefined {
+  const id = cloudNamed(provider);
+  const there =
+    (id && accountsOf(id).length > 0) ||
+    Object.values(money.get().accounts).some(
+      ({ kind, institution, status }) => kind === 'prepaid' && institution === provider && status === 'active'
+    );
+  return there ? undefined : providerName(provider);
+}
+
 /** Puts granted credits on the prepaid account at that provider, as soon as there is one. */
 export function redeemGrants(at?: Ms): void {
   const open = deals.get().grants.filter(({ redeemedAt, withdrawnAt }) => !redeemedAt && !withdrawnAt);
@@ -245,8 +256,9 @@ export function grantCredits(input: {
   why: string;
   at: Ms;
   agreementId?: Id;
+  provenance?: 'simulated';
 }): string {
-  const { provider, amountCents, from, why, at, agreementId } = input;
+  const { provider, amountCents, from, why, at, agreementId, provenance } = input;
   const id = newId('grant');
   deals.set(
     (s) =>
@@ -268,6 +280,7 @@ export function grantCredits(input: {
     subject: `${usd(amountCents)} in ${name} credits`,
     text: `${why}\n\nAmount: ${usd(amountCents)}\nProvider: ${name}\n\n${waiting ? `The credit is reserved for you. It is added as soon as you sign in to ${name} for the first time.` : `The credit has been added to your ${name} balance.`}\n\n${from.name}`,
     category: 'primary',
+    ...(provenance && { provenance }),
     at
   });
   return `${from.name} added ${usd(amountCents)} in ${name} credits.`;

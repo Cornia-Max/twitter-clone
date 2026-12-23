@@ -108,9 +108,16 @@ async function boot(one: Running, model: Answerer, { env = {}, task }: Settings)
     cols: 110,
     rows: 40
   };
-  const packages = repo?.files.some(({ path }) => path === 'requirements.txt')
-    ? ' -r repository/requirements.txt'
+  // The real image has scikit-learn too. Here it is only fetched for a model that was made with it: it takes a while.
+  const handler = repo?.files.some(({ path }) => path === 'handler.py')
+    ? await vfs.readText(one.volume, '/repository/handler.py').catch(() => '')
     : '';
+  const learned =
+    /\b(?:sklearn|joblib|pickle)\b/.test(handler) &&
+    repo?.files.some(({ path }) => /\.(?:pkl|joblib)$/.test(path));
+  const packages = `${learned ? ' scikit-learn' : ''}${
+    repo?.files.some(({ path }) => path === 'requirements.txt') ? ' -r repository/requirements.txt' : ''
+  }`;
   say(one, `$ pip install torch transformers${packages}\n`);
   const failed = await shell.run(
     `pip install -q torch transformers safetensors huggingface_hub${packages}`,

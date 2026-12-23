@@ -2,7 +2,7 @@ import { DAY } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import type { Cents, Id, Ms } from '@/contracts/common';
 
-export type GiftKind = 'food' | 'parcel';
+export type GiftKind = 'food' | 'parcel' | 'credits';
 
 /** Something free a brand promised and has not sent yet, or that is on its way. */
 export interface Gift {
@@ -13,6 +13,8 @@ export interface Gift {
   name: string;
   what: string;
   kind: GiftKind;
+  /** Whose console the credits are for. */
+  provider?: string;
   valueCents: Cents;
   at: Ms;
   until: Ms;
@@ -30,6 +32,8 @@ export interface Offered {
   handle: string;
   at: Ms;
   until: Ms;
+  /** What was said, for whoever wants to offer more. */
+  openingCents?: Cents;
   /** What only they know. */
   limitCents?: Cents;
 }

@@ -2,15 +2,11 @@ import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
-import { rng } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
-import { tryService } from '@/kernel/services';
-import { publishHeadline } from '@/world/headlines';
 import { playerName } from '@/world/player';
 import { productOf } from '../chat/rules';
 import { labEntry } from '../race/labs';
 import { priceTag } from '../race/releases';
-import { liveModels, modelById } from '../race/state';
+import { liveModels } from '../race/state';
 import { once, working } from './cast';
 import { carryOutAll } from './change';
 import { chairOf } from './lab';
@@ -20,16 +16,9 @@ import { colleague, staffLines } from './staff';
 import { inside, internalById, internalsOf, wantedOf } from './state';
 import { lineupKey, say, STAY, table, talkOf } from './table';
 import { emptyPlan, putOnLineup, serve, speakUp, startsOf, takeBack } from './wanted';
-import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 import type { OpenLicense } from '@/contracts/race';
 import type { InternalModel, Launch, Wanted } from './state';
-
-declare module '@/kernel/scheduler' {
-  interface TaskMap {
-    /** Somebody who knows the plan talks to a reporter. */
-    'ailabs.leak': { id: string; day: Ms };
-  }
-}
 
 export { lineupKey, table, talkOf } from './table';
 export type { LineupTalk } from './table';
@@ -38,7 +27,7 @@ const SYSTEM = `The head of an AI company sits down with the people who sell, lo
 plans: one entry for every model the head gives or changes a date, name, price or audience for. codename: which one, exactly as in <models>. name: the public name the head said; if none was said, one that fits the names of this company's models and is not taken. date: YYYY-MM-DD, counted from <today>, never in the past. plans_in_app: which plans of the app get it, by id; empty means only through the API. price_in and price_out: dollars for a million tokens; what the head said, otherwise what is there. replaces: the public model that goes, by its exact name, only if the head said so. preview: true for a small first circle. open_weights: yes when the head wants the weights given away, no when the head takes that back, otherwise not said; licence: the one the head named. stress: what the head wants the public to talk about, copied word for word out of <the_head_says>; empty when nothing was said about that, which is the rule. Never a day, a price, a licence, a test result somebody wishes for, a doubt or a remark of yours or of the staff: the announcement is written from it. What the head did not mention stays as it is in <models>.
 call_off: code names whose release the head takes back.
 says: two or three people from <staff> (or somebody from further down, invented), each with their own stake: whoever sells it, whoever looks after the model, safety, support, legal. They speak about THIS plan, short, one or two sentences, concretely: two releases too close, a name nobody can tell apart, a customer who was promised something else, a model people love that goes. They disagree with each other where people would. One may simply be content. Nobody flatters. What the head has decided is done as you write it down: people object to it, warn, or say what it costs them, but nobody says that it is not decided, that somebody else decides it, or that they will not carry it out. If the head only asked something, they answer it and plans stays empty. If something the head asked for finds no place in plans, new_models or new_prices, one of them says so. ${STAY}
-new_models: a model the head wants that is none of those in <models>: its name, in one sentence what it is for, the day, dollars for a million tokens (what the head said, otherwise those of the size it comes closest to in <sizes>), a preview or not, open_weights, licence and stress as above. Only when the head really asks for a new one; what is in <models> under its name or code name is changed in plans.
+new_models: a model the head wants that is none of those in <models>: its name, in one sentence what it is for, the day, dollars for a million tokens (what the head said, otherwise those of the size it comes closest to in <sizes>), a preview or not, plans_in_app (every plan of the app when the head said for everybody or nothing about it), replaces, open_weights, licence and stress as above. Only when the head really asks for a new one; what is in <models> under its name or code name is changed in plans.
 new_prices: a model in <out_already> whose price the head changes: its name exactly as it stands there, dollars for a million tokens, 0 for what the head left as it is. It holds from this moment on. For a price from a later day on this stays empty, and one of them says that prices here change on the day the head says it.`;
 
 const licences = Object.keys(LICENSES) as OpenLicense[];
@@ -68,8 +57,10 @@ const Planned = z.object({
       purpose: z.string().describe('one sentence'),
       date: z.string(),
       preview: z.boolean(),
+      plans_in_app: z.array(z.string()),
       price_in: z.number(),
       price_out: z.number(),
+      replaces: z.string(),
       ...given,
       stress: z.string()
     })
@@ -172,6 +163,8 @@ async function decideTogether(labId: Id, words: string): Promise<void> {
   const troubles: string[] = [];
   const known = new Set(app?.plans.map(({ id }) => id) ?? []);
   const inApp = (ids: string[]): string[] => ids.filter((id) => known.has(id as never));
+  const outNow = (name: string): (typeof mine)[number] | undefined =>
+    mine.find((model) => model.name.toLowerCase() === name.trim().toLowerCase());
   for (const one of (answer.new_models ?? []).slice(0, 4)) {
     const at = morning(one.date, now);
     if (!at || !one.name.trim()) continue;
@@ -182,6 +175,8 @@ async function decideTogether(labId: Id, words: string): Promise<void> {
       purpose: one.purpose,
       at,
       audience: one.preview ? 'preview' : 'all',
+      planIds: inApp(one.plans_in_app ?? usual.planIds),
+      replaces: outNow(one.replaces ?? '')?.id,
       inputPerMUsd: one.price_in > 0 ? one.price_in : usual.inputPerMUsd,
       outputPerMUsd: one.price_out > 0 ? one.price_out : usual.outputPerMUsd,
       ...opened(one, usual),
@@ -215,9 +210,6 @@ async function decideTogether(labId: Id, words: string): Promise<void> {
     }
     if (!model || !at) continue;
     const start = model.launch ?? suggestion(model);
-    const goes =
-      one.replaces.trim() &&
-      mine.find(({ name }) => name.toLowerCase() === one.replaces.trim().toLowerCase());
     const problem = planLaunch(model.id, {
       ...start,
       name: one.name,
@@ -226,12 +218,11 @@ async function decideTogether(labId: Id, words: string): Promise<void> {
       planIds: inApp(one.plans_in_app),
       inputPerMUsd: one.price_in > 0 ? one.price_in : start.inputPerMUsd,
       outputPerMUsd: one.price_out > 0 ? one.price_out : start.outputPerMUsd,
-      replaces: goes ? goes.id : start.replaces,
+      replaces: outNow(one.replaces)?.id ?? start.replaces,
       ...opened(one, start),
       stress: theirWords(one.stress, text) || start.stress
     });
     if (problem) troubles.push(`${model.codename}: ${problem}`);
-    else mayLeak(model.id);
   }
   for (const one of answer.says.slice(0, 3))
     if (one.text.trim()) say(labId, colleague(labId, one.name, one.title), oneLine(one.text).slice(0, 420));
@@ -273,57 +264,7 @@ export function moveLaunch(id: string, at: Ms): string | null {
   const launch = internalById(id)?.launch;
   if (!launch) return 'It has no date yet.';
   const { decidedAt: _decided, against: _against, ...rest } = launch;
-  const problem = planLaunch(id, { ...rest, at });
-  if (!problem) mayLeak(id);
-  return problem;
-}
-
-/** The longer a plan lies around, and the more people were against it, the likelier somebody talks. */
-function mayLeak(id: string): void {
-  const launch = internalById(id)?.launch;
-  if (!launch) return;
-  const now = clock.now();
-  const days = (launch.at - now) / DAY;
-  const r = rng(`leak:${id}:${Math.round(launch.at / DAY)}`);
-  if (days < 4 || !r.chance(Math.min(0.7, 0.12 + days * 0.012 + launch.against.length * 0.12))) return;
-  schedule(
-    'ailabs.leak',
-    { id, day: launch.at },
-    { at: now + r.float(0.15, 0.7) * days * DAY, key: `ailabs.leak:${id}` }
-  );
-}
-
-function leak(id: string, planned: Ms, at: Ms): void {
-  const model = internalById(id);
-  const launch = model?.launch;
-  const lab = model && labEntry(model.labId);
-  const chair = model && chairOf(model.labId);
-  // Called off or moved since: what they knew is no longer true.
-  if (!model || !lab || !chair || !launch || model.state !== 'planned' || launch.at !== planned) return;
-  const month = new Date(launch.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
-  const going = launch.replaces ? modelById(launch.replaces)?.name : undefined;
-  publishHeadline({
-    title: `${lab.name} plans to release ${launch.name} around ${month}, according to a person who has seen the plan`,
-    facts: `${lab.name} intends to bring out ${launch.name} around ${month}, a person who has seen the plan says. It would cost ${priceTag(launch)}.${going ? ` ${going} would go.` : ''} ${lab.name} had not announced it.`,
-    kind: 'other',
-    about: 'player',
-    actorId: chair.companyId,
-    importance: 0.15 + 0.3 * lab.fame,
-    tags: ['ai', 'model', 'leak', model.labId],
-    at
-  });
-  tryService('hq')?.affect(chair.companyId, {
-    on: 'mood',
-    by: -0.02,
-    rampDays: 1,
-    fadeDays: 14,
-    why: `somebody told the press about ${launch.name}`
-  });
-  say(
-    model.labId,
-    model.keeper,
-    `It is in the news: ${launch.name}, with the date. It was not me, and people are looking at each other.`
-  );
+  return planLaunch(id, { ...rest, at });
 }
 
 export const plannedOf = (labId: Id, models = inside.get().models): (InternalModel & { launch: Launch })[] =>
@@ -336,6 +277,3 @@ export const plannedOf = (labId: Id, models = inside.get().models): (InternalMod
 
 export const greeting = (labId: Id): string =>
   `Who gets what, and when? ${playerName()} decides, ${labEntry(labId)?.name ?? 'the lab'} carries it out on the day.`;
-
-export const startLineup = (): Unsubscribe =>
-  onTask('ailabs.leak', ({ id, day: planned }, task) => leak(id, planned, task.at));

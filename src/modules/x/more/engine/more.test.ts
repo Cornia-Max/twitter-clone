@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clock, DAY, HOUR } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { agreements } from '@/world/agreements';
 import { getActor } from '@/world/actors';
 import { issueCard, money, openAccount } from '@/world/money';
 import { mirror } from '@/mirror';
-import { accountById, createPost, me, myId, patchAccount, putPosts, storedPost } from '../../engine';
+import {
+  accountById,
+  addWave,
+  createPost,
+  me,
+  myId,
+  patchAccount,
+  patchPost,
+  putPosts,
+  storedPost
+} from '../../engine';
 import { posts, xNotifications } from '../../engine/state';
 import { auction, campaignOf, ads, launch, resultsAt } from './ads';
 import { newArticle, publishArticle, readingMinutes, writeArticle } from './articles';
@@ -276,6 +286,13 @@ describe('partnerships', () => {
     const mark = decodeURIComponent(brandMark('<script>', 'red;"onload='));
     expect(mark).not.toMatch(/script|onload/);
     expect(mark).toContain('>S<');
+  });
+  it('is worth what has been seen, not what the newest post may still get', () => {
+    const at = clock.now();
+    seen('new', 0, 0);
+    patchPost('new', (p) => addWave(p, { at, tau: 6 * HOUR, views: 40_000 }, at));
+    expect(postWorth(mine(), at + MINUTE).views).toBeLessThan(500);
+    expect(postWorth(mine(), at + 3 * DAY).views).toBeGreaterThan(39_000);
   });
   it('lets a brand write with a budget that fits the reach', async () => {
     vi.spyOn(mirror, 'domain').mockResolvedValue({ registered: false } as never);

@@ -181,7 +181,8 @@ export const meetUsers = (labId: Id): Promise<void> =>
       .map(({ name, who }) => `${name}, ${who}`);
     const answer = await brain.json({
       task: 'ailabs.inside.users',
-      lane: 'react',
+      // Only asked while the page is open: after a skipped month hundreds of others would come first.
+      lane: 'live',
       system: SYSTEM,
       prompt: [
         `<app>${oneLine(app.name)}, by ${labEntry(labId)?.name}. Plans: ${app.plans.map(({ name }) => name).join(', ')}</app>`,

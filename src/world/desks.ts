@@ -86,6 +86,18 @@ export const deskAtNumber = (number: string): Desk | undefined =>
 export const ownHost = (url: string): string | undefined =>
   /^(?:https?:\/\/)?(?:www\.)?([^/?#:]+)(?::\d+)?\/?(?:[?#].*)?$/i.exec(url.trim())?.[1].toLowerCase();
 
+/** What a company writes under a complaint. It says nothing about how it talks. */
+export const isHelpDesk = (text: string): boolean =>
+  /\b((send|shoot|drop) us (a|an?y?) ?(few|dm|direct|private|message|more|note)|dm us|direct message|via dm|please (send|reach|contact|share|provide|dm|visit)|sorry (to hear|for|about|that)|apologi[sz]e|happy to help|(guest|customer) (care|support|service)|assist(ance)?|look(ing)? into (this|it|that)|experience we want|let us know|your (ticket|concerns)|ticket number|straightened out|bottom of this|received your (dm|message)|mind sharing)\b/i.test(
+    text
+  );
+
+/** Profiles often link to a list of links or to a shortened one. Nobody has their mail there. */
+export const isLinkService = (host: string): boolean =>
+  /^(linktr\.ee|linkin\.bio|lnk\.bio|bio\.link|beacons\.ai|campsite\.bio|solo\.to|carrd\.co|flow\.page|taplink\.\w+|sprout\.link|hyperfollow\.com|onelink\.\w+|[\w-]+\.onelink\.me|[\w-]+\.app\.link|goo\.gl|bit\.ly|tinyurl\.com|smarturl\.it|ffm\.to|[a-z0-9-]{1,5}\.(co|ly|tl|gl|gd|to|st|sh|gg|it|me|link|page|bio))$/i.test(
+    host
+  );
+
 /** One organisation is one mind: whoever knows Anthropic from X is who answers at anthropic.com. */
 export function actorOfDomain(domain: string): Actor | undefined {
   const wanted = domain.toLowerCase();

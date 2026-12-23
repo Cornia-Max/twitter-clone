@@ -123,7 +123,9 @@ function Beat({
   onPerson: (id: string) => void;
 }): React.JSX.Element {
   if (line.by === 'world')
-    return <p className={cn('px-6 text-center text-[13.5px] leading-snug', SOFT)}>{line.do}</p>;
+    return (
+      <p className={cn('px-6 text-center text-[13.5px] leading-snug', SOFT)}>{capital(line.do ?? '')}</p>
+    );
   if (line.by === 'player')
     return (
       <div className='flex flex-col items-end pl-12'>
@@ -159,7 +161,9 @@ function Beat({
           {line.say}
         </p>
       )}
-      {line.do && <p className={cn('mt-1 pl-1 text-[13.5px] leading-snug italic', SOFT)}>{line.do}</p>}
+      {line.do && (
+        <p className={cn('mt-1 pl-1 text-[13.5px] leading-snug italic', SOFT)}>{capital(line.do)}</p>
+      )}
     </div>
   );
 }

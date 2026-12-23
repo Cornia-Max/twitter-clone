@@ -95,7 +95,7 @@ export interface Reading {
   known: Known;
   facts: Fact[];
   parties: Party[];
-  witness?: { name: string; job: string };
+  witness?: { name: string; job: string; city?: string };
   calls: string[];
   size: number;
   accuses: boolean;
@@ -133,6 +133,10 @@ export interface Tip {
   threadId?: Id;
   /** What the player showed, as it was read. */
   shown: string;
+  /** What they were given is the very file that belongs to it. */
+  proven?: boolean;
+  /** They wanted to wait for something once. */
+  waited?: boolean;
 }
 
 export const stories = createSlice(

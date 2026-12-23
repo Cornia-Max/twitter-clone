@@ -504,6 +504,8 @@ onTask('local.bill', ({ billId, step }, { at }) => {
     }
     case 'final':
       if (account.status === 'cut' && bill.kind === 'rent') return after('collect');
+      // Nothing is left that could be cut off at a home one has moved out of.
+      if (account.status === 'closed' && !owedForGood) return after('collect');
       notices.final(account, bill, bill.dueAt + patience.cut * DAY, at);
       return after(owedForGood ? 'collect' : 'cut');
     case 'cut':

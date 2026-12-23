@@ -233,7 +233,9 @@ export function shownAt(number: string, said?: string): Shown {
     return { ...base, name: said, known: true, avatarUrl: pictureOf({ name: said, actor }) };
   if (!isNumber(number))
     return { ...base, name: number, known: true, avatarUrl: pictureOf({ name: number, actor }) };
-  return { ...base, name: prettyNumber(number), known: false };
+  // They said a name, and nobody has checked it.
+  const heard = contactsState.get().heard?.[key];
+  return { ...base, name: heard ? `Maybe: ${heard}` : prettyNumber(number), known: false };
 }
 
 export const nameOfEntry = (c: { first: string; last: string; company?: string }): string =>

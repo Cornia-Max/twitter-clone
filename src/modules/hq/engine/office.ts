@@ -67,6 +67,7 @@ export function keepOffices(now: Ms = clock.now()): void {
         if (!place || !activeSeat(companyId) || !sameTown(place, getPlayer()?.home ?? place)) return;
         const people = activePeople(firm).slice(0, 12);
         const day = Math.floor(now / DAY);
+        const staffed = people.map((one) => `${getActor(one.id)?.name}, ${one.title}`).join('; ');
         const near = [0, 1, 2]
           .map((n) => people[(day * 3 + n) % Math.max(1, people.length)])
           .filter((one, i, all) => one && all.indexOf(one) === i);
@@ -77,7 +78,7 @@ export function keepOffices(now: Ms = clock.now()): void {
           withIds: near.map(({ id }) => id),
           ref: companyId,
           note: 'Go in whenever you like. The people you know from the console are there.',
-          situation: `The head office of ${firm.name}, invented for this world: a reception where one is greeted by name, floors where people work, a kitchen where they talk. ${playerName()} runs the company and comes in unannounced on an ordinary day. ${near.map((one) => `${getActor(one.id)?.name} is ${one.title}`).join('. ')}. They are in the middle of their own work, say what is on their mind about it, and behave as people do when the boss walks past: not all of them are glad.`
+          situation: `The head office of ${firm.name}, invented for this world: a reception where one is greeted by name, floors where people work, a kitchen where they talk. The visitor is ${playerName()}, who runs ${firm.name}: this is their own house, and everybody in it knows the face and the name. They have a badge for every door and every floor; nobody asks who they are, whom they want to see or to sign in. What they decide there counts at once, said out loud is enough. They come in unannounced on an ordinary day. Who else works there and could be called over or found on another floor: ${staffed}. No other name works there. ${near.map((one) => `${getActor(one.id)?.name} is ${one.title}`).join('. ')}. They are in the middle of their own work, say what is on their mind about it, and behave as people do when the boss walks past: not all of them are glad.`
         });
       })
       .finally(() => asking.delete(companyId));

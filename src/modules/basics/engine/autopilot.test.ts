@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clock } from '@/kernel/clock';
-import { runDueTasks } from '@/kernel/scheduler';
+import { pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
 import { service } from '@/kernel/services';
 import { os } from '@/os/api';
 import { actors, rememberActor } from '@/world/actors';
@@ -11,18 +11,36 @@ import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { callKind } from '@/world/ringing';
 import { startAutopilotCalls } from './autopilot';
-import { startCalls } from './calls/calls';
+import { hangUpFor, startCalls } from './calls/calls';
 import { callNow, calls } from './calls/state';
 import { isBlocked } from './contacts';
 import { contactsState } from './contacts-state';
+import { shownAt } from './directory';
 import type { Player } from '@/contracts/identity';
 import type * as Voice from '@/world/voice';
 
 /* Autopilot on the phone, with Claude played by a few fixed answers: who speaks when, and when nothing more may happen. */
 
 const asked: { task: string; prompt: string }[] = [];
-const words: { says: string; over?: boolean; costs_usd?: number; kind?: string }[] = [];
+const words: { says: string; over?: boolean; costs_usd?: number; kind?: string; heeds?: boolean }[] = [];
 let settled: object | undefined;
+/** What the caller says to every one of its sentences. */
+let theirs = 'We have an offer.';
+const settle = (more: object = {}): object => ({
+  title: 'Ann Lee: the shelf',
+  caller: null,
+  wanted: 'A date.',
+  result: 'Agreed on Thursday',
+  why: 'It fits.',
+  open: [],
+  matters_much: false,
+  kind: 'routine',
+  costs_usd: 0,
+  comes_in: true,
+  acts: [],
+  ask: null,
+  ...more
+});
 vi.mock('@/brain', () => ({
   brain: {
     json: async ({ task, prompt }: { task: string; prompt: string }) => {
@@ -36,6 +54,7 @@ vi.mock('@/brain', () => ({
           theirs: false,
           trick: false,
           over: false,
+          heeds: false,
           says: 'Go on.',
           ...words.shift()
         };
@@ -50,9 +69,9 @@ vi.mock('@/brain', () => ({
 vi.mock('@/world/voice', async (actual) => ({
   ...(await actual<typeof Voice>()),
   openEar: () => undefined,
-  talk: async ({ onSentence }: { onSentence?: (text: string) => void }) => {
-    onSentence?.('We have an offer.');
-    return { actions: [], says: 'We have an offer.' };
+  talk: async ({ hear }: { hear?: (text: string) => void }) => {
+    hear?.(theirs);
+    return { actions: [], says: theirs };
   }
 }));
 
@@ -68,6 +87,7 @@ beforeEach(() => {
     slice.reset();
   asked.length = words.length = 0;
   settled = undefined;
+  theirs = 'We have an offer.';
   player.set(
     (s) =>
       void (s.me = {
@@ -183,25 +203,21 @@ it('does what was agreed, also when nothing is left for the player to answer', a
     act: 'date',
     text: 'Talk with Ann about the shelf',
     usd: null,
-    pick: '2026-06-04 14:00'
+    pick: '2026-06-04 14:00',
+    label: 'Put Thursday in the calendar',
+    why: 'They come on Thursday at two'
   };
-  settled = {
-    title: 'Ann Lee: the shelf',
-    wanted: 'A date.',
-    result: 'Agreed on Thursday',
-    why: 'It fits.',
-    open: [],
-    kind: 'routine',
-    costs_usd: 0,
-    comes_in: true,
-    acts: [act],
-    ask: null
-  };
+  settled = settle({ acts: [act] });
   words.push({ says: 'Thursday at two it is. Goodbye.', over: true });
   ring();
   await pass(60_000);
   const line = autopilot.get().log.find((l) => l.act === 'date')!;
-  expect(line).toMatchObject({ title: 'Ann Lee: the shelf', income: true });
+  expect(line).toMatchObject({
+    title: 'Ann Lee: the shelf',
+    income: true,
+    what: 'Put Thursday in the calendar',
+    why: 'They come on Thursday at two.'
+  });
   // The log looks the call up again when its turn comes, and calls everything off that is not found.
   const found = await matterOf(pilotOf('co')!, line.matter);
   expect(found?.stamp).toBe(line.stamp);
@@ -228,4 +244,80 @@ it('a page that was closed in the middle of a call still thinks about what was s
   stops = [...startCalls(), ...startAutopilotCalls()];
   await pass(6000);
   expect(asked.at(-1)?.task).toBe('autopilot.call.after');
+});
+
+it('keeps what the player whispers for the whole call, and says it was done only when it was', async () => {
+  words.push(
+    { says: 'What do you ask for it?' },
+    { says: 'And when?', heeds: false },
+    { says: 'We pay $900.', heeds: true }
+  );
+  ring();
+  await pass(4000);
+  onTheLine()?.whisper('Offer $900, go up to $1,100');
+  const prompts = (): typeof asked => asked.filter(({ task }) => task === 'autopilot.call');
+  for (let i = 0; i < 60 && prompts().length < 1; i++) await pass(500);
+  expect(prompts()[0].prompt).toContain('(just now) Offer $900');
+  expect(liveCall.get().whispers).toEqual([{ text: 'Offer $900, go up to $1,100', used: false }]);
+  for (let i = 0; i < 90 && prompts().length < 4; i++) await pass(500);
+  expect(prompts().at(-1)!.prompt).toContain('(earlier, and it still holds) Offer $900');
+  expect(liveCall.get().whispers[0].used).toBe(true);
+});
+
+it('hangs up at once when it is told a second time', async () => {
+  ring();
+  await pass(4000);
+  onTheLine()?.hangUp();
+  await pass(500);
+  onTheLine()?.hangUp();
+  expect(callNow.get().call?.phase ?? 'ended').toBe('ended');
+  expect(lines().filter(([, text]) => text.startsWith('I have to go')).length).toBeLessThan(2);
+});
+
+it('shows who somebody says they are, as a guess', async () => {
+  theirs = 'Hello, my name is Ann Lee, I ring about the shelf.';
+  ring();
+  const { number } = callNow.get().call!;
+  await pass(20_000);
+  expect(liveCall.get().call?.who ?? shownAt(number).name).toBe('Maybe: Ann Lee');
+  expect(phoneTalks.get().talks[0].who).toBe('Ann Lee');
+});
+
+it('says goodbye to the first caller, and the player has the second one', async () => {
+  rememberActor({ ...persona('ben'), id: 'ben', name: 'Ben Ode' });
+  ring();
+  await pass(4000);
+  service('calls').ring({ actorId: 'ben', situation: 'He is late.', expected: true });
+  expect(callNow.get().waiting).not.toBeNull();
+  onTheLine()?.answerOther();
+  await pass(12_000);
+  expect(callNow.get().call).toMatchObject({ actorId: 'ben', phase: 'connected' });
+  expect(callNow.get().call?.bot).toBeUndefined();
+  expect(phoneTalks.get().talks.at(-1)!.lines.at(-1)!.text).toMatch(/Goodbye\.$/);
+});
+
+it('rings again when nobody picks up, with what the player has said yes to', async () => {
+  const words = 'Yes, we take it for $3,300.';
+  schedule(
+    'basics.bot.ring',
+    {
+      companyId: 'co',
+      run: pilotOf('co')!.run,
+      number: '(415) 555-0199',
+      goal: words,
+      tries: 0,
+      orders: [words]
+    },
+    { at: clock.now(), key: 'bot.ring:test' }
+  );
+  await pass(500);
+  expect(callNow.get().call).toMatchObject({ direction: 'out', bot: { name: 'Autopilot' } });
+  // Nobody is there.
+  hangUpFor(callNow.get().call!.id);
+  await pass(500);
+  expect(phoneTalks.get().talks[0]).toMatchObject({ approved: true, result: 'Reached nobody' });
+  const [again] = pendingTasks('basics.bot.ring');
+  expect(again.payload).toMatchObject({ missed: 1, orders: [words], goal: words });
+  expect(again.at - clock.now()).toBeGreaterThan(50 * 60_000);
+  expect(autopilot.get().log[0].note).toMatch(/^I try again/);
 });

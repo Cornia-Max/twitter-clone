@@ -4,7 +4,7 @@ import { newId } from '@/kernel/ids';
 import { cancelTask, isScheduled, onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
-import { noteAbout } from './actors';
+import { getActor, noteAbout } from './actors';
 import { deliverEmail } from './comms';
 import { companyAddress, roleIn } from './inname';
 import { charge, credit, debit, money, usd } from './money';
@@ -99,6 +99,7 @@ function letter(agreement: Agreement, at: Ms, subject: string, paragraphs: strin
     text: [...paragraphs, `Regarding: ${agreement.title}`, agreement.counterpartyName].join('\n\n'),
     category: 'primary',
     important: true,
+    provenance: getActor(agreement.counterpartyId)?.real ? 'simulated' : 'fictional',
     at
   });
 }

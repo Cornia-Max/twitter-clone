@@ -1,5 +1,5 @@
 import { bus } from '@/kernel/bus';
-import { clock } from '@/kernel/clock';
+import { clock, HOUR } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
@@ -8,6 +8,10 @@ import { agreements } from './agreements';
 import { notifications } from './comms';
 import { headlines } from './headlines';
 import { controls } from './holdings';
+import { phoneTalks } from './autopilot/calls/state';
+import { sumSince } from './autopilot/daily';
+import { HOME, pathOf } from './autopilot/notice';
+import { autopilot } from './autopilot/state';
 import { money } from './money';
 import type { OsNotification } from '@/contracts/comms';
 import type { DeliveredOrder } from '@/contracts/system';
@@ -190,7 +194,19 @@ export interface IndustryNews {
   own: boolean;
   open: { appId: string; path: string } | { url: string };
 }
+/** What Autopilot has done in that time for one company. */
+export interface Deputy {
+  name: string;
+  decided: number;
+  open: number;
+  spentCents: Cents;
+  /** Its last few decisions, in its own words. */
+  did: string[];
+  appId: string;
+  path: string;
+}
 export interface Recap {
+  deputies: Deputy[];
   industry: IndustryNews[];
   trouble: Trouble[];
   apps: AppNews[];
@@ -269,7 +285,7 @@ const INDUSTRY = new Set(['ai', 'model', 'gpu', 'compute', 'chips', 'chip', 'llm
 /** Releases, court cases, purchases, leaks and outages among the AI labs, and everything an own company announced. */
 export function industryNews(from: Ms, to: Ms): IndustryNews[] {
   const seen = new Set<string>();
-  return headlines
+  const all = headlines
     .get()
     .items.filter(({ at }) => at > from && at <= to)
     .map((one) => ({ one, own: !!one.actorId && controls(one.actorId) }))
@@ -277,17 +293,20 @@ export function industryNews(from: Ms, to: Ms): IndustryNews[] {
     .filter(({ one }) => !seen.has(one.title) && seen.add(one.title))
     .sort(
       (a, b) => Number(b.own) - Number(a.own) || b.one.importance - a.one.importance || b.one.at - a.one.at
-    )
-    .slice(0, 12)
-    .map(({ one, own }) => ({
-      title: one.title,
-      at: one.at,
-      ...(one.actorId && { actorId: one.actorId }),
-      own,
-      open: one.url
-        ? { url: one.url }
-        : { appId: 'x', path: `/search?q=${encodeURIComponent(aboutWhat(one.title))}` }
-    }));
+    );
+  // A month of an own busy company must not hide that somebody else brought out a model.
+  const own = all.filter((news) => news.own).slice(0, 4);
+  const models = all.filter((news) => !news.own && news.one.kind === 'model_release').slice(0, 5);
+  const first = new Set([...own, ...models]);
+  return [...first, ...all.filter((news) => !first.has(news))].slice(0, 12).map(({ one, own }) => ({
+    title: one.title,
+    at: one.at,
+    ...(one.actorId && { actorId: one.actorId }),
+    own,
+    open: one.url
+      ? { url: one.url }
+      : { appId: 'x', path: `/search?q=${encodeURIComponent(aboutWhat(one.title))}` }
+  }));
 }
 /** The name in a headline, which is what people write about: 'OpenAI releases GPT-5.7' is found under GPT-5.7. */
 const aboutWhat = (title: string): string =>
@@ -321,16 +340,43 @@ export function recap(from: Ms, to: Ms = clock.now()): Recap {
         appId: 'outside',
         path: `/visit/${visit.id}`
       });
+  // Autopilot sat in for the player: that was no missed appointment.
+  const held = (title: string, at: Ms): boolean =>
+    phoneTalks.get().talks.some(
+      ({ about, at: on, lines }) =>
+        !!lines.length &&
+        // The calendar puts who it is with behind it, the call where they are from.
+        !!about?.startsWith(title.replace(/, [^,]*$/, '')) &&
+        Math.abs(on - at) < HOUR
+    );
   for (const event of tryService('calendar')?.events({ from, to }) ?? [])
     // What is still going on can be made in time.
-    if (event.endsAt <= to)
+    if (event.endsAt <= to && !held(event.title, event.startsAt))
       miss({
         title: event.title,
         at: event.startsAt,
         appId: 'calendar',
         path: `/event/${event.id.replace('@', '/')}`
       });
+  const deputies = Object.values(autopilot.get().pilots).flatMap(({ companyId, name }): Deputy[] => {
+    const { decided, open, spentCents, lines } = sumSince(companyId, from);
+    const did = lines.filter(({ status }) => status === 'done').map(({ what }) => what.replace(/\.+$/, ''));
+    return decided || open
+      ? [
+          {
+            name,
+            decided,
+            open,
+            spentCents,
+            did: did.slice(0, 4),
+            appId: HOME,
+            path: pathOf(companyId)
+          }
+        ]
+      : [];
+  });
   return {
+    deputies,
     industry: industryNews(from, to),
     trouble: troubles(from, to),
     apps: [...apps.values()].sort((a, b) => b.count - a.count || b.newest.at - a.newest.at),

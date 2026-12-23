@@ -102,6 +102,25 @@ describe('skipping time', () => {
     expect(clock.now()).toBeLessThan(from + 4 * DAY);
   });
 
+  it('waits longer for a deputy whose answer the next days depend on, and not for ever', async () => {
+    const { clock, tasks, skips, time, go } = await start();
+    const answered: [string, Ms][] = [];
+    tasks.onTask('t.slow', async ({ name }) => {
+      await time.clockWaits(new Promise((resolve) => setTimeout(resolve, name === 'dead' ? 600_000 : 9000)));
+      answered.push([name, clock.now()]);
+    });
+    const from = clock.now();
+    for (const day of [1, 2, 3, 4]) tasks.schedule('t.slow', { name: `day ${day}` }, { in: day * DAY });
+    await go(skips.skipTo(from + 5 * DAY));
+    // Four times nine seconds are more than everybody else is given, and still each answer came on its day.
+    expect(answered.map(([name]) => name)).toEqual(['day 1', 'day 2', 'day 3', 'day 4']);
+    answered.forEach(([, at], i) => expect(Math.abs(at - from - (i + 1) * DAY)).toBeLessThan(HOUR / 2));
+    tasks.schedule('t.slow', { name: 'dead' }, { in: HOUR });
+    const before = performance.now();
+    await go(skips.skipTo(clock.now() + DAY));
+    expect(performance.now() - before).toBeLessThan(45_000);
+  });
+
   it('stops where it is, and what has not come yet still comes', async () => {
     const { clock, tasks, skips, go } = await start();
     const from = clock.now();

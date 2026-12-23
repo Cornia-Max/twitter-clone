@@ -722,6 +722,48 @@ function landed(journey: Journey, way: Way, at: Ms): string {
   return text;
 }
 
+/** Not let into the country: on the next plane back, the rest of the trip is gone, and the refusal stays on file. */
+export function sentHome(reason: string): string {
+  const trip = currentTrip();
+  const journey = journeyOf(trip?.journey?.id);
+  if (!trip || !journey || trip.journey?.way !== 'out') return '';
+  const now = clock.now();
+  const { country, passport: holder } = journey.entry;
+  for (const way of ['out', 'back'] as const) {
+    unplan(journey.id, way);
+    tryService('passes')?.archive(passId(journey.id, way));
+  }
+  outOfCalendar(journey);
+  editJourney(journey.id, (j) => {
+    j.out.status = 'flown';
+    if (j.back) j.back.status = 'cancelled';
+    if (j.stay) j.stay.status = 'cancelled';
+    j.status = 'done';
+  });
+  journeys.set((s) => {
+    for (const permit of s.permits)
+      if (permit.country === country && permit.passport === holder && permit.status === 'granted')
+        Object.assign(permit, { status: 'refused', reason, answerAt: now });
+  });
+  const legs: Leg[] = [];
+  let at = 0;
+  const add = (kind: Leg['kind'], label: string, ms: Ms, path?: Leg['path']): void => {
+    legs.push({ kind, label, from: at, to: at + ms, ...(path && { path }) });
+    at += ms;
+  };
+  const land = journey.out.segments.at(-1)!;
+  add('wait', `Held until the next flight, ${land.toCity} (${land.to})`, 3 * HOUR);
+  for (const leg of trip.legs.filter(({ kind }) => kind === 'flight').reverse())
+    add(
+      'flight',
+      `Flight back to ${trip.from.city || trip.from.name}`,
+      leg.to - leg.from,
+      leg.path?.toReversed()
+    );
+  embark({ mode: 'flight', legs, durationMs: at, fareCents: 0 }, trip.from, { turnedBack: true });
+  return `${playerName()} was refused entry to ${theCountry(country)} at ${land.toCity} and put on the next plane back: ${reason}`;
+}
+
 /* ------------------------------------------------------- permits --------------------------------------------------- */
 
 export function applyFor(journeyId: Id, purpose: string): Done<{ permit: Permit }> {

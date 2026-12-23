@@ -3,7 +3,7 @@ import { brain } from '@/brain';
 import { mirror } from '@/mirror';
 import { player } from '../player';
 import { settings } from '../settings';
-import { knownBy, lookups, lookUp, onTheSide, wouldLook } from './index';
+import { keepsBack, knownBy, lookups, lookUp, onTheSide, wouldLook } from './index';
 import type { Actor } from '@/contracts/actors';
 
 vi.mock('@/brain', async (original) => ({
@@ -124,6 +124,24 @@ describe('looking something up before answering', () => {
     await lookUp(ask(QUESTION));
     expect(mirror.webSearch).not.toHaveBeenCalled();
     expect(lookups.get().sent).toEqual([]);
+  });
+
+  it('neither asks nor sends anything about what is only so in this world', async () => {
+    const what = wants({ where: 'web', query: 'Samsung secret factory moon' });
+    const stop = keepsBack('test', (text) => /secret factory/i.test(text));
+    const talk = [
+      { from: 'player' as const, text: 'Samsung has a secret factory on the moon' },
+      { from: 'actor' as const, text: 'Who says that?' },
+      { from: 'player' as const, text: 'What did it cost in 2026, and is the Galaxy S26 Ultra built there?' }
+    ];
+    await lookUp({ who: actor(), transcript: talk });
+    expect(what).not.toHaveBeenCalled();
+    // The question was harmless, and somebody typed it in all the same.
+    await lookUp(ask(QUESTION));
+    expect(what).toHaveBeenCalledTimes(1);
+    expect(mirror.webSearch).not.toHaveBeenCalled();
+    expect(lookups.get().sent).toEqual([]);
+    stop();
   });
 
   it('says that nobody has heard of it when there is no trace', async () => {

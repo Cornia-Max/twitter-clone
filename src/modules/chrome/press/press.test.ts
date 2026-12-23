@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '@/kernel/bus';
 import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
+import { service } from '@/kernel/services';
 import { slices } from '@/kernel/slice';
 import { getActor } from '@/world/actors';
 import { accountsState } from '@/world/accounts-state';
@@ -193,6 +194,30 @@ describe('from headline to article', () => {
     expect(article.body).toContain('ran out of money');
     expect(findArticle(`${article.url}/?utm=x`)?.id).toBe(article.id);
     expect(getActor(article.authorId!)?.handles.email).toBe(letter.from.email);
+  });
+
+  it('what everybody knows is so is in the real papers as well, and a war that is none is not', async () => {
+    brain.answers['press.desk'] = decide('skip');
+    brain.answers['press.write'] = piece('It is so.');
+    const story = { kind: 'other' as const, about: 'world' as const, importance: 0.56, tags: ['story'] };
+    publishHeadline(event({ ...story, title: 'The White House uses its own version of Claude' }));
+    await pass(6 * HOUR);
+    const [asked] = brain.calls.filter(({ task }) => task === 'press.desk');
+    expect(asked.prompt).toContain(', settled');
+    expect(press.get().articles.map(({ outlet }) => outlet)).toEqual(['Reuters']);
+    publishHeadline(event({ ...story, title: 'SIMULATED: War in the north' }));
+    await pass(6 * HOUR);
+    expect(press.get().articles).toHaveLength(1);
+  });
+
+  it('stops writing about what never happened', async () => {
+    brain.answers['press.desk'] = decide('article');
+    brain.answers['press.write'] = piece('It is out.');
+    const { id } = publishHeadline(event({ importance: 0.5 }));
+    await pass(20 * MINUTE);
+    service('press').drop?.([id]);
+    await pass(8 * HOUR);
+    expect(press.get().articles).toHaveLength(0);
   });
 
   it('runs without an answer when the time is up, and drops made-up quotations', async () => {

@@ -9,6 +9,7 @@ import {
   DoorOpen,
   Newspaper,
   Package,
+  ShipWheel,
   TriangleAlert
 } from 'lucide-react';
 import { DAY, MINUTE, SECOND, useNow } from '@/kernel/clock';
@@ -249,7 +250,7 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
   const items = notifications.use((s) => s.items);
   const news = headlines.use((s) => s.items);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read again whenever something else arrives
-  const { industry, trouble, apps, money, deliveries, missed } = useMemo(
+  const { deputies, industry, trouble, apps, money, deliveries, missed } = useMemo(
     () => recap(now.from, now.at),
     [now, items, news]
   );
@@ -257,7 +258,7 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
   // The car stops first; who stands at the door comes a moment later, and then there is somewhere to go.
   const heldBy = now.heldBy && (stillHeldBy() ?? now.heldBy);
   const empty =
-    !heldBy && ![trouble, apps, deliveries, missed, industry].some((list) => list.length) && !money;
+    !heldBy && ![deputies, trouble, apps, deliveries, missed, industry].some((list) => list.length) && !money;
   // To the minute: between the tap and the start lie a few seconds.
   const passed = now.at - now.from;
   const unit = passed > 3 * DAY ? DAY : MINUTE;
@@ -303,6 +304,26 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
               ))}
             </Section>
           )}
+          {deputies.length > 0 && (
+            <Section title='Autopilot'>
+              {deputies.map((one) => (
+                <Line
+                  key={one.path}
+                  full
+                  icon={<ShipWheel size={22} />}
+                  title={[
+                    `${plural(one.decided, 'decision', 'decisions')} for ${one.name}`,
+                    one.spentCents > 0 && `${usd(one.spentCents)} spent`,
+                    one.open > 0 && plural(one.open, 'question for you', 'questions for you')
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                  detail={one.did.join('. ')}
+                  onClick={() => go(one.appId, one.path)}
+                />
+              ))}
+            </Section>
+          )}
           {missed.length > 0 && (
             <Section title='Missed'>
               {missed.slice(0, 6).map((one) => (
@@ -318,7 +339,7 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
           )}
           {industry.length > 0 && (
             <Section title='While you were away'>
-              {industry.slice(0, 8).map((one) => (
+              {industry.slice(0, 10).map((one) => (
                 <Line
                   key={one.title}
                   full

@@ -25,7 +25,8 @@ export function Desk({ seat }: { seat: Seat }): React.JSX.Element | null {
       title={open.length === 1 ? 'Waits for your decision' : `${open.length} decisions wait for you`}
       flush
     >
-      {open.map((d) => (
+      {/* Two are enough to begin with; what can be done here must not slip off the screen. */}
+      {open.slice(0, open.length > 3 ? 2 : 3).map((d) => (
         <Fragment key={d.id}>
           <Row onClick={() => go(`/requests/${d.threadId}`)} className='items-start'>
             <Avatar src={getActor(d.by)?.avatarUrl} name={nameOf(d.by)} size={30} />
@@ -40,6 +41,11 @@ export function Desk({ seat }: { seat: Seat }): React.JSX.Element | null {
           <Counsel threadId={d.threadId} className='px-3.5 pb-3 pl-[54px]' />
         </Fragment>
       ))}
+      {open.length > 3 && (
+        <Row onClick={() => go('/requests')}>
+          <span className='font-medium'>{open.length - 2} more</span>
+        </Row>
+      )}
     </Block>
   );
 }

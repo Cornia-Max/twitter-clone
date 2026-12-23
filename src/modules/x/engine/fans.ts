@@ -14,9 +14,12 @@ import type { StoredAccount } from './types';
 
 /* What src/world/fans needs of X (who there is, what is said about a name), and what follows for the number of followers. */
 
-/** What invented people have said about a name lately, newest first: somebody may take its side there. */
-function talkedOf(name: string, names: string[]): { id: Id; by: string; text: string }[] {
-  const now = clock.now();
+/** What invented people have said about a name in the days before `now`, newest first: somebody may take its side there. */
+function talkedOf(
+  name: string,
+  names: string[],
+  now: Ms = clock.now()
+): { id: Id; by: string; text: string }[] {
   const words = [name, ...names].filter((word) => word.length > 3);
   return Object.values(posts.get().byId)
     .filter(

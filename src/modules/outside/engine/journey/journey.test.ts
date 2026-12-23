@@ -7,9 +7,11 @@ import { here } from '@/world/here';
 import { issueCard, money, openAccount } from '@/world/money';
 import { player } from '@/world/player';
 import { startOutside, settle } from '..';
+import { placeOnTheWay } from '../encounters';
 import { currentPlace, outside } from '../state';
 import { positionAt } from '../travel';
 import { currentTrip, goBack, receipts } from '../trips';
+import { borderDeeds } from './border';
 import { readNeed, procedureFor } from './entry';
 import { flightsFor, charterFor } from './flights';
 import { applyFor, book, callOffTrip, leaveAt, papers, rebook, planesFor, setOffFor } from '.';
@@ -154,6 +156,25 @@ describe('a trip', () => {
     expect(currentPlace().kind).toBe('home');
     expect(here.get().timezone).toBeNull();
     expect(journeyOf(id)!.status).toBe('done');
+  });
+
+  it('ends at the border when the officer says no, and brings the player home', async () => {
+    const id = trip({ kind: 'own', source: card });
+    await pass(leaveAt(journeyOf(id)!.out, currentPlace()) - clock.now());
+    setOffFor(id, 'out');
+    const way = currentTrip()!;
+    const desk = way.departAt + way.legs.find(({ label }) => label.startsWith('Passport'))!.from + MINUTE;
+    await pass(desk - clock.now());
+    const { place, situation } = placeOnTheWay(clock.now())!;
+    expect(situation).toContain('Return ticket');
+    const [refuse] = borderDeeds(place);
+    expect(await refuse.run({ text: 'Came to work.' })).toContain('Came to work.');
+    expect(borderDeeds(place)).toEqual([]);
+    expect(currentTrip()).toMatchObject({ turnedBack: true, to: { kind: 'home' } });
+    await pass(currentTrip()!.arriveAt - clock.now() + MINUTE);
+    expect(currentPlace().kind).toBe('home');
+    expect(here.get().timezone).toBeNull();
+    expect(journeyOf(id)).toMatchObject({ status: 'done', back: { status: 'cancelled' } });
   });
 
   it('is in the books of the company that pays', () => {

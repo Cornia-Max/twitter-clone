@@ -181,6 +181,22 @@ export function mailboxAt(address: string | undefined): EmailAddress | null {
 }
 
 /** Delivers mail to the player. Without a Google account there is nowhere to deliver it, like in real life: returns null. */
+const ENVELOPE = /^(?:from|to|cc|date|sent|subject)\s*:[^\n]*(?:\n|$)/i;
+/**
+ * Whoever writes a mail sometimes writes the envelope along with it. That stands above the letter already. Only at the
+ * very beginning, and only when a subject or a sender is among it: 'To: whoever finds this' is how a letter may begin.
+ */
+export function withoutEnvelope(text: string): string {
+  let rest = text.trimStart();
+  const lines: string[] = [];
+  for (let line = ENVELOPE.exec(rest)?.[0]; line; line = ENVELOPE.exec(rest)?.[0]) {
+    lines.push(line);
+    rest = rest.slice(line.length);
+  }
+  const isOne = lines.some((line) => /^subject/i.test(line)) || lines.length > 1;
+  return isOne && rest.trim() ? rest.trimStart() : text;
+}
+
 export function deliverEmail(input: {
   from: EmailAddress;
   /** The address it was written to, when that is not the Gmail one: hello@ the player's own domain. */
@@ -207,6 +223,7 @@ export function deliverEmail(input: {
   const id = newId('mail');
   const email: Email = {
     ...rest,
+    text: withoutEnvelope(rest.text),
     id,
     threadId: input.threadId ?? id,
     to: [to],
