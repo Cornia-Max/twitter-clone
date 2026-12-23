@@ -71,6 +71,7 @@ async function invent(
   const wanted = category && categoryOf(category);
   const { fundraisers } = await brain.json({
     task: 'gofundme.browse',
+    uninformed: true,
     lane: 'live',
     system: LIST,
     prompt: [
@@ -188,6 +189,7 @@ async function write(cause: Cause): Promise<void> {
   const age = (now - cause.createdAt) / DAY;
   const page = await brain.json({
     task: 'gofundme.page',
+    uninformed: true,
     lane: 'live',
     system: PAGE,
     maxTokens: 2400,

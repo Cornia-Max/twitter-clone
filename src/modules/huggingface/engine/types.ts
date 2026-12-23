@@ -99,6 +99,8 @@ export interface RepoRecord {
   growth: Growth;
   head: string;
   artifactId?: Id;
+  /** Nobody has ever said how large the real model is: its size was made up for this world. */
+  sizeInvented?: true;
   discussionsOff?: boolean;
   /** Taken down by Hugging Face. `cause` when a notice or a court asked for it, `noticeUrl` where that can be read. */
   disabled?: { reason: string; at: Ms; cause?: Removal['reason']; noticeUrl?: string };

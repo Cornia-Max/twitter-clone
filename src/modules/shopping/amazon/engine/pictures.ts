@@ -1,5 +1,6 @@
 import { clock } from '@/kernel/clock';
 import { mirror } from '@/mirror';
+import { presentable } from '@/world/lookup/private';
 import { normalise } from '../../shared/match';
 import { sketch } from '../../shared/sketch';
 import { shelves } from './state';
@@ -49,7 +50,10 @@ const asked = new Set<Id>();
 export async function findPhotos(product: Product): Promise<void> {
   if (!product.photo || shelves.get().photos[product.id] || asked.has(product.id)) return;
   asked.add(product.id);
-  const found = await mirror.images(product.photo, 12);
+  // The name comes from Claude, which may have taken a word out of what the player typed.
+  const name = presentable(product.photo, '');
+  if (!name) return;
+  const found = await mirror.images(name, 12);
   const photos = found
     .filter(
       ({ title, width, height }) => namesIt(title, product.photo as string) && width >= 500 && height >= 350

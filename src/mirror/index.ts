@@ -122,7 +122,9 @@ export const untouched: MirrorApi = {
   pypiProject: (name) => ask('github', 'pypi/project', { name }, null),
   pypiOlder: (name) => ask('domain', 'pypi/older', { name }, []),
   pypiRelease: (name, version) => ask('article', 'pypi/release', { name, version }, null),
-  playApp: (id) => ask('domain', 'play/app', { id }, null),
+  playApp: (id) => ask('domain', 'play/app', { id, v: 2 }, null),
+  playFind: async (query) =>
+    query.trim() ? ask('search', 'play/find', { q: query.trim().toLowerCase() }, []) : [],
   youtubeVideo: (id) => ask('github', 'youtube/video', { id }, null),
   youtubeChannel: (path) => ask('github', 'youtube/channel', { channel: path }, null),
   weather: (lat, lon) => ask('weather', 'weather', coordinates(lat, lon), null),

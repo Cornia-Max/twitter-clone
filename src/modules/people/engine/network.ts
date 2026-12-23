@@ -12,6 +12,7 @@ import { activeEmployees, currentCompany, saveCompany } from '@/world/company';
 import { deliverEmail } from '@/world/comms';
 import { record } from '@/world/journal';
 import { getPlayer, playerName } from '@/world/player';
+import { seats } from '@/world/seats';
 import { inventInvestors } from './investors';
 import { introduce, keepMember, nudge, profileFor, tidy } from './folk';
 import { notice } from './notices';
@@ -51,13 +52,28 @@ export function completeProfile(input: Partial<Me> & Pick<Me, 'accountId' | 'fir
     ...input
   };
   linkedin.set((s) => void (s.me = me));
-  schedule('people.networkDay', {}, { in: rng(me.accountId).float(9, 26) * HOUR, key: 'people:network' });
+  // Somebody everybody has just read about in the news is looked up at once.
+  const [soon, late] = placeFollowers() > 50_000 ? [0.3, 1.5] : [9, 26];
+  schedule(
+    'people.networkDay',
+    {},
+    { in: rng(me.accountId).float(soon, late) * HOUR, key: 'people:network' }
+  );
   // Whoever already works for the player is connected with them.
   for (const e of activeEmployees()) connect(e.actorId);
   return me;
 }
 export const editMe = (change: Partial<Me>): void =>
   linkedin.set((s) => void (s.me && Object.assign(s.me, change)));
+
+/** Of the last 90 days: those one is told about, and those who looked in private mode. */
+export function profileViews(me: Me | null, now: Ms = clock.now()): { named: Me['viewers']; hidden: number } {
+  const recent = <T extends { at: Ms }>(list: T[] = []): T[] => list.filter(({ at }) => at > now - 90 * DAY);
+  return {
+    named: recent(me?.viewers),
+    hidden: recent(me?.passers).reduce((sum, { count }) => sum + count, 0)
+  };
+}
 
 /** 0..1: what a stranger sees when they look the player up. */
 export function profileStrength(me: Me | null): number {
@@ -368,6 +384,30 @@ export function followersGrow(by: number): void {
   });
 }
 
+/** Followers of the page of an organisation. The biggest have more, but no post of theirs is seen by more. */
+export const followersOfPage = (org: Pick<Actor, 'reach'> | undefined): number =>
+  Math.min(2_000_000, org?.reach ?? 0);
+
+/** Those who follow a place come across what its head writes, for as long as they sit there. */
+export const placeFollowers = (): number =>
+  Math.max(
+    0,
+    ...Object.values(seats.get().byId)
+      .filter(({ status }) => status === 'active')
+      .map(({ companyId }) => followersOfPage(getActor(companyId)))
+  );
+
+/**
+ * People who follow the player themselves, beyond their connections: whoever was put at the head of a well-known place
+ * is followed for it within some weeks, and keeps those who came.
+ */
+export const ownFollowers = (now: Ms = clock.now()): number =>
+  Object.values(seats.get().byId).reduce((sum, { companyId, since, endedAt }) => {
+    const part = rng(`network:${companyId}`).float(0.02, 0.05);
+    const days = Math.max(0, Math.min(now, endedAt ?? now) - since) / DAY;
+    return sum + Math.floor(followersOfPage(getActor(companyId)) * part * (1 - Math.exp(-days / 8)));
+  }, 0);
+
 export function toggleFollow(id: Id): void {
   linkedin.set((s) => {
     if (s.following[id]) delete s.following[id];
@@ -385,20 +425,29 @@ function networkDay(at: Ms): void {
   const strangers = Object.values(members.get().byId).filter(
     ({ id }) => !connections[id] && !employeeOf(id) && !invites.some((i) => i.actorId === id)
   );
-  const lookers = r.sample(strangers, Math.min(strangers.length, r.int(0, 2) + Math.round(buzz * 6)));
-  if (lookers.length)
-    linkedin.set((s) => {
-      s.me!.viewers = [
-        ...lookers.map(({ id }) => ({ actorId: id, at: at - r.int(5, 600) * MINUTE })),
-        ...s.me!.viewers
-      ].slice(0, 60);
-    });
+  // Who has just been put at the head of a well-known place is looked up by hundreds every day.
+  const nameless = Math.round(placeFollowers() * r.float(0.0001, 0.0003));
+  const lookers = r.sample(
+    strangers,
+    Math.min(strangers.length, r.int(0, 2) + Math.round(buzz * 6) + Math.min(5, nameless))
+  );
+  linkedin.set((s) => {
+    const mine = s.me!;
+    mine.viewers = [
+      ...lookers.map(({ id }) => ({ actorId: id, at: at - r.int(5, 600) * MINUTE })),
+      ...mine.viewers
+    ].slice(0, 60);
+    if (nameless) mine.passers = [{ at, count: nameless }, ...(mine.passers ?? [])].slice(0, 90);
+  });
   // Without Premium one only learns how many it were, and the last of them.
   if (lookers.length)
     notice({
       kind: 'viewed',
       actorId: lookers[0].id,
-      text: lookers.length > 1 ? `and ${lookers.length - 1} more viewed your profile` : 'viewed your profile',
+      text:
+        lookers.length > 1
+          ? `and ${(lookers.length - 1 + nameless).toLocaleString('en-US')} more viewed your profile`
+          : 'viewed your profile',
       path: '/me/profile-views',
       at
     });
@@ -406,7 +455,7 @@ function networkDay(at: Ms): void {
     const actor = getActor(id);
     return !!actor && r.chance(0.16 + buzz * 0.4 + (currentCompany() ? 0.06 : 0) + actor.traits.warmth * 0.1);
   });
-  for (const { id } of wantTo.slice(0, 3)) receiveInvite(id, undefined, at);
+  for (const { id } of wantTo.slice(0, nameless ? 6 : 3)) receiveInvite(id, undefined, at);
   followersGrow(0);
 }
 

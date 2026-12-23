@@ -121,6 +121,15 @@ export function registerModules(defs: ModuleDef[]): void {
 export const allApps = (): AppManifest[] => modules.flatMap((m) => m.apps ?? []);
 export const getApp = (id: string): AppManifest | undefined => allApps().find((app) => app.id === id);
 export const isInstalled = (id: string): boolean => os.get().installed.includes(id);
+/** Whether the player can be looking at this app: apps in the background go on running, and nothing there has been read. */
+export const useOnScreen = (id: string): boolean => {
+  const open = os.use(
+    // The same screens are websites in Chrome.
+    ({ front, tasks }) => front === id || front === 'chrome' || !tasks.some(({ appId }) => appId === id)
+  );
+  const locked = osUi.use((s) => s.locked);
+  return open && !locked;
+};
 
 export function allSites(): { moduleId: string; site: SiteManifest }[] {
   return modules.flatMap((m) => (m.sites ?? []).map((site) => ({ moduleId: m.id, site })));

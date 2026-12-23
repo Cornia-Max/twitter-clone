@@ -1,4 +1,5 @@
 import { DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { activeEmployees, teamSkill } from '@/world/company';
 import { simNow } from '../sim';
@@ -6,6 +7,7 @@ import { nextOfficeHour } from './supply';
 import { siteById } from './sites';
 import type { Crew } from '@/contracts/compute';
 import type { Cents, Id, Ms } from '@/contracts/common';
+import type {} from '@/contracts/outside';
 
 export interface CrewOption {
   crew: Crew;
@@ -35,14 +37,15 @@ export function crewsFor(siteId: Id): CrewOption[] {
   const lead = engineer();
   const team = teamSkill('infra');
   const home = site.kind === 'home';
+  const here = home || tryService('outside')?.whereabouts().place.id === siteId;
   return [
     {
       crew: 'self',
       label: 'Do it yourself',
       hourlyCents: 0,
-      startsInMs: home ? 5 * MINUTE : DAY,
+      startsInMs: here ? 5 * MINUTE : DAY,
       available: true,
-      note: home ? undefined : 'You have to travel to the site first.',
+      note: here ? undefined : 'You have to travel to the site first.',
       pace: 1.6
     },
     {

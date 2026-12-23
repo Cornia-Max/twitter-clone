@@ -13,10 +13,10 @@ import { comeUnder, ledBy, standMark } from '@/world/fans';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
 import { orgActor, orgOf, orgsIn } from '@/world/orgs';
-import { inWords, look, shown } from '@/world/pictures';
-import { playerName } from '@/world/player';
+import { inWords, look, saidWithout, shown } from '@/world/pictures';
+import { playerName, withoutRole } from '@/world/player';
 import { profileFor } from './folk';
-import { followersGrow } from './network';
+import { followersGrow, followersOfPage, ownFollowers, placeFollowers } from './network';
 import { notice } from './notices';
 import { linkedin, ME, memberOf, members, PAGE, posts } from './state';
 import { REACTIONS } from './types';
@@ -83,10 +83,10 @@ export const editPost = (id: Id, text: string): void => edit(id, (p) => void (p.
 const audience = (as: Id): number => {
   const { connections, page } = linkedin.get();
   // A big page reaches a small part of those who follow it.
-  if (as !== ME && as !== PAGE) return Math.min(400_000, getActor(as)?.reach ?? 0) * 0.1;
+  if (as !== ME && as !== PAGE) return followersOfPage(getActor(as)) * 0.1;
   return as === PAGE
     ? (page?.followers ?? 0) + activeEmployees().length * 40
-    : 12 + Object.keys(connections).length * 28;
+    : 12 + Object.keys(connections).length * 28 + ownFollowers() * 0.6 + placeFollowers() * 0.015;
 };
 
 export function publish(input: {
@@ -163,7 +163,7 @@ const COMMENTS = `You decide who of the player's LinkedIn contacts reacts to a p
 appeal: how much this post makes such people react, 0 (nobody cares) to 1 (they tell others about it).
 reactions: those who only press a button.`;
 
-const saidIn = ({ text, media = [] }: Post): string =>
+export const saidIn = ({ text, media = [] }: Post): string =>
   [text, ...media.map((item) => `[${item.kind}${shown(item) ? `: ${shown(item)}` : ''}]`)]
     .filter(Boolean)
     .join('\n');
@@ -198,6 +198,7 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
           .slice(-6)
           .map((c) => `${c.authorId === ME ? playerName() : getActor(c.authorId)?.name}: ${oneLine(c.text)}`)
           .join('\n')}\n</comments_so_far>`,
+      saidWithout(saidIn(post)),
       outside && `4 to 6 comments. ${fansAmong(5, strangers, outside.fame)}`
     ]
       .filter(Boolean)
@@ -218,7 +219,7 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
           {
             id: newId('lic'),
             authorId: author.id,
-            text: text.trim(),
+            text: withoutRole(text.trim()),
             at: at + i * MINUTE,
             provenance: 'fictional'
           }
@@ -261,11 +262,13 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
       at
     });
   if (post.authorId === PAGE) followersGrow(Math.round(real * 5));
-  if (wave === 0 && real > 0.35 && crowd.length > 5)
+  // Under the words of a name everybody knows people go on writing for a day.
+  const more = outside ? wave < 2 : wave === 0 && crowd.length > 5;
+  if (more && real > 0.35)
     schedule(
       'people.comments',
-      { postId: post.id, wave: 1 },
-      { at: at + r.float(2, 9) * HOUR, key: `comments:${post.id}:1` }
+      { postId: post.id, wave: wave + 1 },
+      { at: at + r.float(2, 9) * HOUR, key: `comments:${post.id}:${wave + 1}` }
     );
 }
 
@@ -331,7 +334,7 @@ async function answer(post: Post, comment: Comment, at: Ms): Promise<void> {
       void p.comments.push({
         id: newId('lic'),
         authorId: actor.id,
-        text: text.trim(),
+        text: withoutRole(text.trim()),
         at,
         replyToId: comment.replyToId ?? comment.id,
         provenance: 'fictional'
@@ -436,7 +439,7 @@ async function fill(): Promise<boolean> {
     if (!author || !text.trim()) return [];
     const org = author.kind === 'org';
     const pull = clamp(appeal, 0, 1);
-    const circle = org ? Math.min(400_000, author.reach) : (memberOf(author.id)?.connections ?? 300);
+    const circle = org ? followersOfPage(author) : (memberOf(author.id)?.connections ?? 300);
     const at = Math.round(r.float(since, now - 4 * MINUTE));
     const by = authors[refs.indexOf(commentBy)]?.actor;
     return [
@@ -480,7 +483,7 @@ export function postFor(actorId: Id, text: string, at: Ms = clock.now(), appeal 
   if (!actor || !text.trim()) return null;
   const org = actor.kind === 'org' || !!orgOf(actor);
   const circle = org
-    ? Math.min(400_000, actor.reach)
+    ? followersOfPage(actor)
     : (memberOf(actorId)?.connections ?? profileFor(actor).connections);
   const post: Post = {
     id: newId('lip'),

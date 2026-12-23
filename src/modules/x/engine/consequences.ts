@@ -16,7 +16,7 @@ import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Extras, Said } from './crowd';
 import type { Impact } from './impact';
-import type { StoredPost } from './types';
+import type { FollowerWave, StoredPost } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -174,21 +174,20 @@ export function announceLikes(post: StoredPost, impact: Impact, eager: Actor[]):
   plan('repost', impact.reposts, []);
 }
 
-export function moveFollowers(
-  post: StoredPost,
-  impact: Pick<Impact, 'at' | 'tau' | 'follows' | 'unfollows'>,
-  people: { joining: Actor[]; leaving: Actor[] }
+/** New followers: some with a name, each with a notification that counts who came since the last one, the rest a number. */
+export function welcome(
+  accountId: Id,
+  input: { count: number; joining: Actor[]; text: string; at: Ms; tau: Ms; postId?: Id }
 ): void {
-  const { authorId: accountId } = post;
+  const { at, tau, postId, text } = input;
   const own = relationsOf(accountId);
-  const { at, tau } = impact;
-  const joining = people.joining.filter(({ id }) => !own.followers[id]);
-  const count = Math.max(impact.follows, joining.length);
+  const joining = input.joining.filter(({ id }) => !own.followers[id] && !own.blocked[id]);
+  const count = Math.max(input.count, joining.length);
   const named = Math.min(count, 7);
   if (joining.length < named)
     joining.push(
       ...pickCast({
-        text: post.text,
+        text,
         count: named - joining.length,
         exclude: [...joining.map(({ id }) => id), ...Object.keys(own.followers), ...Object.keys(own.blocked)],
         random: chaos
@@ -206,11 +205,26 @@ export function moveFollowers(
     told += more;
     schedule(
       'x.follow',
-      { accountId, byId: accountOfActor(actor).id, postId: post.id, ...(more && { more }) },
+      { accountId, byId: accountOfActor(actor).id, postId, ...(more && { more }) },
       { at: Math.max(clock.now() + (5 + 9 * i) * SECOND, arrivalOf(share, at, tau)) }
     );
   }
-  addFollowers(accountId, nameless, at, tau, post.id);
+  addFollowers(accountId, nameless, at, tau, { postId });
+}
+
+export function moveFollowers(
+  post: StoredPost,
+  impact: Pick<Impact, 'at' | 'tau' | 'follows' | 'unfollows'>,
+  people: { joining: Actor[]; leaving: Actor[] }
+): void {
+  const { authorId: accountId } = post;
+  const own = relationsOf(accountId);
+  const { at, tau } = impact;
+  welcome(accountId, {
+    ...{ at, tau, postId: post.id, text: post.text },
+    count: impact.follows,
+    joining: people.joining
+  });
 
   const annoyed = people.leaving.filter(({ id }) => own.followers[id]).map(({ id }) => id);
   const leaving = [...annoyed, ...chaos.sample(Object.keys(own.followers), 2)].slice(
@@ -221,17 +235,23 @@ export function moveFollowers(
     schedule('x.unfollow', { accountId, byId, postId: post.id }, { at: at + chaos.float(0.2, 1.5) * tau });
   const strangers = accountById(accountId)?.followers ?? 0;
   const rest = Math.min(impact.unfollows - leaving.length, strangers - Object.keys(own.followers).length);
-  if (rest > 0) addFollowers(accountId, -rest, at, tau, post.id);
+  if (rest > 0) addFollowers(accountId, -rest, at, tau, { postId: post.id });
 }
 
 /** People the player will never know by name. */
-export function addFollowers(accountId: Id, amount: number, at: Ms, tau: Ms, postId?: Id): void {
+export function addFollowers(
+  accountId: Id,
+  amount: number,
+  at: Ms,
+  tau: Ms,
+  because: Pick<FollowerWave, 'postId' | 'placeId'> = {}
+): void {
   // Nobody follows a protected account without being let in.
   if (amount && !(amount > 0 && accountById(accountId)?.protected))
     patchAccount(accountId, (account) => {
       const settled = settleFollowers(account.followers, account.growth ?? [], clock.now());
       account.followers = settled.followers;
-      account.growth = [...settled.growth, { at, tau, amount, postId }];
+      account.growth = [...settled.growth, { at, tau, amount, ...because }];
     });
 }
 

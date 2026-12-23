@@ -360,6 +360,11 @@ function DealCard({ deal }: { deal: Deal }): React.JSX.Element {
           })}
         </ol>
       )}
+      {deal.status === 'signed' && deal.held && (
+        <p className='mt-3 text-[14px] leading-5 text-(--g-soft)'>
+          On hold since {shortDate(deal.held.at)}: {deal.held.because}
+        </p>
+      )}
       <Btn
         look={deal.status === 'offered' ? 'fill' : 'line'}
         className='mt-4'

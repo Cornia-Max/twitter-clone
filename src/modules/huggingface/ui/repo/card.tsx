@@ -262,7 +262,12 @@ function Weights({ repo }: { repo: RepoView }): React.JSX.Element | null {
           {safetensors ? 'Safetensors' : 'GGUF'}
         </span>
         <span className='flex flex-wrap gap-x-1.5 gap-y-1'>
-          {repo.params !== undefined && <Pair label='Model size'>{`${paramCount(repo.params)} params`}</Pair>}
+          {repo.params !== undefined && (
+            <Pair label='Model size'>
+              {`${paramCount(repo.params)} params`}
+              {repo.record?.sizeInvented && <span className='text-gray-500'> (made up)</span>}
+            </Pair>
+          )}
           {types.length > 0 && <Pair label='Tensor type'>{types.join(' · ')}</Pair>}
           {!safetensors && architecture && <Pair label='Architecture'>{architecture}</Pair>}
           {!safetensors && !!contextLength && (

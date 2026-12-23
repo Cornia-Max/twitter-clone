@@ -85,6 +85,7 @@ export function allModels(): LabModel[] {
             openWeights: change.openWeights ?? model.openWeights,
             license: change.license ?? model.license,
             params: change.params ?? model.params,
+            ...(change.params !== undefined && !model.params && { sizeInvented: true as const }),
             changedAt: change.at
           }
         : model;

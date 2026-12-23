@@ -8,6 +8,7 @@ import { ownRepos } from '../../ui/vercel/engine/sources';
 import { vercel } from '../../ui/vercel/engine/state';
 import { parts } from './kit';
 import { domainWords, mainDomains, ownDomains, projectOfDomain, zoneWords } from './look';
+import { keyWords } from './keys';
 import { filesOf, projectOf, siteOfChat } from './project';
 import { chatOf, codeOf } from './state';
 import { minutesAgo, whyFailed } from './actions/site';
@@ -158,6 +159,7 @@ export async function situation(chatId: Id, about: string, where?: string): Prom
       `${project ? 'Their other projects' : 'Their projects'} on Vercel:\n${others.slice(0, 12).map(line).join('\n')}`,
     !!repos.length && `Their GitHub repositories: ${repos.map(({ fullName }) => fullName).join(', ')}.`,
     domainsOwned(chatId, about),
+    keyWords(chatId),
     project && (await services(chatId)),
     !currentAccount('vercel') && 'They are signed out of Vercel.',
     where && `Right now they are looking at: ${where}`

@@ -17,7 +17,7 @@ import { answerRouter } from './router';
 import { serve } from './runner';
 import { answerEndpoint } from './serve';
 import { endpoints, newWallet, walletOf } from './state';
-import { buyCredits, setCard } from './wallet';
+import { buyCredits, forgive, setCard } from './wallet';
 import type { RuntimeService, ShellSession } from '@/contracts/runtime';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 import type { RepoFile, RepoRecord } from '../types';
@@ -87,7 +87,10 @@ const HELLO = JSON.stringify({ model: 'x', messages: [{ role: 'user', content: '
 let now = 0;
 let token = '';
 const small = (): Setup['compute'] => computesNow().find(({ id }) => id === 'aws-us-east-1-intel-spr-x1')!;
-const setup = (repository: string, more: Partial<Setup> = {}): Setup & { owner: string; name: string } => ({
+const setup = (
+  repository: string,
+  more: Partial<Setup & { name: string }> = {}
+): Setup & { owner: string; name: string } => ({
   repository,
   compute: small(),
   access: 'protected',
@@ -210,6 +213,26 @@ describe('an endpoint', () => {
     const after = endpointOf(one.id)!;
     expect(after.stage).toBe('paused');
     expect(after.since).toBeLessThan(now - 50 * 24 * HOUR);
+    expect(await wake(one.id, 'resume')).toMatchObject({ ok: false, status: 402 });
+  });
+  it('costs no more than there is, however dear the machine and however long nobody looked', async () => {
+    const dear = computesNow().reduce((a, b) => (b.usdPerHour > a.usdPerHour ? b : a));
+    const [one, two] = [
+      await made('Qwen/Qwen3-8B', { compute: dear }),
+      await made('Qwen/Qwen3-8B', { compute: dear, name: 'second' })
+    ];
+    hurry(one.id);
+    hurry(two.id);
+    later(3 * 24 * HOUR);
+    const { credits, owed } = walletOf('sam');
+    expect(owed).toBe(0);
+    expect(credits).toBeGreaterThanOrEqual(0);
+    const [first, second] = [endpointOf(one.id)!, endpointOf(two.id)!];
+    expect([first.stage, second.stage]).toEqual(['paused', 'paused']);
+    // Both ran, side by side.
+    expect(Math.min(first.micro, second.micro)).toBeGreaterThan(0);
+    expect(first.micro + second.micro + credits).toBe(5_000_000);
+    endpoints.set((s) => void (s.wallets.sam = { ...newWallet(), credits: 1000 }));
     expect(await wake(one.id, 'resume')).toMatchObject({ ok: false, status: 402 });
   });
   it('charges a card for what credits do not cover', async () => {
@@ -386,4 +409,13 @@ describe('the APIs around it', () => {
     );
     expect((await answerRouter(ask(url, { body, headers }))).status).toBe(402);
   });
+});
+
+it('takes back the debts of a machine that ran on after the money had ended, once', () => {
+  endpoints.set((s) => void (s.wallets.sam = { ...newWallet(), owed: 910_000_000 }));
+  forgive();
+  expect(walletOf('sam').owed).toBe(0);
+  endpoints.set((s) => void (s.wallets.sam.owed = 40_000));
+  forgive();
+  expect(walletOf('sam').owed).toBe(40_000);
 });

@@ -11,7 +11,7 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
     <div className='flex h-full flex-col'>
       <SubBar title='Post' />
       <div className='min-h-0 flex-1 overflow-y-auto'>
-        <div className='mx-auto grid max-w-[1128px] gap-6 @3xl:px-4 @3xl:py-6 @5xl:grid-cols-[225px_minmax(0,1fr)_300px] @7xl:px-0'>
+        <div className='mx-auto grid max-w-[1128px] grid-cols-1 gap-6 @3xl:px-4 @3xl:py-6 @5xl:grid-cols-[225px_minmax(0,1fr)_300px] @7xl:px-0'>
           <Rail side='me' className='hidden @5xl:block' />
           {post && !post.deleted ? (
             <PostCard key={id} post={{ ...post, hidden: false }} full />

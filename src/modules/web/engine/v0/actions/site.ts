@@ -7,6 +7,7 @@ import { deployNow, headOf } from '../../../ui/vercel/engine/git';
 import { vercel } from '../../../ui/vercel/engine/state';
 import { siteUrl } from '../../probe';
 import { openPage } from '../look';
+import { keyMeant } from '../keys';
 import { fileAt, followRepo, placeOf } from '../project';
 import { chatOf, patchChat, workingCopyOf } from '../state';
 import { orStop, rest, stopped } from './types';
@@ -221,7 +222,7 @@ const read: Action = {
   }
 };
 
-/** A name or a value that has to be kept secret comes from the service that hands it out, never from a chat. */
+/** What has to be kept secret comes from the service that hands it out, or it is a key the person gave themselves. */
 const SECRET_NAME = /SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|(^|_)KEY$/;
 const SECRET_VALUE = /^(sk|rk|re|gh[pousr]|github_pat|whsec|eyJ|xox|AKIA|hf)[_-]|^[\w-]{40,}$/;
 
@@ -229,15 +230,26 @@ const value: Action = {
   name: 'set-value',
   args: 'name="NEXT_PUBLIC_SUPPORT_EMAIL" value="hello@tidewell.com"',
   about:
-    'sets an environment variable that is no secret. Keys, passwords and tokens come from connect. It counts from the next publish on.',
+    'sets an environment variable: a value that is no secret, or a key the person gave in this conversation, written exactly in its short form (name="HF_TOKEN" value="hf_…Qx9d"). Other keys, passwords and tokens come from connect. It counts from the next publish on.',
   kind: 'do',
   icon: 'setting',
   begin: ({ name }) => `Setting ${name}`,
   button: ({ name }) => `Set ${name}`,
-  run({ name = '', value: text = '' }, { project }): Promise<Done> {
+  run({ name = '', value: given = '' }, { project, chatId }): Promise<Done> {
     if (!project || !/^[A-Za-z_]\w*$/.test(name))
       return Promise.resolve({ ok: false, say: 'That is no name for a variable.' });
-    if ((SECRET_NAME.test(name) && !/^NEXT_PUBLIC_/.test(name)) || SECRET_VALUE.test(text))
+    const key = keyMeant(chatId, given);
+    const text = key?.secret ?? given;
+    if (key && /^NEXT_PUBLIC_/.test(name))
+      return Promise.resolve({
+        ok: false,
+        say: 'Every visitor could read a key with that name. Leave NEXT_PUBLIC_ out and read it in server code.'
+      });
+    if (key && !key.works)
+      return Promise.resolve({ ok: false, say: `${key.shown} does not work: ${key.what}. Tell the person.` });
+    if (!key && /…/.test(text))
+      return Promise.resolve({ ok: false, say: `They gave no key ${text} in this conversation.` });
+    if (!key && ((SECRET_NAME.test(name) && !/^NEXT_PUBLIC_/.test(name)) || SECRET_VALUE.test(text)))
       return Promise.resolve({
         ok: false,
         say: `${name} is a secret. Use connect for the service, or let the person type it under Settings, Environment Variables.`

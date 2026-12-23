@@ -1,6 +1,7 @@
 import { clock, DAY } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { strikesOf } from '@/world/actors';
+import { inHomeTime } from '@/world/brief';
 import { publicServer } from './catalogue';
 import { plainText } from './markdown';
 import { permissionsIn } from './permissions';
@@ -227,6 +228,50 @@ export function transcriptOf(
     return [...header, `#${n} [${time}] ${reply ? `(reply to #${reply}) ` : ''}${body}${reactions}`];
   });
   return { text: lines.join('\n') || '(nothing yet)', numbers };
+}
+
+const termsOf = (text: string): Set<string> => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+
+/** What the player told them here longer ago about what is being talked about now: whoever is asked again can scroll up. */
+export function saidEarlier(channel: Channel, server: Server | undefined, last = 24): string {
+  const all = messagesIn(channel.id).filter(({ ephemeral }) => !ephemeral);
+  const first = all.at(-last);
+  if (!first) return '';
+  const topic = termsOf(
+    [
+      ...all.slice(-12).map(({ text }) => text),
+      ...(server?.kind === 'company' ? (tryService('workforce')?.work() ?? []) : [])
+        .filter(({ status }) => status === 'doing' || status === 'blocked')
+        .map(({ title, result }) => `${title} ${result ?? ''}`)
+    ].join(' ')
+  );
+  // Only what says something: a question tells nobody anything, and a word that is in every message says nothing either.
+  const told = all
+    .slice(0, -last)
+    .filter(({ authorId, text }) => authorId === myId() && !text.trim().endsWith('?'))
+    .map((message) => ({ message, terms: termsOf(message.text) }));
+  const often = new Map<string, number>();
+  for (const { terms } of told) for (const term of terms) often.set(term, (often.get(term) ?? 0) + 1);
+  return told
+    .map(({ message, terms }) => {
+      const shared = [...terms].filter((term) => topic.has(term));
+      return {
+        message,
+        shared: shared.length,
+        fits:
+          shared.reduce((sum, term) => sum + Math.log(1 + told.length / often.get(term)!), 0) /
+          Math.sqrt(terms.size)
+      };
+    })
+    .filter(({ shared }) => shared > 1)
+    .sort((a, b) => b.fits - a.fits || b.message.at - a.message.at)
+    .slice(0, 8)
+    .sort((a, b) => a.message.at - b.message.at)
+    .map(
+      ({ message }) =>
+        `- ${inHomeTime(message.at, { month: 'short', day: 'numeric' })}: ${lineText(message, server).slice(0, 400)}`
+    )
+    .join('\n');
 }
 
 export function placeText(channel: Channel, server: Server | undefined): string {

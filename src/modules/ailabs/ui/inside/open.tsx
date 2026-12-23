@@ -4,7 +4,7 @@ import { toast } from '@/os/api';
 import { clock, DAY } from '@/kernel/clock';
 import { carryOutAll } from '../../engine/inside/change';
 import { giveOrder } from '../../engine/inside/orders';
-import { LICENSES } from '../../engine/inside/open';
+import { LICENSES, plannedOpening } from '../../engine/inside/open';
 import { FIELD, Main, Outline, Switch } from '../chat/kit';
 import { Labelled, Modal, useLab } from './kit';
 import type { LabModel, OpenLicense } from '@/contracts/race';
@@ -15,10 +15,12 @@ const dayOf = (at: number): string => new Date(at).toLocaleDateString('en-CA');
 /** Giving the weights of a model away: on what terms, when, and what it means. */
 export function OpenWeights({ model, onClose }: { model: LabModel; onClose: () => void }): React.JSX.Element {
   const { lab } = useLab();
-  const [license, setLicense] = useState<OpenLicense>('apache-2.0');
-  const [gated, setGated] = useState(false);
-  const [text, setText] = useState('');
-  const [day, setDay] = useState('');
+  // What was planned already is changed here.
+  const [plan] = useState(() => plannedOpening(model.id));
+  const [license, setLicense] = useState<OpenLicense>(plan?.change.license ?? 'apache-2.0');
+  const [gated, setGated] = useState(plan?.change.gated ?? false);
+  const [text, setText] = useState(plan?.change.text ?? '');
+  const [day, setDay] = useState(plan ? dayOf(plan.at) : '');
   const change = (): OpenChange => ({
     kind: 'open_weights',
     modelId: model.id,
@@ -32,8 +34,9 @@ export function OpenWeights({ model, onClose }: { model: LabModel; onClose: () =
   return (
     <Modal title={`Open the weights of ${model.name}`} onClose={onClose}>
       <p className='leading-6 text-(--soft)'>
-        Anybody can then download it from Hugging Face, change it and run it. This cannot be undone: you can
-        delete your page, but nobody can call the copies back.
+        Anybody can then download it from Hugging Face, change it and run it. Once they are out this cannot be
+        undone: you can delete your page, but nobody can call the copies back. A later day can be called off
+        until it comes.
       </p>
       <div role='radiogroup' aria-label='Licence' className='mt-4 grid gap-1.5'>
         {(Object.keys(LICENSES) as OpenLicense[]).map((id) => (

@@ -160,7 +160,8 @@ export function resolve(input: string): Resolution {
 
   const wildcard = findSite(host);
   if (wildcard && !wildcard.site.hosts.includes('*.vercel.app')) return { kind: 'site', ...wildcard, url };
-  if (hasHandler(host)) return { kind: 'deployment', projectId: '', url };
+  // With its port: a program on this phone answers at localhost:8080 and nowhere else.
+  if (hasHandler(parsed.host)) return { kind: 'deployment', projectId: '', url };
   if (isPrivateHost(host)) return { kind: 'offline', host, reason: 'ERR_CONNECTION_REFUSED' };
   if (!isHost(host)) return { kind: 'nxdomain', host };
 

@@ -11,7 +11,7 @@ import { othersIn, relationTo } from './dms';
 import { clyde, receive, showTyping } from './messages';
 import { keepActor, userOf } from './people';
 import { permissionsIn } from './permissions';
-import { lineText } from './prompt';
+import { lineText, saidEarlier } from './prompt';
 import { resolveText } from './resolve-text';
 import { canSee } from './servers';
 import { channelOf, messagesIn, myId, serverOf } from './state';
@@ -92,7 +92,8 @@ export const room: Room = {
         .map((id) => userOf(id).name)
         .join(', ')}, where all of them read along; their name there is ${handle}`;
     if (!channel || !server) return `direct messages on Discord, their name there is ${handle}`;
-    return `${channel.kind === 'thread' ? `the thread "${channel.name}"` : `#${channel.name}`} on the Discord server "${server.name}", where everybody in the channel reads along; their name there is ${handle}`;
+    const earlier = saidEarlier(channel, server, 16);
+    return `${channel.kind === 'thread' ? `the thread "${channel.name}"` : `#${channel.name}`} on the Discord server "${server.name}", where everybody in the channel reads along; their name there is ${handle}${earlier ? `. The player wrote there earlier, and it stands, so nobody asks for it again:\n${earlier}` : ''}`;
   },
   canAttach: ({ actorId, ref }) => {
     const channel = channelOf(ref);

@@ -109,7 +109,8 @@ export function fromRecord(repo: RepoRecord, now: Ms): Listed {
     private: repo.private,
     gated: !!repo.gated,
     task: pipelineOf(meta, repo.inspection),
-    params: repo.inspection.params,
+    // A made-up size is only shown where there is room to say so.
+    params: repo.sizeInvented ? undefined : repo.inspection.params,
     viewer:
       repo.type === 'dataset' && repo.files.some(({ path }) => /\.(csv|tsv|jsonl?|parquet)$/i.test(path)),
     title: meta.title ?? repo.id.split('/')[1],

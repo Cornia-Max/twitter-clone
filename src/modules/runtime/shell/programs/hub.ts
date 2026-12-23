@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
+import { PERSONAL } from '@/contracts/runtime';
 import { basename, dirname } from '@/kernel/vfs';
 import { failureCode, request } from '../host/network';
 import { Fatal, options } from '../host/proc';
@@ -10,7 +11,19 @@ import { bodyBytes } from './net';
 import { repoCommand } from './hub-repos';
 import { said, table, tqdm } from './util';
 import type { Proc, Program } from '../host/proc';
-import type { HubFile, HubService, RepoType } from '@/contracts/hub';
+import type { HubFile, HubService, RepoType, SpaceSdk } from '@/contracts/hub';
+
+const SDKS: SpaceSdk[] = ['gradio', 'docker', 'static'];
+const USAGE: Partial<Record<string, string>> = {
+  upload:
+    'Usage: hf upload [OPTIONS] REPO_ID [LOCAL_PATH] [PATH_IN_REPO]\n\n  Upload a file or a folder to the Hub. Recommended for single-commit uploads.\n\nOptions:\n  --repo-type [model|dataset|space]\n  --revision TEXT\n  --private\n  --include TEXT\n  --exclude TEXT\n  --delete TEXT          Glob patterns for files to be deleted from the repo while committing.\n  --commit-message TEXT\n  --create-pr\n  --token TEXT\n\nExamples:\n  $ hf upload my-cool-model . .\n  $ hf upload Wauplin/my-cool-model ./models/model.safetensors',
+  download:
+    'Usage: hf download [OPTIONS] REPO_ID [FILENAMES]...\n\n  Download files from the Hub.\n\nOptions:\n  --repo-type [model|dataset|space]\n  --revision TEXT\n  --include TEXT\n  --exclude TEXT\n  --local-dir TEXT\n  --token TEXT',
+  'repo create':
+    'Usage: hf repo create [OPTIONS] REPO_ID\n\n  Create a new repo on the Hub.\n\nOptions:\n  --repo-type [model|dataset|space]\n  --space-sdk TEXT       gradio, docker or static. Required when --repo-type is space.\n  --private\n  --exist-ok\n  --token TEXT',
+  'repo-files delete':
+    'Usage: hf repo-files delete [OPTIONS] REPO_ID PATTERNS...\n\n  Delete files from a repo on the Hub.\n\nOptions:\n  --repo-type [model|dataset|space]\n  --revision TEXT\n  --commit-message TEXT\n  --create-pr\n  --token TEXT\n\nExamples:\n  $ hf repo-files delete my-cool-model file.txt "*.json" folder/'
+};
 
 const tokenPath = (p: Proc): string => `${p.env.HF_HOME ?? `${p.host.home}/.cache/huggingface`}/token`;
 export const hubToken = async (p: Proc): Promise<string | null> =>
@@ -421,6 +434,13 @@ async function upload(p: Proc, args: string[]): Promise<number> {
       false
     );
   const stat = await p.statOf(local);
+  // On the computer of a person it is always a slip: their settings, history and logins would be public.
+  if (p.host.volume.startsWith(PERSONAL) && stat.type === 'dir' && stat.path === p.host.home)
+    throw new Fatal(
+      `Error: Refusing to upload the whole home folder ${p.host.home}. Put the files that belong to ${repoId} into a folder of their own and upload that folder.`,
+      1,
+      false
+    );
   const branch = typeof opts.revision === 'string' ? opts.revision.replace(/^refs\/heads\//, '') : 'main';
   if (!(await hub.repo(repoId, type))) {
     if (opts.pr)
@@ -545,6 +565,10 @@ export const hf: Program = async (p) => {
     if (/^(login|logout|whoami)$/.test(verb)) [verb, args] = ['auth', [verb, ...args]];
     if (verb === 'scan-cache') [verb, args] = ['cache', ['ls', ...args]];
   }
+  if (args.includes('--help')) {
+    const how = USAGE[`${verb} ${args[0]}`] ?? USAGE[verb];
+    if (how) return p.line(how);
+  }
   const version = p.host.pipPackages(p.env.VIRTUAL_ENV)['huggingface-hub'] ?? '0.36.0';
   switch (verb) {
     case 'auth': {
@@ -649,7 +673,7 @@ export const hf: Program = async (p) => {
           'organization:': 'org',
           yes: 'y',
           'token:': 'token',
-          space_sdk: 'sdk',
+          'space_sdk:': 'sdk',
           'space-sdk:': 'sdk'
         },
         { args: more, status: 2 }
@@ -667,7 +691,16 @@ export const hf: Program = async (p) => {
       const id = rest[0]?.includes('/') ? rest[0] : `${opts.org ?? user.username}/${rest[0] ?? ''}`;
       if (!rest[0]) throw new Fatal("Error: Missing argument 'REPO_ID'.", 2, false);
       const type = kindOf(opts.type);
-      const made = hub.createRepo({ id, type, private: !!opts.private });
+      const sdk = SDKS.find((one) => one === opts.sdk);
+      if (type === 'space' && !sdk)
+        throw new Fatal(
+          opts.sdk
+            ? `ValueError: Invalid space_sdk. Please choose one of ['gradio', 'docker', 'static'].`
+            : `ValueError: No space_sdk provided. \`create_repo\` expects space_sdk to be one of ['gradio', 'docker', 'static'] when repo_type is 'space'\``,
+          1,
+          false
+        );
+      const made = hub.createRepo({ id, type, private: !!opts.private, sdk });
       if (!made.ok && !opts.ok) throw new Fatal(made.error, 1, false);
       return p.line(
         `Successfully created ${id} on the Hub.\nYour repo is now available at https://huggingface.co/${webPath(type, id)}`

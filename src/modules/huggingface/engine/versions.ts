@@ -1,10 +1,10 @@
-import { clock, HOUR } from '@/kernel/clock';
+import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { setMeta } from './card';
-import { commit, createRepo } from './repos';
+import { commit, createRepo, deleteRepo, noteInvented } from './repos';
 import { findRepo } from './state';
-import type { Person } from './types';
+import type { Person, RepoRecord } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -66,6 +66,17 @@ export function expectVersions(of: string): void {
     );
 }
 
+/** Only what the Hub itself puts into a new repository: nothing was pushed. */
+const isBare = (repo: RepoRecord | undefined): repo is RepoRecord =>
+  !!repo && repo.by === 'simulated' && repo.files.every(({ path }) => path === '.gitattributes');
+
+/** Whoever finds that their page came out empty pushes once more. */
+export function refillVersions(of: string): void {
+  for (const [by, make] of Object.entries(CONVERTERS))
+    if (isBare(findRepo('model', make(of, of.split('/')[1], 0).repo)))
+      schedule('huggingface.version', { of, by }, { in: 5 * MINUTE, key: `hf.version:${by}:${of}` });
+}
+
 onTask('huggingface.version', async ({ of, by }, task) => {
   const original = findRepo('model', of);
   const params =
@@ -81,8 +92,11 @@ onTask('huggingface.version', async ({ of, by }, task) => {
     at: Math.min(task.at, clock.now()),
     by: { provenance: 'simulated', person }
   });
-  if (!repo.ok) return;
-  await commit(repo.repo.key, {
+  // One that stayed empty is filled now.
+  const bare = findRepo('model', made.repo);
+  const target = repo.ok ? repo.repo : isBare(bare) ? bare : null;
+  if (!target) return;
+  const pushed = await commit(target.key, {
     title: 'Upload folder using huggingface_hub',
     author: person,
     at: task.at,
@@ -94,10 +108,24 @@ onTask('huggingface.version', async ({ of, by }, task) => {
           base_model_relation: 'quantized',
           library_name: made.library,
           pipeline_tag: original.meta.pipeline ?? 'text-generation',
-          ...(original.meta.license && { license: original.meta.license })
+          ...(original.meta.license && { license: original.meta.license }),
+          // Terms of its maker's own have a name and a text, and both go along.
+          ...(original.meta.license === 'other' && {
+            license_name: original.meta.licenseName ?? 'license',
+            license_link:
+              original.meta.licenseLink && /^https?:/.test(original.meta.licenseLink)
+                ? original.meta.licenseLink
+                : `https://huggingface.co/${of}/blob/main/LICENSE`
+          })
         })
       },
       ...made.files.map(([path, size]) => ({ path, size, content: pointer(size) }))
     ]
   });
+  if (!pushed.ok) {
+    console.error(`[huggingface] ${made.repo}: ${pushed.error}`);
+    deleteRepo(target.key);
+    return;
+  }
+  if (original.sizeInvented) noteInvented(target.key);
 });

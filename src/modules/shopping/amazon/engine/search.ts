@@ -201,6 +201,7 @@ async function fetchListings(query: string, key: string, dept?: Department): Pro
   const wanted = clamp(PAGE - local.length, local.length ? 4 : 12, PAGE);
   const answer = await brain.json({
     task: 'amazon.search',
+    uninformed: true,
     lane: 'live',
     system: SYSTEM,
     prompt: `${worldBrief({ only: [], news: 4 })}

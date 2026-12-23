@@ -37,6 +37,8 @@ declare module '@/kernel/scheduler' {
     /** Word got around: somebody with money becomes curious. */
     'people.investorHears': { about: string; count: number; by?: Id };
     'people.closing': { dealId: Id; step: number };
+    /** The money has a condition: they look whether it is met before they send it. */
+    'people.wire': { dealId: Id };
     /** First of the month: investors expect to hear how it goes. */
     'people.investorUpdate': Record<string, never>;
   }
@@ -331,7 +333,7 @@ const STEPS: Record<Deal['kind'], string[]> = {
 };
 export const stepsOf = (deal: Deal): string[] => STEPS[deal.kind];
 
-const editDeal = (id: Id, recipe: (d: Deal) => void): void =>
+export const editDeal = (id: Id, recipe: (d: Deal) => void): void =>
   funding.set((s) => {
     const deal = s.deals.find((d) => d.id === id);
     if (deal) recipe(deal);
@@ -533,6 +535,10 @@ export const startInvestors = (): Unsubscribe[] => [
     if (deal?.status !== 'signed') return;
     const steps = STEPS[deal.kind];
     const last = step >= steps.length - 1;
+    if (last && deal.conditions && !deal.released && brainAvailable('react')) {
+      schedule('people.wire', { dealId }, { at: task.at, key: `wire:${dealId}` });
+      return;
+    }
     if (last && !closeDeal(deal, task.at)) {
       // Nowhere to send it to. They ask once a week until there is an account.
       deliverEmail({

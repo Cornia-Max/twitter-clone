@@ -23,6 +23,8 @@ const KINDS = new Set<string>([
 
 export const placePath = (place: Place): string => `/place?p=${encodeURIComponent(JSON.stringify(place))}`;
 export const goPath = (place: Place): string => `/go?p=${encodeURIComponent(JSON.stringify(place))}`;
+export const tripPath = (place: Place): string =>
+  `/travel/new?p=${encodeURIComponent(JSON.stringify(place))}`;
 
 export function placeIn(params: URLSearchParams): Place | null {
   const packed = params.get('p');

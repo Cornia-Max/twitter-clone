@@ -176,14 +176,23 @@ export function start(model: Answerer, settings: Settings = {}, log?: Listener):
   return one.ready;
 }
 
-function rest(one: Running): void {
-  one.usedAt = performance.now();
+function wait(one: Running): void {
   clearTimeout(one.leaving);
   one.leaving = setTimeout(() => {
-    if (one.stage !== 'ready' || one.open.size) return rest(one);
+    if (one.stage !== 'ready' || one.open.size || staysLoaded(one)) return wait(one);
     end(one, 'stopped');
   }, IDLE_MS);
 }
+function rest(one: Running): void {
+  one.usedAt = performance.now();
+  wait(one);
+}
+
+let wanted: (key: string) => boolean = () => false;
+export const keepLoaded = (check: typeof wanted): void => void (wanted = check);
+/** Only the one that was used last: two for hours are too much for a phone. */
+const staysLoaded = (one: Running): boolean =>
+  wanted(one.key) && ![...running.values()].some(({ usedAt }) => usedAt > one.usedAt);
 
 export function stop(key: string): void {
   const one = running.get(key);

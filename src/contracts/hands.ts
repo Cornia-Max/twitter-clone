@@ -118,6 +118,8 @@ export interface Desk {
   volume: string;
   /** Where they are in their terminal. */
   readonly cwd: string;
+  /** They work in this folder now, below their home. It is made when it is not there. */
+  workIn(folder: string): void;
   /** Runs a command line in their shell, like a person at a terminal. `output` holds both streams, uncut. */
   run(command: string, signal?: AbortSignal): Promise<{ output: string; code: number }>;
   /** Puts a file there, below their home unless the path is absolute. */

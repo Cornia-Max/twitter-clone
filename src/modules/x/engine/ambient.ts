@@ -10,6 +10,7 @@ import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { fameLine, fameOf, famesIn, fameText, fansAmong, pullOf, stanceLine, stanceOf } from '@/world/fame';
 import { headlines } from '@/world/headlines';
+import { controls } from '@/world/holdings';
 import { findOrg, orgActor } from '@/world/orgs';
 import { settings } from '@/world/settings';
 import { talkedOf } from '@/world/story/talk';
@@ -278,7 +279,8 @@ ${official ? `The first post is by @${official}: it ANNOUNCES this, so that whoe
   );
   const wanted: [Id, Wanted][] = [];
   const out: StoredPost[] = [];
-  const sketcher = sketcherOf(list);
+  // Whoever comes with a chart needs no picture drawn: the post would wait for it, and the news come after the talk of it.
+  const sketcher = sketcherOf(list.filter(({ by }) => !options.shows || by !== official));
   let canvas: Id | undefined;
   for (const [i, entry] of list.entries()) {
     const actor = people.get(entry.by);
@@ -389,12 +391,26 @@ export function tell(story: Omit<Story, 'wave' | 'since'>, now = clock.now()): v
   );
 }
 
+/**
+ * How long a story may wait for Claude, and from when on people talk about it. After a skip of weeks nobody starts on old
+ * news, but what the player's own company brings out stands on X from the day on which it came out.
+ */
+export function timeOf(
+  story: Pick<Story, 'announce' | 'wave' | 'since' | 'actorId'>,
+  now: Ms
+): Ms | undefined {
+  const since = story.since ?? now;
+  if (story.announce && story.wave === 0 && story.actorId && controls(story.actorId))
+    return now - since > 21 * DAY ? undefined : since;
+  // Somebody who skips an hour finds what was said in that hour, not everybody starting to talk as they come back.
+  return now - since > 2 * DAY ? undefined : story.wave === 0 ? Math.max(since, now - 6 * HOUR) : now;
+}
+
 async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   const now = clock.now();
-  if (now - (story.since ?? now) > 2 * DAY) return undefined;
+  const from = timeOf(story, now);
+  if (from === undefined) return undefined;
   if (!brainAvailable('react')) return { retryIn: 20 * MINUTE };
-  // Somebody who skips an hour finds what was said in that hour, not everybody starting to talk as they come back.
-  const from = story.wave === 0 ? Math.max(story.since ?? now, now - 6 * HOUR) : now;
   // Whoever announces something does it from their real account, once it is known which one that is.
   const about = story.actorId ? getActor(story.actorId) : undefined;
   if (about?.kind === 'org') await seekAccount(about);

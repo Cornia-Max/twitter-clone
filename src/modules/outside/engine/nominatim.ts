@@ -11,6 +11,8 @@ export interface FoundPlace {
   key: string;
   value: string;
   city: string;
+  /** The map names no town, `city` is only the quarter. */
+  quarter?: true;
   region: string;
   country: string;
   countryCode: string;
@@ -65,6 +67,7 @@ export function placesFromNominatim(raw: unknown): FoundPlace[] {
             key: text(hit.category),
             value: text(hit.type),
             city,
+            ...(!a.city && !a.town && !a.village && !a.municipality && { quarter: true as const }),
             region: text(a.state ?? a.region),
             country: text(a.country),
             countryCode: text(a.country_code).toUpperCase()

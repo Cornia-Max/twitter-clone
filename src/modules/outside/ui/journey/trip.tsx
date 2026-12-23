@@ -32,7 +32,7 @@ import { CABIN } from '../../engine/journey/flights';
 import { hostsIn, officePlace } from '../../engine/journey/hosts';
 import { departure, journeys, nextWay, segmentsOf } from '../../engine/journey/state';
 import { dateTime, spanText, timeOf } from '../../engine/localtime';
-import { currentPlace, outside, sameTown } from '../../engine/state';
+import { currentPlace, outside, sameArea } from '../../engine/state';
 import { isThere, visitOf } from '../../engine/visits';
 import { LINE, Pill, Round, SOFT, SURFACE } from '../kit';
 import { SkipAhead } from '../skip-ahead';
@@ -170,7 +170,7 @@ export function TripPage({
   const allowed = way ? papers(journey, way) : { ok: true };
   const procedure = procedureFor(journey.entry.need, journey.entry.country);
   const visit = visitOf(journey.visitId);
-  const thereNow = !trip && journey.out.status === 'flown' && sameTown(here, journey.to);
+  const thereNow = !trip && journey.out.status === 'flown' && sameArea(here, journey.to);
   const go = ticket ? leaveAt(ticket, here) : 0;
   const hosts = thereNow ? hostsIn(journey.to) : [];
   const total =

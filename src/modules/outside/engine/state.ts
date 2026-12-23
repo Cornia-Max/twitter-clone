@@ -2,10 +2,10 @@ import { clock, DAY } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { createSlice } from '@/kernel/slice';
 import { getPlayer } from '@/world/player';
-import { destination } from './geo';
-import type { Id, Ms } from '@/contracts/common';
+import { destination, metresBetween } from './geo';
+import type { GeoPlace, Id, Ms } from '@/contracts/common';
 import type { Place } from '@/contracts/outside';
-import type { Appointment, Ban, Encounter, Scene, Trip } from './types';
+import type { Appointment, Ban, Encounter, Scene, ScenePerson, Trip } from './types';
 import type { Look } from '../stage/types';
 import type { Spot } from './geo';
 
@@ -17,6 +17,8 @@ export interface PastScene {
   placeName: string;
   summary: string;
   actorIds: Id[];
+  /** Who was there: whoever comes back meets the same people. */
+  cast?: Pick<ScenePerson, 'name' | 'role' | 'look' | 'known' | 'actorId'>[];
 }
 
 export const outside = createSlice(
@@ -95,6 +97,9 @@ export const sameTown = (
   a: { city: string; countryCode: string },
   b: { city: string; countryCode: string }
 ) => a.city === b.city && a.countryCode === b.countryCode;
+
+/** Close enough to be back for dinner: a suburb is no other town. */
+export const sameArea = (a: GeoPlace, b: GeoPlace): boolean => sameTown(a, b) || metresBetween(a, b) < 40_000;
 
 /** The n-th try to find a street 0.6 to 2 km from the centre. */
 export function homeDirection(attempt: number): { bearing: number; metres: number; number: number } {

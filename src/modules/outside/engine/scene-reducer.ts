@@ -73,6 +73,13 @@ function hearNames(people: ScenePerson[], lines: SceneLine[]): void {
   }
 }
 
+/** 'Winsome lifts her tea' under Winsome's name says it twice, and gives away a name nobody has said. */
+function deed(text: string | null, name: string): string | null {
+  const called = [name, name.split(' ')[0]].find((one) => text?.startsWith(`${one} `));
+  const bare = text && called ? text.slice(called.length + 1) : text;
+  return bare && /^\p{Lu}\p{Ll}/u.test(bare) ? bare[0].toLowerCase() + bare.slice(1) : bare;
+}
+
 /** What the player calls them. */
 export const calledOf = ({ known, actorId, name, role }: ScenePerson): string =>
   (known ?? !!actorId) ? name : role;
@@ -113,7 +120,7 @@ export function open(scene: Scene, answer: Opening, expected: Record<string, Sce
           person?.id ?? 'world',
           person?.name ?? '',
           person ? beat.say : null,
-          beat.do ?? (person ? null : beat.say)
+          person ? deed(beat.do, person.name) : (beat.do ?? beat.say)
         )
       ];
     })
@@ -153,7 +160,7 @@ export function play(scene: Scene, answer: Turn, now: Ms, spots: Set<string>): P
       if (!person) return [];
       person.gesture = beat.gesture;
       if (beat.spot && spots.has(beat.spot)) person.spotId = beat.spot;
-      return [line(now + i, person.id, person.name, beat.say, beat.do)];
+      return [line(now + i, person.id, person.name, beat.say, deed(beat.do, person.name))];
     })
   );
   for (const [i, who] of answer.enters.slice(0, 2).entries()) {

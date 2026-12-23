@@ -49,7 +49,7 @@ async function toPlace(found: FoundPlace, near: GeoPlace): Promise<Place> {
     address: found.address || undefined,
     lat: found.lat,
     lon: found.lon,
-    city: found.city || near.city,
+    city: found.city && !(found.quarter && metresBetween(found, near) < 40_000) ? found.city : near.city,
     region: found.region || near.region,
     country: found.country || near.country,
     countryCode: found.countryCode || near.countryCode,

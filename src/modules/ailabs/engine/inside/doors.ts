@@ -54,18 +54,14 @@ export function startDoors(): void {
         first: productOfLab(id) ? 'Order something new and see it arrive' : 'Ask what they are building',
         open: () => openApp('lab', `/${id}/team`)
       },
-      ...(productOfLab(id)
-        ? [
-            {
-              id: 'messages',
-              label: 'What people write to it',
-              icon: MessagesSquare,
-              group: 'Product' as const,
-              first: 'Read whole chats, answer, hand on',
-              open: () => openApp('lab', `/${id}/messages`)
-            }
-          ]
-        : []),
+      {
+        id: 'messages',
+        label: 'What people write to it',
+        icon: MessagesSquare,
+        group: 'Product',
+        first: 'Read whole chats, answer, hand on',
+        open: () => openApp('lab', `/${id}/messages`)
+      },
       {
         id: 'lineup',
         label: 'Line-up',

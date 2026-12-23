@@ -18,8 +18,12 @@ export function feederAt(place: GeoPlace, street: string, utility: { id: string;
   const kv = KV[place.countryCode.toUpperCase()] ?? 11;
   const limitKw = Math.round((kv * 1.73 * r.pick([300, 400, 400, 560]) * 0.95) / 50) * 50;
   const number = r.int(2, 14);
+  // '2nd Street' stays whole: '2nd' alone is no name.
   const area =
-    street.replace(/\b(street|road|avenue|boulevard|lane|drive|st|rd|ave)\b\.?/gi, '').trim() || place.city;
+    (/^\d/.test(street)
+      ? street
+      : street.replace(/\b(street|road|avenue|boulevard|lane|drive|st|rd|ave)\b\.?/gi, '')
+    ).trim() || place.city;
   return {
     id: `feeder:${cell}`,
     name: `${area} ${number}`,

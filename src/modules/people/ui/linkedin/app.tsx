@@ -17,7 +17,7 @@ import { plural } from '@/ui/format';
 import { signOut, useAccount } from '@/world/accounts';
 import { useCompany } from '@/world/company';
 import { unreadIn } from '../../engine/threads';
-import { completeProfile } from '../../engine/network';
+import { completeProfile, profileViews } from '../../engine/network';
 import { linkedin, ME, threads, useMe } from '../../engine/state';
 import { Auth, SERVICE } from './auth';
 import { CompanyScreen, CompanySetup } from './company';
@@ -399,11 +399,8 @@ const Grid = (): React.JSX.Element => (
 function Drawer({ open, onClose }: { open: boolean; onClose: () => void }): React.JSX.Element {
   const { navigate } = useNav();
   const me = useWho(ME);
-  const { page, premium, viewers } = linkedin.use((s) => ({
-    page: s.page,
-    premium: s.premium,
-    viewers: s.me?.viewers.length ?? 0
-  }));
+  const { page, premium } = linkedin.use((s) => ({ page: s.page, premium: s.premium }));
+  const { named, hidden } = profileViews(linkedin.use((s) => s.me));
   const dark = linkedin.use((s) => s.settings.theme);
   const device = os.use((s) => s.theme);
   const company = useCompany();
@@ -436,7 +433,7 @@ function Drawer({ open, onClose }: { open: boolean; onClose: () => void }): Reac
           className='mt-3 block text-[14px] font-semibold'
           onClick={go('/me/profile-views')}
         >
-          <span className='text-(--li-blue)'>{plural(viewers, 'profile viewer')}</span>
+          <span className='text-(--li-blue)'>{plural(named.length + hidden, 'profile viewer')}</span>
         </button>
       </div>
       <nav className='flex-1 p-2'>

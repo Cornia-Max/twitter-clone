@@ -14,12 +14,12 @@ import { findOrg, orgActor, ORGS } from '@/world/orgs';
 import { chairOf } from '../inside/lab';
 import { tellReady } from '../inside/launch';
 import { indexOf, scoreOn, shifted } from './capability';
-import { resultsChart } from './chart';
+import { launchChart } from './chart';
 import { labEntry, LABS } from './labs';
 import { nameKey, slugOf } from './names';
 import { frontierPace, FURTHEST, lineUp, nextCandidate } from './pipeline';
 import { dollars } from './price';
-import { compared, comparedWith, readRows, rowsCredit } from './rows';
+import { readRows } from './rows';
 import { allModels, inWords, liveModels, modelById, race } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Capability, Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -178,16 +178,7 @@ export function release(model: LabModel, facts: string, at: Ms = clock.now()): L
   const importance = importanceOf(model, liveModels());
   bus.emit('race.release', model);
   const org = orgOfLab(model.labId);
-  const beside = comparedWith(model);
-  const media = model.results?.length
-    ? [
-        resultsChart({
-          models: [compared(model), ...beside],
-          brand: entry?.brand ?? '',
-          credit: rowsCredit()
-        })
-      ]
-    : undefined;
+  const chart = launchChart(model);
   publishHeadline({
     title: `${entry?.name ?? 'A lab'} releases ${model.name}`,
     facts,
@@ -195,7 +186,7 @@ export function release(model: LabModel, facts: string, at: Ms = clock.now()): L
     about: 'rival',
     actorId: org?.id,
     importance,
-    media,
+    media: chart && [chart],
     at,
     tags: ['ai', 'model', model.labId]
   });

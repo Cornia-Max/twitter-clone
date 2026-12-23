@@ -346,6 +346,18 @@ export function decideLeave(id: Id, leaveId: Id, approve: boolean): void {
   );
   if (approve) planLeave(id, entry);
 }
+/** The first day of it is here and nobody said yes or no. */
+function leaveUnanswered(e: Employee, leaveId: Id): void {
+  const entry = fileOf(e.id)?.timeOff.find((t) => t.id === leaveId);
+  if (!entry) return;
+  editFile(e.id, (f) => void (f.timeOff.find((t) => t.id === leaveId)!.status = 'denied'));
+  shock(e.id, -0.18, 18, 'the request for time off was never answered');
+  noteAbout(
+    e.actorId,
+    `${playerName()} never answered when I asked for time off from ${entry.from} to ${entry.to}.`,
+    -8
+  );
+}
 function planLeave(id: Id, entry: TimeOff): void {
   const from = parseDay(entry.from);
   if (from && momentOf(from, OPENS) <= clock.now()) beginLeave(id, entry, clock.now());
@@ -486,6 +498,8 @@ function morning(day: string, at: Ms): void {
     const file = fileOf(e.id) ?? openFile(e);
     const morale = refreshMood(e.id, at, months);
     const r = rng(`${e.id}:${day}`);
+    for (const { id } of file.timeOff.filter((t) => t.status === 'requested' && t.from <= day))
+      leaveUnanswered(e, id);
     const due = file.timeOff.find((t) => t.status === 'approved' && t.from <= day && t.to >= day);
     if (due && e.status === 'active') beginLeave(e.id, due, at);
     else if (e.status === 'active' && r.chance(0.013 + (morale < 0.35 ? 0.02 : 0)))

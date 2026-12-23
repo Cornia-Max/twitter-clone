@@ -42,6 +42,22 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'messages-for-every-lab',
+    at: '2026-12-23T05:05Z',
+    title: 'Every lab has its messages',
+    text: 'Run DeepSeek, Mistral or a small lab and read what people write to its models. Say open weights in your own words and the plan has them. And a new model keeps its changes while the team still talks about it.',
+    app: 'company',
+    open: { label: 'Open Company', app: 'company', path: '/' }
+  },
+  {
+    id: 'people-know-the-boss',
+    at: '2026-12-23T04:55Z',
+    title: 'Run a big company and people follow you',
+    text: 'Take over a company everybody knows, and thousands follow you on X and LinkedIn for it. What you post there under your own name reaches its followers too. Lose the job and some of them leave.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/' }
+  },
+  {
     id: 'faces-of-their-own',
     at: '2026-12-23T04:20Z',
     title: 'Everybody has their own face',

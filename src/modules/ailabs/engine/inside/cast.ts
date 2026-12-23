@@ -77,9 +77,14 @@ export function candidatesOf(labId: Id): Candidate[] {
 
 /**
  * What the lab turns to after all that: the same calendar of the race, read further on. For plans of the head that find
- * nothing free. `not`: seeds that are spoken for.
+ * nothing free. `not`: seeds that are spoken for. `far`: how far one is from the class of what was asked for; from 1 on
+ * it is another class, and only taken when there is nothing else.
  */
-export function laterFor(labId: Id, not: string[] = []): Candidate | undefined {
+export function laterFor(
+  labId: Id,
+  not: string[] = [],
+  far: (candidate: Candidate) => number = () => 0
+): Candidate | undefined {
   const { startedAt, attempts } = race.get();
   const models = allModels();
   if (!startedAt || !models.some((model) => model.labId === labId)) return undefined;
@@ -88,15 +93,18 @@ export function laterFor(labId: Id, not: string[] = []): Candidate | undefined {
     ...Object.values(inside.get().models).map(({ candidate }) => candidate.seed)
   ]);
   const waiting = nextUp(labId);
-  if (waiting && !taken.has(waiting.seed)) return waiting;
+  if (waiting && !taken.has(waiting.seed) && far(waiting) < 1) return waiting;
   const about = { from: clock.now(), pace: frontierPace(models, clock.now()) };
   const attempt = (attempts[labId] ?? 0) + 50;
-  const next: Candidate[] = [];
-  for (let step = 1; step < 40 && next.length < 4; step++) {
+  const next: Candidate[] = waiting && !taken.has(waiting.seed) ? [waiting] : [];
+  for (let step = 1; step < 40 && next.filter((one) => far(one) < 1).length < 4; step++) {
     const one = nextCandidate(labId, models, { ...about, attempt: attempt + step });
     if (one && !taken.has(one.seed)) next.push(one);
   }
-  return next.sort((a, b) => a.readyAt - b.readyAt)[0];
+  const right = next.filter((one) => far(one) < 1);
+  return right.length
+    ? right.sort((a, b) => a.readyAt - b.readyAt)[0]
+    : next.sort((a, b) => far(a) - far(b) || a.readyAt - b.readyAt)[0];
 }
 
 export function needsCast(labId: Id): boolean {

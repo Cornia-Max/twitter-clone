@@ -267,8 +267,16 @@ export const startGiving = (): Unsubscribe[] => [
     if (!first) return;
     const own = myCampaign(first.campaignId);
     const cause = causes.get().byId[first.campaignId];
-    const txn = money.get().txns.find(({ ref, status }) => ref === subscription.ref && status === 'posted');
-    if (!txn || gifts.some(({ txnId }) => txnId === txn.id)) return;
+    // Money by card is pending for some days.
+    const txn = money
+      .get()
+      .txns.find(
+        ({ id, ref, status }) =>
+          ref === subscription.ref &&
+          (status === 'posted' || status === 'pending') &&
+          !gifts.some(({ txnId }) => txnId === id)
+      );
+    if (!txn) return;
     // Nobody is there to receive it any more.
     if (own ? !takesDonations(own) : !cause || gone(cause)) {
       refund(txn.id);

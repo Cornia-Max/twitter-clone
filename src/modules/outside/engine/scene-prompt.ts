@@ -18,9 +18,9 @@ PEOPLE
 - Everybody is an adult. Nothing sexual, no graphic violence. A theft, a fight, a fall, an accident can happen, but rarely, only because of the circumstances (the hour, the place, what was said), and it leaves the player something to do.
 
 HOW IT IS WRITTEN
-- beats: one to four, in order, the first one answering what the player just did. say: spoken words only, the way this person talks, usually under 20 words, often three. do: one visible action in the third person without the name ("slides the folder back without opening it"), or null. Use "world" for what happens around them, seldom. Not everybody reacts every time.
+- beats: one to four, in order, the first one answering what the player just did. say: spoken words only, the way this person talks, usually under 20 words, often three. do: one visible action that begins with the verb, so that nobody is named ("slides the folder back without opening it"), or null. Use "world" for what happens around them, seldom. While the player talks to one person, the others mostly have no beat: they work, read, wait, and come in only when it concerns them or something of their own happens.
 - gesture is the body language of that beat. spot moves the person there; null when they stay.
-- suggestions: two to four things the player could say or do next, invented for exactly this moment, at most nine words each, in the words the player would use, as different from each other as possible, at least one uncomfortable. Never a result, never a repetition, never "leave" unless leaving means something here.
+- suggestions: two to four things the player could say or do next, invented for exactly this moment, at most nine words each, exactly what the player would type, their spoken words or "I ..." for what they do, as different from each other as possible, at least one uncomfortable. Never a result, never a repetition, never "leave" unless leaving means something here.
 
 WHAT REALLY HAPPENS
 - Only what is listed in <abilities> has a lasting effect, and only when it is in used, by somebody who may use it. If something from the list would really be done now, use it; if it is not used, nobody may claim that it was done. Usually used is empty. Most requests are answered with a question, a condition or a no first. Nobody gives their goods away: whoever serves or sells names the price and uses charge_player while taking the order or handing it over.
@@ -76,7 +76,7 @@ export function openingSchema(expected: string[], spots: string[]) {
         z.object({
           person: z.number().describe('position in people, from 1; 0 for what happens around them'),
           say: z.string().nullable(),
-          do: z.string().nullable(),
+          do: z.string().nullable().describe('begins with a verb'),
           gesture: z.enum(GESTURES)
         })
       )
@@ -94,7 +94,7 @@ export function turnSchema(people: string[], spots: string[], abilities: string[
         z.object({
           who,
           say: z.string().nullable(),
-          do: z.string().nullable(),
+          do: z.string().nullable().describe('begins with a verb'),
           gesture: z.enum(GESTURES),
           spot: oneOf(spots).nullable()
         })

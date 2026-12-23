@@ -5,8 +5,9 @@ import { actorCard, getActor, rememberActor } from '@/world/actors';
 import { deliverEmail, sendEmail } from '@/world/comms';
 import { record } from '@/world/journal';
 import { FIRST_NAMES, LAST_NAMES } from '@/world/names';
+import { faces } from '@/world/faces';
 import { localName } from '@/world/local-names';
-import { persona, personaAvatar } from '@/world/personas';
+import { persona } from '@/world/personas';
 import { playerName, simulatedPhoneNumber } from '@/world/player';
 import type { Actor } from '@/contracts/actors';
 import type { GeoPlace, Id, Ms } from '@/contracts/common';
@@ -26,7 +27,7 @@ export function inFull(seed: string, { countryCode }: Pick<GeoPlace, 'countryCod
     return {
       ...one,
       name: known.name,
-      avatarUrl: personaAvatar(seed, known.presents === 'feminine' ? 'woman' : 'man')
+      avatarUrl: faces().any(one.id, known.presents === 'feminine' ? 'woman' : 'man', one.age)
     };
   const [first = '', ...rest] = one.name.split(/\s+/);
   const r = rng(`name:${seed}`);

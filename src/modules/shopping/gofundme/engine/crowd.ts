@@ -7,6 +7,7 @@ import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { actors, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { standMark } from '@/world/fans/mark';
 import { castPeople } from '@/world/casting';
 import { deliverEmail } from '@/world/comms';
 import { record } from '@/world/journal';
@@ -35,7 +36,7 @@ const SYSTEM = `You decide what ordinary people do when a fundraiser on GoFundMe
 Most people who see such a page close it again within seconds: out of ten who opened it, seven to nine do nothing at all, also when it is a good cause. Somebody gives when they know the organiser, when the story touches something in their own life, or when the need is concrete, believable and urgent. They then give what fits their own wallet: mostly 5 to 50 dollars, seldom 100, very seldom more.
 Read the page the way a careful stranger would. Look for what the money is for exactly, whether the goal fits it, whether the person could pay it themselves, whether there is proof, news, thanks, and whether the story contradicts what is publicly known about the organiser. Someone who is known to be rich, or to run a funded company, and asks strangers for money gets contempt, jokes and reports, not donations. So does begging for toys, get-rich plans and vague dreams, though honest small wishes told with humour can find a few friends. A fundraiser whose money was taken out while nothing was heard of it since makes donors suspicious.
 does: "scrolls" for nothing; "donates" with dollars and mostly without words; "shares" when they would really post it to their own followers, in their words; "mocks" when they would publicly make fun of it or call it out, in their words; "reports" when they honestly believe it is a fraud or against the rules, with the reason as words; "asks" when something about it nags them enough to write to the organiser before they decide, or when they gave and want to know what became of their money: words are then their message to the organiser, one to four sentences, friendly, curt or distrustful as they are.
-words are written exactly the way this person writes online: length, spelling, language, mood. No slogans, no thanking the organiser for sharing. null when they say nothing.
+words are written exactly the way this person writes online: length, spelling, language, mood. No slogans, no thanking the organiser for sharing. They have read what stands there already and do not say it again. null when they say nothing.
 anonymous: true for the few who do not want their name on the page.
 feels: how this changes what they think of the organiser, -20 to 20, mostly 0.
 verdict is the average impression of everybody who opened the page, from 0 to 1: trust in the organiser and the story, need (how badly the money is needed, and that others have to give it), realism of the goal and plan, appeal (whether it moves people or is fun), suspicion that something is wrong. Use the whole scale; an average page of an unknown person has trust 0.4, need 0.4, realism 0.5, appeal 0.3, suspicion 0.15. why comes first: under 30 words, the reason most of them had.
@@ -130,10 +131,18 @@ const card = (actor: Actor): string =>
       `Knows the organiser (closeness ${Math.round(actor.relation.familiarity)}/100, liking ${Math.round(actor.relation.sentiment)}): ${actor.relation.notes
         .slice(-3)
         .map(({ text }) => oneLine(text))
-        .join('; ')}`
+        .join('; ')}`,
+    standMark(actor)
   ]
     .filter(Boolean)
     .join(' ');
+
+const bare = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 24);
+const alike = (a: string | undefined, b: string): boolean => !!a && bare(a) === bare(b);
 
 interface Seen {
   verdict: Verdict;
@@ -163,10 +172,11 @@ async function ask(campaign: MyCampaign, visitors: number, from: Ms, at: Ms): Pr
   const refs = asked.map((_, i) => `p${i + 1}`);
   const { verdict, people } = await brain.json({
     task: 'gofundme.crowd',
+    uninformed: !/\b(AI|GPUs?|models?|LLMs?)\b/i.test(`${campaign.title} ${campaign.story}`),
     lane: 'react',
     system: SYSTEM,
     prompt: [
-      worldBrief({ news: 4 }),
+      worldBrief({ news: 4, at }),
       describe(campaign, at),
       `<people>\n${asked.map((actor, i) => `${refs[i]}: ${card(actor)}`).join('\n')}\n</people>`
     ].join('\n'),
@@ -195,7 +205,9 @@ async function ask(campaign: MyCampaign, visitors: number, from: Ms, at: Ms): Pr
     const actor = asked[refs.indexOf(ref)];
     if (!actor || done.has(ref)) continue;
     done.add(ref);
-    const said = words?.trim().slice(0, 500) || undefined;
+    const written = words?.trim().slice(0, 500);
+    const said =
+      written && !campaign.donations.some(({ comment }) => alike(comment, written)) ? written : undefined;
     if (does === 'scrolls') continue;
     rememberActor(actor);
     const feeling = clamp(feels, -20, 20);
@@ -281,7 +293,7 @@ export async function playWave(id: Id, at: Ms): Promise<void> {
     }
   }
   change(id, (c) => {
-    c.visits += visitors;
+    c.visits += Math.max(visitors, seen?.asked.length ?? 0);
     c.seenUntil = at;
     c.wave++;
     c.posts = { ...c.posts, ...social.posts };

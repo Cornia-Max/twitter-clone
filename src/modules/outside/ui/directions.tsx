@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import cn from 'clsx';
 import { Bus, CarTaxiFront, Hourglass, Plane, TrainFront } from 'lucide-react';
-import { MINUTE, useNow } from '@/kernel/clock';
+import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
 import { PayWith } from '@/ui/pay-with';
 import { Spinner } from '@/ui/spinner';
 import { usd } from '@/world/money';
 import { pathLength } from '../engine/geo';
+import { borderTo } from '../engine/journey';
 import { spanText, timeOf } from '../engine/localtime';
 import { currentPlace, homePlace } from '../engine/state';
 import { bestOption } from '../engine/travel';
@@ -147,7 +148,8 @@ export function Directions({
   onClose,
   onRoute,
   onHeight,
-  onLeft
+  onLeft,
+  onPlan
 }: {
   to: Place;
   wide: boolean;
@@ -155,13 +157,16 @@ export function Directions({
   onRoute: (routes: MapRoute[]) => void;
   onHeight: (px: number) => void;
   onLeft: () => void;
+  onPlan: () => void;
 }): React.JSX.Element {
   const [options, setOptions] = useState<TravelOption[] | null>(null);
   const [mode, setMode] = useState<Mode | null>(null);
   const [source, setSource] = useState<PaySource | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const now = useNow(MINUTE / 2);
   const from = currentPlace();
+  const crossing = !!to.countryCode && !!from.countryCode && to.countryCode !== from.countryCode;
   const minute = Math.floor(now / (5 * MINUTE));
 
   useEffect(() => {
@@ -176,6 +181,12 @@ export function Directions({
     return () => void (gone = true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [to.id, from.id, minute]);
+  useEffect(() => {
+    if (!crossing) return;
+    let gone = false;
+    void borderTo(to.countryCode, clock.now()).then(({ why }) => gone || setRefused(why ?? null));
+    return () => void (gone = true);
+  }, [crossing, to.countryCode]);
   const option = options?.find((one) => one.mode === mode);
   const routes = useMemo(() => (option ? routesOfLegs(option.legs) : []), [option]);
   useEffect(() => {
@@ -215,7 +226,8 @@ export function Directions({
                 {problem}
               </p>
             )}
-            {option.fareCents > 0 && (
+            {crossing && refused && <p className='text-[14px]'>{refused}</p>}
+            {option.fareCents > 0 && !(crossing && refused) && (
               <PayWith
                 variant='select'
                 autoSelect
@@ -227,18 +239,24 @@ export function Directions({
                 label='Pay the fare with'
               />
             )}
-            <Pill
-              tone='primary'
-              className='h-12 w-full text-[15px]'
-              onClick={leave}
-              disabled={option.fareCents > 0 && !source}
-            >
-              {option.fareCents > 0
-                ? `Pay ${usd(option.fareCents)} and go`
-                : mode === 'run'
-                  ? 'Start running'
-                  : 'Start walking'}
-            </Pill>
+            {crossing && refused ? (
+              <Pill tone='primary' className='h-12 w-full text-[15px]' onClick={onPlan}>
+                Plan this trip
+              </Pill>
+            ) : (
+              <Pill
+                tone='primary'
+                className='h-12 w-full text-[15px]'
+                onClick={leave}
+                disabled={option.fareCents > 0 && !source}
+              >
+                {option.fareCents > 0
+                  ? `Pay ${usd(option.fareCents)} and go`
+                  : mode === 'run'
+                    ? 'Start running'
+                    : 'Start walking'}
+              </Pill>
+            )}
           </div>
         )
       }

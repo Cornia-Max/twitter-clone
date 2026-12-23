@@ -344,6 +344,12 @@ export const ROUTES: Record<string, Route> = {
     key: (q) => (/^[a-zA-Z]\w*(\.\w+){1,8}$/.test(q.id ?? '') ? { id: q.id } : null),
     run: async (q) => (await import('./listings')).playApp(q.id)
   },
+  'play/find': {
+    ttl: 7 * DAY,
+    swr: 30 * DAY,
+    key: (q) => (q.q?.trim() ? { q: q.q.trim().toLowerCase().slice(0, 80) } : null),
+    run: async (q) => (await import('./listings')).playFind(q.q)
+  },
   'youtube/video': {
     ttl: 3 * HOUR,
     swr: 7 * DAY,

@@ -514,7 +514,7 @@ export function boost(
     collectVotes(p, wave);
     p.promoted = true;
   });
-  addFollowers(post.authorId, follows, wave.at, wave.tau, postId);
+  addFollowers(post.authorId, follows, wave.at, wave.tau, { postId });
   return { ok: true };
 }
 

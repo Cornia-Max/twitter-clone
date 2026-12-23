@@ -100,6 +100,7 @@ const person = (ref: string, n: number) => ({
   voice: 'dry'
 });
 let verdict: object = {};
+let wire: object = {};
 let planned: object = { decision: 'start', hours: 6, clarity: 0.9, question: '' };
 
 function reply({ task, prompt }: Ask): unknown {
@@ -136,6 +137,8 @@ function reply({ task, prompt }: Ask): unknown {
       };
     case 'people.verdict':
       return verdict;
+    case 'people.wire':
+      return wire;
     default:
       return task.startsWith('people.work')
         ? { report: 'Done, see the file.', files: [], posts: [] }
@@ -201,6 +204,7 @@ const TASKS = [
   'people.finish',
   'people.closing',
   'people.verdict',
+  'people.wire',
   'people.investorUpdate',
   'people.backFromLeave',
   'agreements.due',
@@ -531,6 +535,19 @@ describe('investors', () => {
       }
     ]);
     expect(threads.get().byId[seed].messages.at(-1)?.text).toContain('In for 150');
+
+    // The money waits for the condition, and comes when they are content.
+    const { id, agreementId } = funding.get().deals[0];
+    const deal = () => funding.get().deals.find((d) => d.id === id)!;
+    wire = { because: 'the March numbers are missing', decision: 'hold', message: 'Where are the numbers?' };
+    signAgreement(agreementId, 'Alex Rivera');
+    await pass(9 * DAY);
+    expect(deal()).toMatchObject({ status: 'signed', held: { because: 'the March numbers are missing' } });
+    expect(threads.get().byId[seed].messages.at(-1)?.text).toContain('Where are the numbers');
+    wire = { because: 'the numbers are there', decision: 'send', message: null };
+    send(seed, 'Here they are.', { quiet: true });
+    await pass(2 * DAY);
+    expect(deal().status).toBe('closed');
 
     verdict = {
       because: 'Too small for a fund.',

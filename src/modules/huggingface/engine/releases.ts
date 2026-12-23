@@ -8,8 +8,9 @@ import { findOrg, orgActor } from '@/world/orgs';
 import { compact } from '@/ui/format';
 import { setMeta } from './card';
 import { namespaceOf } from './me';
-import { commit, createRepo, setGated } from './repos';
-import { expectVersions } from './versions';
+import { commit, createRepo, noteInvented, setGated } from './repos';
+import { findRepo } from './state';
+import { expectVersions, refillVersions } from './versions';
 import type { LabModel, OpenLicense } from '@/contracts/race';
 import type { Person } from './types';
 
@@ -43,21 +44,46 @@ const TERMS: Record<OpenLicense, { license: string; named?: string; words: strin
   }
 };
 
+/** Stands in the card itself, so that everybody who reads or copies it knows. */
+const madeUp = (lab: string, params = 0): string =>
+  `\n## Size\n\n${lab} has never said how large the real model is. The ${compact(params)} parameters and the file sizes here were made up for this simulation.\n`;
+
+const addressOf = (namespace: string, name: string): string =>
+  `${namespace}/${name
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')}`;
+const orgOfLab = (labId: string): ReturnType<typeof findOrg> => {
+  const lab = tryService('race')
+    ?.labs()
+    .find(({ id }) => id === labId);
+  return lab && (findOrg(lab.name) ?? findOrg(lab.xHandle ?? '') ?? findOrg(lab.chatHost ?? ''));
+};
+
+/** Models that were given away before a made-up size was marked as one, and versions of them that came out empty. */
+function mend(): void {
+  for (const model of tryService('race')?.models() ?? []) {
+    if (!model.openWeights || !model.license) continue;
+    const namespace = namespaceOf(orgOfLab(model.labId)?.domain ?? '');
+    const repo = namespace && findRepo('model', addressOf(namespace, model.name));
+    if (!repo || repo.by !== 'simulated') continue;
+    if (model.sizeInvented && !repo.sizeInvented) noteInvented(repo.key);
+    refillVersions(repo.id);
+  }
+}
+
 onTask('huggingface.release', async ({ model, gated, text }, task) => {
   const lab = tryService('race')
     ?.labs()
     .find(({ id }) => id === model.labId);
-  const org = lab && (findOrg(lab.name) ?? findOrg(lab.xHandle ?? '') ?? findOrg(lab.chatHost ?? ''));
+  const org = orgOfLab(model.labId);
   const namespace = org && namespaceOf(org.domain);
   if (!lab || !org || !namespace) return;
   const weights = model.params ? Math.round(model.params * 2) : 0;
   const terms = model.license && TERMS[model.license];
   const conditions = [terms?.words, text].filter(Boolean).join('\n\n');
-  const facts = `Lab: ${lab.name}. Model: ${model.name}.${terms ? ` Until now it ran only with ${lab.name}; today its weights were given away for good, ${gated ? 'to everybody who leaves a name and an address, ' : ''}on these terms: ${conditions}` : ''} Context length: ${compact(model.contextLength)} tokens.${model.params ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}`;
-  const id = `${namespace}/${model.name
-    .replace(/[^\w.-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-+|-+$/g, '')}`;
+  const facts = `Lab: ${lab.name}. Model: ${model.name}.${terms ? ` Until now it ran only with ${lab.name}; today its weights were given away for good, ${gated ? 'to everybody who leaves a name and an address, ' : ''}on these terms: ${conditions}` : ''} Context length: ${compact(model.contextLength)} tokens.${model.params && !model.sizeInvented ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}${model.sizeInvented ? ` How large it is was never published: do not name a number of parameters.` : ''}`;
+  const id = addressOf(namespace, model.name);
   let body = `# ${model.name}\n\n${model.blurb}\n`;
   // Somebody has just given the order and looks for the page.
   const lane = terms ? 'react' : 'ambient';
@@ -95,7 +121,7 @@ onTask('huggingface.release', async ({ model, gated, text }, task) => {
     add: [
       {
         path: 'README.md',
-        content: setMeta(`\n${body.trim()}\n`, {
+        content: setMeta(`\n${body.trim()}\n${model.sizeInvented ? madeUp(lab.name, model.params) : ''}`, {
           library_name: 'transformers',
           pipeline_tag: 'text-generation',
           license: terms?.license ?? 'other',
@@ -138,11 +164,13 @@ onTask('huggingface.release', async ({ model, gated, text }, task) => {
         : [])
     ]
   });
+  if (model.sizeInvented) noteInvented(made.repo.key);
   if (gated) setGated(made.repo.key, 'auto');
   if (weights) expectVersions(id);
 });
 
 export const startReleases = (): (() => void)[] => [
+  bus.on('world.booted', mend),
   bus.on('race.opened', ({ model, gated, text }) =>
     schedule('huggingface.release', { model, gated, text }, { in: 20_000, key: `hf.release:${model.id}` })
   ),

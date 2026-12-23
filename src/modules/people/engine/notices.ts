@@ -13,11 +13,14 @@ export function notice(
   const { push, title, at = clock.now(), ...rest } = input;
   if (!linkedin.get().me) return;
   linkedin.set((s) => {
+    // Who presses a button under one post is told in one line that goes on counting.
     const same = s.notices.find(
       (n) =>
-        n.kind === rest.kind && n.path === rest.path && n.actorId === rest.actorId && n.text === rest.text
+        n.kind === rest.kind &&
+        n.path === rest.path &&
+        (rest.kind === 'reaction' || (n.actorId === rest.actorId && n.text === rest.text))
     );
-    if (same) Object.assign(same, { at, read: false });
+    if (same) Object.assign(same, { ...rest, at, read: false });
     else s.notices.push({ ...rest, id: newId('lin'), at, read: false });
   });
   if (!push || !isInstalled('linkedin')) return;

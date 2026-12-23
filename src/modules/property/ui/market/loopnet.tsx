@@ -108,7 +108,7 @@ export default function LoopNet({ path, navigate, back }: SurfaceProps): React.J
           className='flex shrink-0 items-center gap-2 py-2 text-[#555] hover:text-black'
         >
           <SlidersHorizontal size={18} className='rotate-90' strokeWidth={1.8} />
-          <span className='hidden @2xl:inline'>
+          <span className='sr-only @2xl:not-sr-only'>
             Filter{filtersSet(query) ? ` (${filtersSet(query)})` : ''}
           </span>
         </button>

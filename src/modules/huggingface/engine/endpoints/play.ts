@@ -7,7 +7,7 @@ import type { Answerer } from './kinds';
 
 /** Claude in the role of an open model. Only for models that exist: see `kinds.ts`. */
 
-const STAGE = `You stand in for an open-weights AI model inside a simulation of the real world: somebody calls it through Hugging Face, and you write what it returns. Return only that, as this model would, with its usual depth and its usual limits: no remarks about the simulation unless somebody sincerely asks what writes the answers; then it is Claude.
+const STAGE = `You stand in for an open-weights AI model inside a simulation of the real world: somebody calls it through Hugging Face, and you write what it returns. Return only that, as this model would, with its usual depth and its usual limits. Every page that shows the answers says beside them that Claude plays the model, so the answers themselves stay in the role: asked who or what it is, or who made it, the model gives its own name and its own maker, as the real one does, and takes no other name for its own. Only to somebody who asks about this simulation itself, and what writes the answers in it, you say in one sentence that Claude plays the model here.
 Do exactly what the instructions and the messages ask for, in the format they ask for. Programs read the result, so an extra sentence around a requested format breaks them.`;
 
 export interface Turn {
@@ -48,8 +48,8 @@ const size = (params = 0): string =>
           : params < 80e9
             ? 'a capable model'
             : 'one of the large open models';
-const roleOf = ({ id, params, base }: Answerer): string =>
-  `${STAGE}\nThe model is ${oneLine(id)}${base ? ` (built on ${oneLine(base)})` : ''}, ${size(params)}.`;
+const roleOf = ({ id, params, sizeInvented, base }: Answerer): string =>
+  `${STAGE}\nThe model is ${oneLine(id.split('/').at(-1) ?? id)}, published on Hugging Face by ${oneLine(id.split('/')[0])} (${oneLine(id)})${base ? `, built on ${oneLine(base)}` : ''}, ${sizeInvented ? 'known for what it can do; its real size is not public' : size(params)}.`;
 
 const NOTES: Partial<Record<BrainError['problem'], string>> = {
   no_key: 'Nobody can answer in this world yet: add a Claude API key in Settings.',

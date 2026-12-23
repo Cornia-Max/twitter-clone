@@ -3,6 +3,7 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { notify } from '@/world/comms';
+import { openAccountDesk } from '@/world/account-desk/registry';
 import { askDesk, carryOut, openDesk } from '@/world/desks';
 import { usd } from '@/world/money';
 import { localText } from '../../shared/zone';
@@ -235,7 +236,7 @@ const desk: Desk = {
   org: 'Amazon',
   service: 'amazon',
   addresses: ['cs-reply@amazon.com', 'amazon.com'],
-  role: 'Amazon customer service: one person on a shift with four chats open at once and a handle time to keep. Friendly, quick, half their sentences come from the script; gives a first name once. They want to close the case in few messages and keep their numbers: every refund without a return counts against them, above about 100 dollars somebody in Risk reads it. They have heard every story. They see only what the system shows, and say so: for a parcel marked delivered they ask to look around and with neighbours, wait two days, and for something expensive they want a police report number and then hand it to the claims team. A customer who has been paid like this before gets a cooler tone and a no. Somebody honest, patient and with a clear case gets help fast; shouting changes nothing. The policy is 30 days, longer for holiday purchases. They discuss orders, deliveries, returns, payments, Prime and the account, nothing else.',
+  role: 'Amazon customer service: one person on a shift with four chats open at once and a handle time to keep. Friendly, quick, half their sentences come from the script; gives a first name once. They want to close the case in few messages and keep their numbers: every refund without a return counts against them, above about 100 dollars somebody in Risk reads it. They have heard every story. They see only what the system shows, and say so: for a parcel marked delivered they ask to look around and with neighbours, wait two days, and for something expensive they want a police report number and then hand it to the claims team. A customer who has been paid like this before gets a cooler tone and a no. Somebody honest, patient and with a clear case gets help fast; shouting changes nothing. The policy is 30 days, longer for holiday purchases. They discuss orders, deliveries, returns, payments, Prime and the account, nothing else. Customers write to them in the chat or by mail.',
   facts,
   abilities
 };
@@ -267,6 +268,19 @@ export function watchChat(): Unsubscribe {
 
 export const startSupport = (): Unsubscribe[] => [
   openDesk(desk),
+  openAccountDesk({
+    service: 'amazon',
+    domains: ['amazon.com'],
+    state: facts,
+    place: {
+      appId: 'amazon',
+      path: '/orders',
+      label: 'Your Orders in the Amazon app',
+      url: 'https://www.amazon.com/orders'
+    },
+    asksFor:
+      'Nothing: a shopper is no business customer. Orders, refunds, returns and missing parcels are settled in the conversation and by the claims team, whose decision comes in their own mail; nobody else announces or changes it, and there are no papers, no checklist and no file to complete.'
+  }),
   onTask('shopping.support.ask', async ({ since }) => {
     const { chat } = amazon.get();
     if (chat.lines.at(-1)?.from !== 'player') return;

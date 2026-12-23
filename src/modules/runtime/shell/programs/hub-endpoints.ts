@@ -1,3 +1,4 @@
+import { witnessed } from '@/world/hands';
 import { request } from '../host/network';
 import { Fatal, options } from '../host/proc';
 import { table } from './util';
@@ -141,15 +142,18 @@ export async function endpoints(
         ['vendor', '--vendor']
       ])
         if (!text(key)) throw wrong(`Missing option '${flag}'.`);
-      return show(
-        await call('POST', '', {
-          name,
-          type: text('access') ?? 'protected',
-          provider: { vendor: text('vendor'), region: text('region') },
-          compute,
-          model
-        })
+      const made = await call('POST', '', {
+        name,
+        type: text('access') ?? 'protected',
+        provider: { vendor: text('vendor'), region: text('region') },
+        compute,
+        model
+      });
+      witnessed(
+        p.host.volume,
+        `put ${text('repo')} online as the inference endpoint ${owner}/${name} on Hugging Face, paid by ${owner}`
       );
+      return show(made);
     }
     case 'update':
       return show(

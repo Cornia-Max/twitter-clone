@@ -123,6 +123,22 @@ export function setCard(username: string, source: PaySource | null): void {
   if (source && walletOf(username).owed >= WORTH_A_PAYMENT) settleCard(username, clock.now());
 }
 
+/**
+ * An earlier version let machines run on for up to a day after the credits had ended, and whoever bought new ones paid
+ * for that first. Nobody without a card can owe anything for machines, so that goes, once.
+ */
+export function forgive(): void {
+  if (endpoints.get().fair) return;
+  endpoints.set((s) => {
+    s.fair = true;
+    for (const wallet of Object.values(s.wallets))
+      if (!wallet.source && wallet.owed) {
+        wallet.owed = 0;
+        wallet.refused = undefined;
+      }
+  });
+}
+
 /** The first of the month: whatever is open is charged. */
 export function closeMonths(from: Ms, to: Ms): void {
   if (monthOf(from) === monthOf(to)) return;

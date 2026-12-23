@@ -1,6 +1,9 @@
 import { newId } from '@/kernel/ids';
 import { getBrand } from '@/ui/brands';
+import { labEntry } from './labs';
+import { compared, comparedWith, rowsCredit } from './rows';
 import type { MediaItem } from '@/contracts/common';
+import type { LabModel } from '@/contracts/race';
 import type { Compared } from './rows';
 
 const escape = (text: string): string =>
@@ -122,6 +125,16 @@ export function fitted(models: Compared[], wanted?: string[]): { models: Compare
   );
 }
 
+/** In how many of the panels that would be drawn the first one is ahead of all the others. */
+export function ahead(models: Compared[]): number {
+  const { models: shown, tests } = fitted(models);
+  return tests.filter((test) => {
+    const [own, ...theirs] = shown.map(({ results }) => results.find((entry) => entry.test === test)?.score);
+    const known = theirs.filter((score) => score !== undefined);
+    return own !== undefined && known.length > 0 && known.every((score) => own > score);
+  }).length;
+}
+
 export interface ChartInput {
   /** The one it is about comes first. */
   models: Compared[];
@@ -205,4 +218,27 @@ export function resultsChart({ models, brand, title, tests, credit }: ChartInput
     alt: `Bar chart in percent. ${words.join('. ')}`,
     provenance: 'simulated'
   };
+}
+
+/**
+ * The chart a maker puts under the news of its own model. Nobody draws one in which the new model stands lowest
+ * everywhere: then it stands next to those it can stand next to, or the news goes out without a chart.
+ */
+export function launchChart(model: LabModel): MediaItem | undefined {
+  if (!model.results?.length) return undefined;
+  const own = compared(model);
+  const usual = comparedWith(model);
+  const equals = comparedWith(model, 9)
+    .filter((other) => ahead([own, other]))
+    .map((other) => ({ ...other, must: false }));
+  const others = [usual, equals.slice(0, 2), equals.slice(0, 1)].find(
+    (list) => !list.length || ahead([own, ...list])
+  );
+  return others?.length || !usual.length
+    ? resultsChart({
+        models: [own, ...(others ?? [])],
+        brand: labEntry(model.labId)?.brand ?? '',
+        credit: rowsCredit()
+      })
+    : undefined;
 }

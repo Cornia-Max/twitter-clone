@@ -376,6 +376,17 @@ stealing, make its state readable and its defences real (rotate a key, turn on 2
 **Money and scale stay honest.** Bargaining positions, budgets and prices come from public facts, not from what the player
 can afford.
 
+### Fans
+
+How people stand to a well-known name lives in one place and holds everywhere. `src/world/fame.ts` knows what everybody takes
+for granted about a name and gives each person a stance that never changes by itself; `src/world/fans` adds what has come
+between one person and a name (fan, hurt, left, back, closer, with the reason) and lets a few of them do something by
+themselves. Whoever writes a card of an invented person into a prompt puts `standMark(actor)` from `@/world/fans` into it
+(`actorCard` does it already): on the way out the mark becomes how that person stands, if the question is about a known name,
+and disappears otherwise. An app where fans may speak up joins with `addFanPlace`. A company of the player's own starts with
+nobody: only people who have really paid or had to do with it can become fans of it. Who governs has as many supporters as
+opponents, by the same words for every party and country.
+
 ### Hands
 
 Whoever says "I'll do it" on a chat really does it, at a computer of their own (`src/world/hands`, contract in `src/contracts/hands.ts`). Nobody has to: it is one power among others (`at_computer`), and they can say no, later, or not for free.

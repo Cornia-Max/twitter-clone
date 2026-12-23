@@ -159,8 +159,22 @@ export interface WantedDraft {
 }
 export const wanted = createSlice(
   'ailabs_wanted',
-  () => ({ plans: [] as Wanted[], drafts: {} as Record<Id, WantedDraft> }),
-  { compact: (s) => ({ ...s, plans: s.plans.slice(-40) }) }
+  () => ({
+    plans: [] as Wanted[],
+    drafts: {} as Record<Id, WantedDraft>,
+    /** The model a plan has found: pages and forms that were opened before still know it by the plan. */
+    became: {} as Record<Id, string>,
+    /** Plans nobody in the company has said anything to yet, the oldest first. */
+    unsaid: [] as { labId: Id; id: Id }[]
+  }),
+  {
+    compact: (s) => ({
+      ...s,
+      plans: s.plans.slice(-40),
+      became: Object.fromEntries(Object.entries(s.became).slice(-40)),
+      unsaid: s.unsaid.slice(-12)
+    })
+  }
 );
 export const wantedOf = (labId: Id, plans = wanted.get().plans): Wanted[] =>
   plans.filter((one) => one.labId === labId).sort((a, b) => a.at - b.at);

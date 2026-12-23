@@ -123,7 +123,12 @@ export function removeCampaign(
 ): void {
   const campaign = myCampaign(id);
   if (!campaign || campaign.status === 'removed') return;
-  const { reason, message, at, fraud } = input;
+  const { reason, message, fraud } = input;
+  // After an absence the decision may be of a day before the last payout was made.
+  const at = Math.max(
+    input.at,
+    ...campaign.transfers.map((one) => (one.status === 'arrived' ? one.arrivesAt : one.at))
+  );
   cancelTask(`gofundme.review:${id}`);
   cancelTask(`gofundme.wave:${id}`);
   const arrived = campaign.transfers.filter(({ status, direct }) => status === 'arrived' && !direct);
@@ -207,6 +212,7 @@ async function decide(campaign: MyCampaign, last: boolean) {
   const { safety, reports } = campaign;
   return brain.json({
     task: 'gofundme.safety',
+    uninformed: true,
     lane: 'react',
     system: SYSTEM,
     effort: 'medium',

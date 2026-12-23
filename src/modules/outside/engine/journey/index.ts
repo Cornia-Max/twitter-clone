@@ -19,7 +19,7 @@ import { AIRPORTS } from '../airports';
 import { greatCircle, metresBetween } from '../geo';
 import { dateTime, spanText, timeOf } from '../localtime';
 import { placesOf } from '../places';
-import { currentPlace, homePlace, outside, sameTown } from '../state';
+import { currentPlace, homePlace, outside, sameArea } from '../state';
 import { cabFare, estimateStreets, priceLevel, trafficAt } from '../travel';
 import { currentTrip, embark, onArrival, receipts } from '../trips';
 import { visitOf, visits } from '../visits';
@@ -43,7 +43,7 @@ import type {} from '@/contracts/passes';
 import type { Cents, GeoPlace, Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Place } from '@/contracts/outside';
 import type { Leg } from '../types';
-import type { EntryRule } from './entry';
+import type { EntryRule, Need } from './entry';
 import type { Cabin, Flight } from './flights';
 import type { Journey, Payer, Permit, Stay, Ticket, Way } from './state';
 
@@ -356,14 +356,29 @@ const tell = (journey: Journey, title: string, body: string, at?: Ms): void =>
   });
 
 /** What the airline looks at before it lets anybody on a plane across a border. */
-export function papers(journey: Journey, way: Way): { ok: boolean; why?: string; permit?: Permit } {
-  const { need, passport: holder } = journey.entry;
-  const country = journey.entry.country;
+export function papers(journey: Journey, way: Way): Admission {
+  const { need, passport: holder, country } = journey.entry;
   // Nobody is refused at the door of their own country.
-  if (way === 'back' || need === 'none' || need === 'on_arrival' || need === 'unknown') return { ok: true };
+  return way === 'back' ? { ok: true } : admission(country, need, holder, landing(journey.out));
+}
+
+/** The same question before a ticket is bought: who may board a plane to this country and be there at `at`. */
+export async function borderTo(country: string, at: Ms): Promise<Admission> {
+  const { need } = await entryRule(passport(), country);
+  return admission(country, need, passport(), at);
+}
+
+interface Admission {
+  ok: boolean;
+  why?: string;
+  permit?: Permit;
+}
+
+function admission(country: string, need: Need, holder: string, at: Ms): Admission {
+  if (need === 'none' || need === 'on_arrival' || need === 'unknown') return { ok: true };
   const name = theCountry(country);
   if (need === 'barred') return { ok: false, why: `${name} does not let in holders of your passport.` };
-  const permit = permitFor(country, landing(journey.out), holder);
+  const permit = permitFor(country, at, holder);
   if (permit?.status === 'granted') return { ok: true, permit };
   const wanted = procedureFor(need, country)?.name ?? 'visa';
   return {
@@ -491,7 +506,7 @@ async function step(id: Id, way: Way, what: Step, at: Ms): Promise<void> {
 
 /** Where the cab goes after landing: straight to the door when somebody waits there, else to the hotel. */
 export function goesTo(journey: Journey, way: Way): Place {
-  if (way === 'back') return sameTown(homePlace(), journey.from) ? homePlace() : journey.from;
+  if (way === 'back') return sameArea(homePlace(), journey.from) ? homePlace() : journey.from;
   const visit = visitOf(journey.visitId);
   const soon =
     visit?.status === 'open' && visit.at !== undefined && visit.at - landing(journey.out) < 3 * HOUR;
@@ -815,7 +830,7 @@ export const farVisits = () =>
       !journeys.get().items.some((j) => j.visitId === visit.id && nextWay(j) === 'out')
   );
 
-const away = (): boolean => !sameTown(currentPlace(), homePlace());
+const away = (): boolean => !sameArea(currentPlace(), homePlace());
 
 function brief(): string[] {
   const lines: string[] = [];

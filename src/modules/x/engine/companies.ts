@@ -16,6 +16,7 @@ import {
   suggestHandles,
   updateProfile
 } from './accounts';
+import { followHeads } from './head';
 import { newId } from '@/kernel/ids';
 import { actions, emptyActions, emptyRelations, relations } from './state';
 import { lookup } from './sync';
@@ -49,6 +50,7 @@ function bring(account: StoredAccount, companyId: Id): void {
   patchAccount(account.id, (a) => {
     Object.assign(a, { isPlayer: true, companyId, asRead: a.asRead ?? a.followers });
   });
+  followHeads();
 }
 
 /** False while X has not said which account is meant. */

@@ -72,6 +72,10 @@ export function deskFor(address: string): Desk | undefined {
     .sort((a, b) => b.domain.length - a.domain.length)[0]?.desk;
 }
 
+/** The department of the company whose name stands over a door: 'Chase Bank', 'Chase'. */
+export const deskNamed = (sign: string): Desk | undefined =>
+  [...desks.values()].find(({ org }) => new RegExp(`^${org.replace(/\W/g, '.')}\\b`, 'i').test(sign.trim()));
+
 const digits = (number: string): string => number.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 
 /** The department behind a business line, however the number is written. */

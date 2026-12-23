@@ -478,5 +478,5 @@ export async function hearServers(at: Ms): Promise<void> {
   const people = local.get().town.people.map(({ id }) => id);
   if (!people.length) return;
   const about = `Machines run in ${playerName()}'s home next to you, day and night${before ? ', and lately it has become more' : ' for some days now'}: a steady hum of roughly ${Math.round(decibels)} dB through the wall${drawn > 1500 ? ', and warm air at the back' : ''}. Nobody has told the neighbours what it is.`;
-  tryService('agency')?.stir({ actorIds: rng(`${about}:${at}`).sample(people, 2), about });
+  tryService('agency')?.stir({ actorIds: rng(`${about}:${at}`).sample(people, 2), about, pressing: true });
 }

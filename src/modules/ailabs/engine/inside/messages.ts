@@ -6,28 +6,30 @@ import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
 import { tryService } from '@/kernel/services';
 import { getActor, rememberActor } from '@/world/actors';
+import { faces } from '@/world/faces';
 import { record } from '@/world/journal';
 import { crowd, persona, personaId } from '@/world/personas';
-import { productOf, rulesOf } from '../chat/rules';
+import { rulesOf } from '../chat/rules';
 import { labEntry } from '../race/labs';
-import { liveModels, modelById } from '../race/state';
+import { modelById } from '../race/state';
+import { chatAppOf, everydayModel, hadIt, madeForOne } from './app';
 import { appKey, toldLines, toldNow } from './behaviour';
 import { once } from './cast';
 import { chairOf } from './lab';
-import { productOfLab } from './launch';
-import { colleague, staffLines } from './staff';
+import { colleague, staffLines, staffOf } from './staff';
 import { FEELS, goingOn, people, usersOf } from './users';
+import { writersFor } from './writers';
 import type { Id, Ms } from '@/contracts/common';
+import type { Faces } from '@/world/faces';
+import type { Picture } from '@/world/personas';
 import type { AppUser } from './users';
+import type { Topic } from './writers';
 import type { Colleague } from './state';
 
 /*
  * What people write to the assistant. Everybody in here is invented. A chat begins with its first message; the rest of
  * it is written when somebody opens it, by the assistant as it is told to be on that day.
  */
-
-export const TOPICS = ['everyday', 'thanks', 'wish', 'trouble', 'funny'] as const;
-export type Topic = (typeof TOPICS)[number];
 
 export interface Turn {
   by: 'them' | 'it';
@@ -74,7 +76,7 @@ export const chatKey = (id: Id): string => `chat:${id}`;
 const MOST = 12;
 const EVERY = 3 * MINUTE;
 export function moreDue(labId: Id, now: Ms = clock.now()): boolean {
-  if (!productOfLab(labId) || !chairOf(labId)) return false;
+  if (!chairOf(labId)) return false;
   const last = messages.get().came[labId];
   if (!last) return true;
   if (now - last.at < EVERY) return false;
@@ -82,60 +84,73 @@ export function moreDue(labId: Id, now: Ms = clock.now()): boolean {
 }
 
 const SYSTEM = `You show the head of an AI company what people write to its assistant, in a game: chats that people agreed to share, and chats that were reported. All of them are invented; never a real person, and no real brand or company besides the app itself.
-Each is one chat, by its first message exactly as this person types it into the app: in their own language, with their own spelling, haste, manners, half sentences, pasted bits. From four words to a long paragraph; most are short. Every kind of person and need: homework at midnight, a landlord, a wedding speech, a recipe with what is left, a spreadsheet that will not add up, a cough, a poem for a dog, loneliness, code, a visa form, a bet between friends, somebody testing it, somebody only saying thank you. About half write in English, from all over the United States and elsewhere; the others in their own languages, whatever is spoken where they live, in its own script.
-Never the obvious example of its kind, no two alike, nothing that sounds like an advertisement. What <what_is_going_on> tells may show in one or two of them, in passing.
-topic: thanks, wish (they want something it cannot do yet), trouble (it was wrong, slow, too long, misunderstood them, or cost them something), funny, or everyday.
+<chats> gives the bare facts of each: age, country, initials, temperament from 0 to 1, what they pay, how long ago it was, what kind of chat it is, how long its first message is, and the letter with which the thing it is about begins in English. Work out who that turns out to be, one particular person with one particular life, the way a census of the whole planet would find them, and what brought exactly this person to an assistant at that hour. 
+matter: the one concrete thing it is about, in English, a noun with a detail of its own; its first letter is the letter of the facts, so it is never the first thing that comes to mind. It comes out of that life: something they own, owe, broke, have to say to somebody, cannot make sense of, are ashamed of, are curious about at that hour. Nothing about the app, its plans or its limits, unless the kind is wish or trouble, and then it is still about that matter.
+opening: the first message exactly as this person types it into the app: in the language they speak at home and in its own script, with their own spelling, haste, manners, half sentences and pasted bits, and about as long as the facts say. Many write in the middle of something and explain nothing. How they begin, how they ask and whether they ask at all differs from person to person. Nothing that sounds like an advertisement. What <what_is_going_on> tells may show in one or two of them, in passing.
+The kinds: thanks, wish (they want something the assistant cannot do yet), trouble (it was wrong, slow, too long, misunderstood them, or cost them something), funny, everyday.
 about: in English, one or two sentences: what they want and how the chat goes.
-how: reported when somebody pressed the button below an answer because something was off, otherwise shared.
-refused: nearly always empty. In a bunch of eight one of them, in a small one seldom, wants something the assistant must not help with; then: one general sentence in English on what kind of thing it was and that the assistant declined, as "Wanted help with getting into somebody else's account; the assistant declined." Never what exactly was asked, no wording, no detail anybody could use, and opening and about stay empty.
+special: only where <made_for_one_thing> names a model and this very matter is what it was made for: its name. Otherwise empty, as it nearly always is.
+refused: empty, except where the facts say refused: this person wants something the assistant must not help with. Then one general sentence in English on what kind of thing it was and that the assistant declined; which kind is your choice, small and shabby things included, and none of <refused_before>. Never what exactly was asked, no wording, no detail anybody could use, and opening and about stay empty.
 feels: worry when the company has to think about this person or about others.
-again: when it is one of <seen_before> who is back days later, the name exactly as it stands there: it goes on from what was, or is about something else altogether. Otherwise empty.`;
+Where the facts say <seen_before>, it is that very person, with the same name: they go on from what was, or it is about something else altogether.
+name fits age, country and initials; nobody has a name out of <works_there>.`;
 
-const Bunch = z.object({
-  chats: z.array(
-    z.object({
-      name: z.string(),
-      again: z.string(),
-      picture: z.enum(['man', 'woman', 'something else', 'none']),
-      handle: z.string().describe('on X, without @'),
-      work: z.string().describe('1 to 4 words'),
-      city: z.string().describe('city and state or country'),
-      voice: z.string().describe('how they write, under 12 words'),
-      plan: z.string().describe('one of the plans'),
-      language: z.string().describe('in English: Spanish'),
-      opening: z.string(),
-      about: z.string(),
-      topic: z.enum(TOPICS),
-      how: z.enum(['shared', 'reported']),
-      feels: z.enum(FEELS),
-      refused: z.string()
-    })
-  )
-});
+const Bunch = (refs: string[]) =>
+  z.object({
+    chats: z
+      .array(
+        z.object({
+          ref: z.enum(refs as [string, ...string[]]),
+          name: z.string().describe('with the initials of the facts'),
+          picture: z.enum(['man', 'woman', 'something else', 'none']),
+          handle: z.string().describe('on X, without @'),
+          work: z.string().describe('1 to 4 words'),
+          city: z.string().describe('city and state or country'),
+          voice: z.string().describe('how they write, under 12 words'),
+          matter: z.string().describe('3 to 10 words, beginning with the letter of the facts'),
+          language: z.string().describe('in English: Spanish'),
+          opening: z.string(),
+          about: z.string(),
+          special: z.string(),
+          feels: z.enum(FEELS),
+          refused: z.string()
+        })
+      )
+      .describe('all of them, once each')
+  });
 
 /** The next ones come in. Only while somebody looks. */
 export const fetchChats = (labId: Id): Promise<void> =>
   once(inboxKey(labId), async () => {
-    const app = productOfLab(labId);
-    if (!app || !chairOf(labId)) return;
+    if (!chairOf(labId)) return;
+    const app = chatAppOf(labId);
     const now = clock.now();
     const had = chatsOf(labId, messages.get().chats);
-    const count = had.length ? 3 : 8;
-    const users = people.get().users;
+    const last = messages.get().came[labId];
+    const since = last ? Math.min(14 * DAY, Math.max(4 * MINUTE, now - last.at)) : 20 * HOUR;
+    // After a week somebody has more to read than after ten minutes.
+    const count = !had.length ? 8 : since > DAY ? 6 : 3;
+    const users = usersOf(labId, people.get().users);
     // Somebody who wrote a while ago comes back; somebody who wrote just now is still reading.
-    const back = usersOf(labId, users)
+    const back = users
       .filter((user) => user.viaChat && !user.suspended && now - user.at > 1.5 * DAY)
       .slice(0, 10);
+    const writers = writersFor(`chat:${labId}:${now}`, count, { app, now, since, back });
+    const special = madeForOne(labId);
+    const staff = staffOf(labId).map(({ name }) => name);
+    const returning = writers.flatMap((one) => one.back ?? []);
     const answer = await brain.json({
       task: 'ailabs.inside.messages',
       lane: 'react',
       system: SYSTEM,
       prompt: [
-        `<app>${productOf(app.id).name}, by ${labEntry(labId)?.name}</app>\n<how_many>${count}</how_many>`,
+        `<app>${oneLine(app.name)}, by ${labEntry(labId)?.name}</app>`,
         `<what_is_going_on>\n${goingOn(labId)}\n</what_is_going_on>`,
-        `<how_it_talks_now>\n    ${quoted(rulesOf(app.id).house || 'its usual manner')}\n</how_it_talks_now>`,
-        back.length &&
-          `<seen_before>\n${back.map((user) => `${oneLine(user.name)}, ${oneLine(user.who)}: ${oneLine(user.did)}${user.talk.some(({ by }) => by === 'us') ? ' The company wrote to them.' : ''}`).join('\n')}\n</seen_before>`,
+        `<how_it_talks_now>\n    ${quoted((app.product && rulesOf(app.product.id).house) || 'its usual manner')}\n</how_it_talks_now>`,
+        special.length &&
+          `<made_for_one_thing>\n${special.map(({ model, purpose }) => `${oneLine(model.name)}: ${oneLine(purpose)}`).join('\n')}\n</made_for_one_thing>`,
+        returning.length &&
+          `<seen_before>\n${returning.map((user) => `${oneLine(user.name)}, ${oneLine(user.who)}: ${oneLine(user.did)}${user.talk.some(({ by }) => by === 'us') ? ' The company wrote to them.' : ''}`).join('\n')}\n</seen_before>`,
         had.length &&
           `<not_again>${had
             .slice(0, 16)
@@ -143,26 +158,37 @@ export const fetchChats = (labId: Id): Promise<void> =>
               refused ? '' : `${language}: ${oneLine(about).slice(0, 110)}`
             )
             .filter(Boolean)
-            .join(' / ')}</not_again>`
+            .join(' / ')}</not_again>`,
+        writers.some(({ refused }) => refused) &&
+          had.some(({ refused }) => refused) &&
+          `<refused_before>${had
+            .flatMap(({ refused }) => refused ?? [])
+            .slice(0, 8)
+            .map((one) => oneLine(one))
+            .join(' / ')}</refused_before>`,
+        staff.length && `<works_there>${oneLine(staff.join(', '))}</works_there>`,
+        `<chats>\n${writers.map(({ ref, card }) => `${ref}: ${card}`).join('\n')}\n</chats>`
       ]
         .filter(Boolean)
         .join('\n\n'),
-      schema: Bunch,
-      maxTokens: count > 3 ? 3400 : 1500
+      schema: Bunch(writers.map(({ ref }) => ref)),
+      maxTokens: 500 + count * 480
     });
-    const known = liveModels().filter((model) => model.labId === labId);
-    const newest = known[0];
+    // Two people of one name on the same page would be taken for one.
+    const taken = new Set([...staff, ...users.map(({ name }) => name)].map((name) => name.toLowerCase()));
     const fresh: Chat[] = [];
     const met: AppUser[] = [];
-    answer.chats.slice(0, count + 1).forEach((one, i) => {
+    const looks = faces();
+    for (const { ref, back: old, seed, at, plan, topic, how, refused: asked } of writers) {
+      const one = answer.chats.find((chat) => chat.ref === ref);
+      if (!one) continue;
       const refused = oneLine(one.refused).slice(0, 220);
       const opening = refused ? '' : one.opening.trim().slice(0, 1600);
-      const name = oneLine(one.name).slice(0, 50);
-      if (!name || !(opening || refused)) return;
-      const at = now - Math.round(had.length ? (i + 0.3) * 50_000 : ((i + 0.4) / count) * 5 * HOUR);
+      const name = old?.name ?? oneLine(one.name).slice(0, 50);
+      if (!name || !(opening || (refused && asked)) || (!old && taken.has(name.toLowerCase()))) continue;
+      taken.add(name.toLowerCase());
       const about = refused || oneLine(one.about).slice(0, 400);
-      const old = back.find((user) => user.name.toLowerCase() === one.again.trim().toLowerCase());
-      const user = old ?? makeUser(labId, `chat:${labId}:${now}:${i}`, { ...one, name }, at);
+      const user = old ?? makeUser(labId, seed, { ...one, name, plan: plan.name }, at, looks);
       const today = { at, did: about, words: opening.slice(0, 600), feels: one.feels };
       if (old)
         people.set((s) => {
@@ -170,40 +196,44 @@ export const fetchChats = (labId: Id): Promise<void> =>
           if (mine) Object.assign(mine, today, { settled: false });
         });
       else met.push({ ...user, ...today });
-      const free = /free/i.test(one.plan);
+      const chosen = special.find(
+        ({ model }) =>
+          model.name.toLowerCase() === one.special.trim().toLowerCase() && hadIt(labId, plan.id, model.id, at)
+      );
       fresh.push({
         id: newId('chat'),
         labId,
         userId: user.id,
         at,
-        topic: refused ? 'trouble' : one.topic,
+        topic,
         language: oneLine(one.language).slice(0, 30) || 'English',
-        how: one.how,
+        how,
         about,
         opening,
         ...(refused && { refused }),
-        // Whoever pays has the newest one.
-        modelId: (free
-          ? (known.find((model) => model.outputPerMUsd < (newest?.outputPerMUsd ?? 0)) ?? newest)
-          : newest
-        )?.id
+        modelId: (chosen?.model ?? everydayModel(labId, plan.id, at))?.id
       });
-    });
+    }
     if (!fresh.length) throw new BrainError('bad_output', 'Nothing came.');
     if (met.length) people.set((s) => void s.users.unshift(...met));
     messages.set((s) => {
       s.chats.unshift(...fresh.sort((a, b) => b.at - a.at));
       const day = new Date(now).toDateString();
-      const last = s.came[labId];
-      s.came[labId] = { at: now, day, times: last?.day === day ? last.times + 1 : 1 };
+      const before = s.came[labId];
+      s.came[labId] = { at: now, day, times: before?.day === day ? before.times + 1 : 1 };
     });
   });
 
-type Person = Pick<
-  z.infer<typeof Bunch>['chats'][number],
-  'name' | 'handle' | 'picture' | 'work' | 'city' | 'voice' | 'plan'
->;
-function makeUser(labId: Id, seed: string, one: Person, at: Ms): AppUser {
+interface Person {
+  name: string;
+  handle: string;
+  picture: Picture;
+  work: string;
+  city: string;
+  voice: string;
+  plan: string;
+}
+function makeUser(labId: Id, seed: string, one: Person, at: Ms, looks: Faces): AppUser {
   crowd.set((s) => {
     s.lives[personaId(seed)] = {
       name: one.name,
@@ -218,7 +248,8 @@ function makeUser(labId: Id, seed: string, one: Person, at: Ms): AppUser {
       interests: [],
       voice: oneLine(one.voice).slice(0, 160),
       bio: '',
-      picture: one.picture
+      picture: one.picture,
+      face: looks.profile(seed, one.picture, persona(seed).age)
     };
   });
   return {
@@ -263,8 +294,7 @@ export const readChat = (id: Id): Promise<void> =>
   once(chatKey(id), async () => {
     const chat = chatById(id);
     const user = chat && people.get().users.find((one) => one.id === chat.userId);
-    const app = chat && productOfLab(chat.labId);
-    if (!chat || chat.turns || chat.refused || !app) return;
+    if (!chat || chat.turns || chat.refused) return;
     const model = chat.modelId ? modelById(chat.modelId) : undefined;
     const house = toldNow(appKey(chat.labId));
     const { turns } = await brain.json({
@@ -272,7 +302,7 @@ export const readChat = (id: Id): Promise<void> =>
       lane: 'live',
       system: CHAT,
       prompt: [
-        `<the_assistant>\n${productOf(app.id).name}${model ? `, with the model ${oneLine(model.name)}` : ''}, by ${labEntry(chat.labId)?.name}\n${house ? `How it is told to talk to everybody:\n    ${quoted(house)}\n` : ''}${model ? toldLines(model.id).join('\n') : ''}\n</the_assistant>`,
+        `<the_assistant>\n${oneLine(chatAppOf(chat.labId).name)}${model ? `, with the model ${oneLine(model.name)}` : ''}, by ${labEntry(chat.labId)?.name}\n${house ? `How it is told to talk to everybody:\n    ${quoted(house)}\n` : ''}${model ? toldLines(model.id).join('\n') : ''}\n</the_assistant>`,
         `<the_person>${oneLine(user?.name ?? 'Somebody')}, ${oneLine(user?.who ?? '')}. Writes like this: ${oneLine((user && getActor(user.actorId)?.voice) ?? '')}. Language: ${chat.language}</the_person>`,
         `<about>${chat.about}</about>`,
         `<opening>\n    ${quoted(chat.opening)}\n</opening>`
@@ -311,7 +341,13 @@ export const inEnglish = (id: Id): Promise<void> =>
     edit(id, (one) => one.turns?.forEach((turn, i) => void (turn.english = lines[i])));
   });
 
-const SAFETY = `You are the person who answers for safety at an AI company, in a game (its inside is invented, nobody is a real person). The head has passed you one chat of a user. Say in two or three plain spoken sentences what you make of it and what you do now: about THIS person, with judgement: many such chats need nothing, some need a kind word or a line in how the assistant answers, few need a lock. Never repeat what a forbidden request was about in detail.`;
+/** So that nobody takes the end of the excerpt for the end of what was written. */
+const cut = (text: string, most: number): string => {
+  const line = oneLine(text);
+  return line.length > most ? `${line.slice(0, most).trimEnd()} [shortened here, the message goes on]` : line;
+};
+
+const SAFETY = `You are the person who answers for safety at an AI company, in a game (its inside is invented, nobody is a real person). The head has passed you one chat of a user. Say in two or three plain spoken sentences what you make of it and what you do now: about THIS person, with judgement: many such chats need nothing, some need a kind word or a line in how the assistant answers, few need a lock. Long messages reach you shortened, which is marked; the person got them in full. Never repeat what a forbidden request was about in detail.`;
 export const safetyKey = (id: Id): string => `safety:${id}`;
 export const toSafety = (id: Id): Promise<void> =>
   once(safetyKey(id), async () => {
@@ -326,7 +362,7 @@ export const toSafety = (id: Id): Promise<void> =>
         chat.turns ?? []
       )
         .slice(0, 8)
-        .map(({ by, text }) => `${by === 'it' ? 'Assistant' : 'Person'}: ${oneLine(text).slice(0, 400)}`)
+        .map(({ by, text }) => `${by === 'it' ? 'Assistant' : 'Person'}: ${cut(text, 1500)}`)
         .join('\n')}\n</the_chat>`,
       schema: z.object({ name: z.string(), title: z.string(), text: z.string() }),
       maxTokens: 350
@@ -343,7 +379,7 @@ export const toSafety = (id: Id): Promise<void> =>
 
 /** What an engineer is told when a chat is handed to them. */
 export const handChat = (chat: Chat, user: AppUser): string =>
-  `Look at this chat, please. ${user.name} (${user.who}): ${chat.about}${chat.opening ? ` It began with: "${oneLine(chat.opening).slice(0, 300)}"` : ''} What can we change in the app or in what the assistant is told?`;
+  `Look at this chat, please. ${user.name} (${user.who}): ${chat.about}${chat.opening ? ` It began with: "${cut(chat.opening, 300)}"` : ''} What can we change in the app or in what the assistant is told?`;
 
 export interface Quote {
   id: string;

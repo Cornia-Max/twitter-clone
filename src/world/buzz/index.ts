@@ -5,7 +5,7 @@ import type { Unsubscribe } from '@/contracts/common';
 export { led, whatFollowed } from './chain';
 export { catches, isTech } from './knows';
 export { openPlace } from './places';
-export { answeredAt, cameOut, hush, isAlive } from './round';
+export { answeredAt, cameOut, hush, isAlive, saidAt } from './round';
 export { heardBy, paced, travels, usually } from './speed';
 export { stirOf } from './state';
 export { heardAbout, isAbout, subjectOf, tellTalk } from './talk';

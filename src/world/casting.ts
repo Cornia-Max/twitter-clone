@@ -60,6 +60,8 @@ function facts(seed: string, meeting?: Meeting): { country: string; line: string
     line: `${age}, ${country}, ${letter()}. ${letter()}.; warm ${share(t.warmth)}, distrustful ${share(t.skepticism)}, funny ${share(t.humor)}, generous ${share(t.generosity)}, hot-headed ${share(t.temper)}, good with tech ${share(t.techSavvy)}, always online ${share(t.activity)}`
   };
 }
+/** The same for people Claude works out in another place, together with something they do there. */
+export const bareFacts = (seed: string): { country: string; line: string } => facts(seed);
 /** Where somebody lives who comes from this seed. */
 export const countryOf = (seed: string): string => facts(seed).country;
 

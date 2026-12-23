@@ -12,7 +12,7 @@ import { agreeToVideo, arrange, cancel, onVisitsChanged, reschedule, visitOf, vi
 import type { Power } from '@/world/powers';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { PlaceKind } from '@/contracts/outside';
+import type { Place, PlaceKind } from '@/contracts/outside';
 import type { Appointment } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -41,9 +41,12 @@ const openWith = (actorId: Id): Appointment[] =>
     .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
 
 /** '2026-12-28T15:00 | cafe | what it is about' */
-export function parseInvitation(text = ''): { at: Ms; kind: PlaceKind; about: string } | null {
+export function parseInvitation(
+  text = '',
+  timezone = homePlace().timezone
+): { at: Ms; kind: PlaceKind; about: string } | null {
   const [when = '', where = '', ...rest] = text.split('|').map((part) => part.trim());
-  const at = parseLocal(when, homePlace().timezone);
+  const at = parseLocal(when, timezone);
   const kind = WHERE.find((known) => where.toLowerCase().startsWith(known)) ?? 'cafe';
   const about = rest.join(' ').trim();
   return at !== null && about ? { at, kind, about } : null;
@@ -58,21 +61,29 @@ const inFuture = (at: Ms | null): true | string =>
         ? 'too far away'
         : true;
 
+/** Whoever lives elsewhere has to travel for a meeting. */
+function townOf(actor: Actor, { city }: Place): string {
+  if (!city) return '';
+  return actor.location && !actor.location.toLowerCase().includes(city.toLowerCase())
+    ? ` in ${city}, only if they are there anyway or would really travel from ${actor.location} for it`
+    : ` in ${city}`;
+}
+
 /** Asks for a meeting in person. Used in conversations, by themselves, and at the end of a scene for "next time". */
-export const invitePower = (actor: Actor): Power => ({
+export const invitePower = (actor: Actor, near: Place = homePlace()): Power => ({
   id: 'invite_to_meet',
-  what: `arrange a meeting in person with the player, when both really want it and it cannot be settled in writing. Only for what they agreed or would truly suggest. text: local date and time, kind of place and topic, separated by |, like "${localIso(clock.now() + 3 * DAY, homePlace().timezone).slice(0, 11)}15:00 | cafe | going through the numbers". Places: ${WHERE.join(', ')}.`,
+  what: `arrange a meeting in person with the player${townOf(actor, near)}, when both really want it. Nothing is arranged without this: whoever says yes to a day, a time and a place uses it with the same answer. text: local date and time, kind of place and topic, separated by |, like "${localIso(clock.now() + 3 * DAY, near.timezone).slice(0, 11)}15:00 | cafe | going through the numbers". Places: ${WHERE.join(', ')}.`,
   allow: ({ text }) => {
-    const plan = parseInvitation(text);
+    const plan = parseInvitation(text, near.timezone);
     if (!plan) return 'date, place and topic have to be given as described';
     return openWith(actor.id).length > 1
       ? 'they already have appointments with the player'
       : inFuture(plan.at);
   },
   run: async ({ text }) => {
-    const plan = parseInvitation(text);
+    const plan = parseInvitation(text, near.timezone);
     if (!plan) return '';
-    const place = await nearest(plan.kind, homePlace());
+    const place = await nearest(plan.kind, near);
     arrange({
       kind: 'meeting',
       title: `${actor.name}: ${plan.about}`.slice(0, 90),
@@ -88,9 +99,10 @@ export const invitePower = (actor: Actor): Power => ({
 function powersOver(actor: Actor): Power[] {
   const [visit] = openWith(actor.id);
   const invitation: Power[] =
-    actor.kind === 'service' || actor.relation.blockedPlayer || actor.relation.familiarity < 4
+    actor.kind === 'service' || actor.relation.blockedPlayer
       ? []
-      : [invitePower(actor)];
+      : // Nobody proposes that to a stranger out of the blue; asked for a coffee, they can say yes.
+        [{ ...invitePower(actor), ...(actor.relation.familiarity < 4 && { when: 'talk' as const }) }];
   if (!visit) return invitation;
   const zone = homePlace().timezone;
   const about = `"${visit.title}" (${visit.at !== undefined ? localIso(visit.at, zone) : 'no fixed time'}, ${visit.byVideo ? 'by video' : visit.place.name})`;
@@ -237,7 +249,7 @@ export function startContact(): Unsubscribe[] {
         const { messages } = await converse({
           actorId,
           channel: 'sms',
-          situation: `${situationOf(actorId)}\nIt is ${timeOf(clock.now(), visit.place.timezone)}, it should have begun at ${timeOf(visit.at, visit.place.timezone)}, and ${playerName()} is not there and has not said anything. They may text now, or just wait and be annoyed.`,
+          situation: `${situationOf(actorId)}\nIt is ${timeOf(clock.now(), visit.place.timezone)}, it should have begun at ${timeOf(visit.at, visit.place.timezone)}, and ${playerName()} is not there and has not said anything. Whether the player still comes is open. They may text now, or just wait and be annoyed. memory holds only what has happened by now, not how long they are going to wait.`,
           transcript: [
             { from: 'other', name: 'Fact', text: `${playerName()} has not turned up yet.`, at: clock.now() }
           ]

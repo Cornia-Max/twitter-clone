@@ -7,7 +7,10 @@ import { Media } from '@/ui/media';
 import { SimMark } from '@/ui/sim-mark';
 import { Avatar } from '@/ui/avatar';
 import { useHoldings } from '@/world/holdings';
-import { Alert, Btn, More, Sheet } from '../../shared/kit';
+import { Alert, Btn, IconBtn, More, Sheet } from '../../shared/kit';
+import { likePost, newOn, postRef, quietOn, talk, videoRef } from '../talk';
+import { short } from '../videos';
+import { Comments } from './comments';
 import { bossOf, changeChannel, changed, changeVideo, forgetChange, postCommunity } from '../changed';
 import type { MediaItem } from '@/contracts/common';
 import type { VideoChange } from '../changed';
@@ -46,6 +49,7 @@ export function Studio({ video, onClose }: { video: Video; onClose: () => void }
               state: state === 'public' ? undefined : state,
               commentsOff: !comments
             });
+            newOn(videoRef(video.id));
             toast('Saved');
             onClose();
           }}
@@ -131,6 +135,7 @@ export function Studio({ video, onClose }: { video: Video; onClose: () => void }
             <Btn
               onClick={() => {
                 changeVideo(video.id, { state: 'deleted' });
+                quietOn(videoRef(video.id));
                 toast('Video deleted');
                 onClose();
               }}
@@ -172,7 +177,7 @@ export function Community({
           onSubmit={(event) => {
             event.preventDefault();
             if (!text.trim()) return;
-            postCommunity(path, text, art && [art]);
+            newOn(postRef(path, postCommunity(path, text, art && [art]).id));
             setText('');
             setArt(undefined);
             toast('Posted');
@@ -225,6 +230,7 @@ export function Community({
             {post.media?.map((item) => (
               <Media key={item.id} item={item} controls className='mt-2 max-h-96 rounded-xl' />
             ))}
+            <Reactions room={postRef(path, post.id)} channel={name} />
           </div>
           {boss && (
             <More
@@ -234,6 +240,7 @@ export function Community({
                 {
                   label: 'Delete',
                   onSelect: () => {
+                    quietOn(postRef(path, post.id));
                     changeChannel(path, (channel) => {
                       channel.posts = channel.posts.filter(({ id }) => id !== post.id);
                     });
@@ -246,5 +253,38 @@ export function Community({
         </article>
       ))}
     </section>
+  );
+}
+
+/** What people tapped and wrote under a community post. */
+function Reactions({ room, channel }: { room: string; channel: string }): React.JSX.Element {
+  const now = useNow(30_000);
+  const thread = talk.use((s) => s.byRef[room]);
+  const [open, setOpen] = useState(false);
+  const count = thread?.comments.filter(({ at }) => at <= now + 1000).length ?? 0;
+  return (
+    <>
+      <div className='-ml-2 flex items-center pt-1 text-xs text-(--sub)'>
+        <IconBtn
+          icon={thread?.liked ? 'thumb_up_fill' : 'thumb_up'}
+          label='Like this post'
+          size={40}
+          iconSize={20}
+          pressed={!!thread?.liked}
+          onClick={() => likePost(room)}
+        />
+        <span className='min-w-5'>{thread?.likes ? short(thread.likes) : ''}</span>
+        <IconBtn
+          icon='chat_bubble'
+          label='Comments on this post'
+          size={40}
+          iconSize={20}
+          pressed={open}
+          onClick={() => setOpen(!open)}
+        />
+        <span>{count || ''}</span>
+      </div>
+      {open && <Comments room={room} channel={channel} onlyList />}
+    </>
   );
 }

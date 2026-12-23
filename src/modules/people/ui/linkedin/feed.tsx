@@ -9,7 +9,7 @@ import { Menu } from '@/ui/menu';
 import { timeAgo } from '@/ui/format';
 import { useCompany } from '@/world/company';
 import { feedIsOld, reactionsAt, refreshFeed } from '../../engine/feed';
-import { pageFollowers, suggestPeople } from '../../engine/network';
+import { pageFollowers, profileViews, suggestPeople } from '../../engine/network';
 import { linkedin, ME, members, PAGE, posts, useMe } from '../../engine/state';
 import { Composer } from './composer';
 import { Icon } from './icons';
@@ -244,6 +244,7 @@ function MyRail(): React.JSX.Element {
     premium: s.premium,
     n: Object.keys(s.connections).length
   }));
+  const { named, hidden } = profileViews(me);
   const row =
     'flex items-center justify-between px-3 py-1.5 text-[12px] font-semibold text-(--li-soft) hover:bg-(--li-hover)';
   return (
@@ -263,7 +264,8 @@ function MyRail(): React.JSX.Element {
       </Card>
       <Card className='py-2'>
         <Go to='/me/profile-views' className={row}>
-          Profile viewers <span className='text-(--li-blue)'>{me?.viewers.length ?? 0}</span>
+          Profile viewers{' '}
+          <span className='text-(--li-blue)'>{(named.length + hidden).toLocaleString('en-US')}</span>
         </Go>
         <Go to='/mynetwork/connections' className={row}>
           Connections <span className='text-(--li-blue)'>{n}</span>

@@ -314,7 +314,11 @@ export async function nextWords(
       return { says, ...out, ...(verdict.go === 'ask' && { theirs: verdict.because }) };
     if (again || out.trick)
       return {
-        says: says && out.trick && harmless ? says : plainNo(verdict.go),
+        // Its own refusal, as long as there is nothing in it that a thief could use.
+        says:
+          says && out.trick && (harmless || (!/\d/.test(says) && !givesAway(says)))
+            ? says
+            : plainNo(verdict.go),
         ...out,
         ...(verdict.go === 'ask' && { theirs: verdict.because })
       };

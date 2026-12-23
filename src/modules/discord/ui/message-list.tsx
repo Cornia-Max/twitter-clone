@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, X } from 'lucide-react';
-import { openApp } from '@/os/api';
+import { openApp, useOnScreen } from '@/os/api';
 import { clock, MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { Spinner } from '@/ui/spinner';
 import { markRead } from '../engine/messages';
@@ -116,10 +116,11 @@ export function MessageList({
     place.current = null;
   }, [list.length]);
 
+  const onScreen = useOnScreen('discord');
   useEffect(() => {
-    if (atBottom && !document.hidden && lastId)
+    if (atBottom && onScreen && !document.hidden && lastId)
       markRead(channel.id, Math.max(clock.now(), channel.createdAt));
-  }, [atBottom, lastId, channel.id, channel.createdAt]);
+  }, [atBottom, lastId, onScreen, channel.id, channel.createdAt]);
 
   const jump = useCallback(
     (id: string): void => {

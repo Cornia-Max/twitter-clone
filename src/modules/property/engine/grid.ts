@@ -47,11 +47,18 @@ export function plannerOf(listing: Listing): Actor {
   });
 }
 
+/** '24 2nd Street' is in 2nd Street, 'Josef-Orlopp-Straße 59-65' and 'Lot 39, 9th Avenue' without their numbers too. */
+const streetOf = (address: string): string =>
+  address
+    .replace(/^Lot \d+\w?,? */i, '')
+    .replace(/^\d+\w?(?:-\d+\w?)? +/, '')
+    .replace(/ +\d+ ?[a-z]?(?:-\d+\w?)?$/i, '');
+
 /** What the building has on the day it changes hands. */
 export function gridAt(listing: Listing): Grid {
   const utility = utilityOf(listing);
   return {
-    feeder: feederAt(listing.place, listing.address.replace(/\d+/g, '').replace(/^Lot ,?/, ''), utility),
+    feeder: feederAt(listing.place, streetOf(listing.address), utility),
     utilityMail: plannerOf(listing).handles.email ?? '',
     plannerId: plannerOf(listing).id,
     contractKw: listing.secret.realKw,

@@ -4,8 +4,8 @@ import { deliverEmail } from '@/world/comms';
 import { me, namespaces, accountNamed } from '../me';
 import { gb, isWeights, lookUpAs } from './kinds';
 import { fits, needsGb, perHour, roomOf } from './hardware';
-import { containerKey, start, stop } from './runner';
-import { endpoints, findEndpoint, write } from './state';
+import { containerKey, keepLoaded, start, stop } from './runner';
+import { endpoints, findEndpoint, walletOf, write } from './state';
 import { canPay, closeMonths, spend } from './wallet';
 import type { Id, Ms } from '@/contracts/common';
 import type { Endpoint, Setup, Stage } from './state';
@@ -43,6 +43,10 @@ export const containerOf = (endpoint: Endpoint): string | null => {
   const model = models.get(endpoint.id);
   return model ? containerKey(model, settingsOf(endpoint)) : null;
 };
+/** Whoever pays for a machine that runs does not wait for it again after every pause. */
+keepLoaded((key) =>
+  Object.values(endpoints.get().byId).some((one) => one.stage === 'running' && containerOf(one) === key)
+);
 export async function modelOf(endpoint: Endpoint): Promise<Answerer | null> {
   const known = models.get(endpoint.id);
   if (known) return known;
@@ -54,16 +58,34 @@ export async function modelOf(endpoint: Endpoint): Promise<Answerer | null> {
 
 /* ------------------------------------------------------- money ----------------------------------------------------- */
 
-const microPerMinute = ({ compute }: Endpoint): number => (compute.usdPerHour * 1e6) / 60;
+const microPerMinute = ({ compute }: Pick<Endpoint, 'compute'>): number => (compute.usdPerHour * 1e6) / 60;
+const paidUntil = ({ from = 0, minutes }: Endpoint): Ms => from + minutes * MINUTE;
+
+/** Whether anybody pays for at least a minute of this machine. */
+const affords = (username: string, compute: Endpoint['compute']): boolean => {
+  const { credits, source } = walletOf(username);
+  return canPay(username) && (!!source || credits >= microPerMinute({ compute }));
+};
+/** When the money ends if nobody adds any: with the last minute the credits cover. A card is asked as it goes. */
+function coveredUntil(endpoint: Endpoint): Ms {
+  const { credits, source, refused } = walletOf(endpoint.payer);
+  if (refused) return paidUntil(endpoint);
+  if (source) return Infinity;
+  return paidUntil(endpoint) + Math.floor(credits / microPerMinute(endpoint)) * MINUTE;
+}
+/** After a long absence the card is taken in steps like this one, and what it refuses stays small. */
+const CARD_STEP: number = 100_000_000;
+const stepOf = (endpoint: Endpoint): Ms =>
+  Math.min(DAY, Math.max(10 * MINUTE, (CARD_STEP / microPerMinute(endpoint)) * MINUTE));
 
 /** Every minute that has begun counts, once. */
-function bill(endpoint: Endpoint, until: Ms): boolean {
-  if (endpoint.from === undefined) return true;
+function bill(endpoint: Endpoint, until: Ms): void {
+  if (endpoint.from === undefined) return;
   const minutes = Math.max(0, Math.ceil((until - endpoint.from) / MINUTE) - endpoint.minutes);
-  if (!minutes) return true;
+  if (!minutes) return;
   const micro = Math.round(minutes * microPerMinute(endpoint));
   change(endpoint.id, { minutes: endpoint.minutes + minutes, micro: endpoint.micro + micro });
-  return spend(
+  spend(
     endpoint.payer,
     micro,
     {
@@ -179,18 +201,36 @@ function advance(id: Id, now: Ms): void {
       endpoint.scaleToZero === null
         ? Infinity
         : Math.max(endpoint.lastCallAt ?? 0, endpoint.since) + endpoint.scaleToZero * MINUTE;
-    const paidUntil = endpoint.from + endpoint.minutes * MINUTE;
-    // A day at a time: after a long absence it stops where the money ended, not where somebody looked.
-    const until = Math.min(now, idleAt, Math.max(paidUntil, endpoint.from) + DAY);
-    if (!canPay(endpoint.payer) || !bill(endpoint, until)) return outOfMoney(endpoint, until);
+    // After a long absence it stops where the money ended, not where somebody looked.
+    const covered = coveredUntil(endpoint);
+    const until = Math.min(now, idleAt, covered, paidUntil(endpoint) + stepOf(endpoint));
+    bill(endpoint, until);
     if (until === idleAt) return halt(id, 'scaledToZero', idleAt);
+    if (until === covered || walletOf(endpoint.payer).refused) return outOfMoney(endpoint, until);
     if (until >= now) return;
   }
 }
 
+/** Endpoints that live on the same credits use them up side by side, not one after the other. */
+function nextStop(now: Ms): Ms {
+  const running = Object.values(endpoints.get().byId).filter(({ from }) => from !== undefined);
+  return [...new Set(running.map(({ payer }) => payer))].reduce((stop, payer) => {
+    const mine = running.filter((one) => one.payer === payer);
+    const { credits, source } = walletOf(payer);
+    if (mine.length < 2 || source) return stop;
+    const rate = mine.reduce((sum, one) => sum + microPerMinute(one), 0);
+    const minutes = Math.max(1, Math.floor(credits / rate));
+    return Math.min(stop, Math.min(...mine.map(paidUntil)) + minutes * MINUTE);
+  }, now);
+}
+
 let last = 0;
 export function settle(now = clock.now()): void {
-  for (const id of Object.keys(endpoints.get().byId)) advance(id, now);
+  for (let steps = 0; steps < 500; steps++) {
+    const stop = nextStop(now);
+    for (const id of Object.keys(endpoints.get().byId)) advance(id, stop);
+    if (stop >= now) break;
+  }
   if (last) closeMonths(last, now);
   last = now;
 }
@@ -242,7 +282,7 @@ export async function create(
   if (findEndpoint(input.owner, input.name))
     return no(409, `There is an endpoint called ${input.name} already.`);
   const payer = payerOf(input.owner, by);
-  if (!canPay(payer))
+  if (!affords(payer, input.compute))
     return no(402, 'Add a payment method or credits first: https://huggingface.co/settings/billing');
   const found = await lookUpAs(input.repository, by);
   if (!found.ok) return no(found.status, found.error);
@@ -304,7 +344,7 @@ function failNow(id: Id, message: string): void {
 export async function wake(id: Id, why: 'resume' | 'call' | 'update'): Promise<Done> {
   const endpoint = endpointOf(id);
   if (!endpoint) return no(404, 'Endpoint not found.');
-  if (!canPay(endpoint.payer))
+  if (!affords(endpoint.payer, endpoint.compute))
     return no(402, 'Add a payment method or credits first: https://huggingface.co/settings/billing');
   const at = clock.now();
   const sayings = {

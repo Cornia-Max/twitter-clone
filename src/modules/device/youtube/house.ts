@@ -14,6 +14,7 @@ import {
   inThisWorld,
   postCommunity
 } from './changed';
+import { newOn, postRef, videoRef } from './talk';
 import { countChannel, youtube } from './videos';
 import type { Actor } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
@@ -153,6 +154,7 @@ async function videos(actor: Actor, path: string, text: string): Promise<string>
       lines.push({ what: `turned the comments ${off ? 'off' : 'on'} under ${name}, ${watch(video.id)}` });
     }
   }
+  for (const { id } of meant) if (!wish.undo) newOn(videoRef(id));
   return report(actor.name, 'its YouTube channel', lines);
 }
 
@@ -186,7 +188,7 @@ async function channel(actor: Actor, path: string, text: string): Promise<string
           lane: 'react'
         }).catch(() => null)
       : null;
-    postCommunity(path, words.slice(0, 5000), art ? [art] : undefined);
+    newOn(postRef(path, postCommunity(path, words.slice(0, 5000), art ? [art] : undefined).id));
     lines.push({
       what: `wrote a community post: "${words.slice(0, 200)}"${wish.picture && !art ? ' (without the picture, which nobody could draw just now)' : ''}, ${link}`
     });

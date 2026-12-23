@@ -13,7 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
-import { openUrl, toast } from '@/os/api';
+import { openUrl, toast, useOnScreen } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { pickFiles } from '@/ui/file-picker';
 import { bytes, timeAgo, timeOfDay } from '@/ui/format';
@@ -216,10 +216,12 @@ function Conversation({ id }: { id: Id }): React.JSX.Element {
   const messages = thread?.messages ?? [];
   const typing = (thread?.typingUntil ?? 0) > now;
   const way = reachable(id);
+  const onScreen = useOnScreen('linkedin');
   useEffect(() => {
+    if (!onScreen) return;
     markRead(id);
     end.current?.scrollIntoView({ block: 'end' });
-  }, [id, messages.length, typing]);
+  }, [id, messages.length, typing, onScreen]);
   const lastMine = messages.findLast(({ from }) => from === 'player');
   return (
     <>

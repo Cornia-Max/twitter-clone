@@ -17,7 +17,7 @@ import { carryOutAll, FEATURES, inPlainWords, tidy } from './change';
 import { once } from './cast';
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
-import { licenseIn } from './open';
+import { licenseIn, morningIn } from './open';
 import { colleague, staffLines } from './staff';
 import type { Id, Ms } from '@/contracts/common';
 import type { Feature } from '../chat/rules';
@@ -51,7 +51,7 @@ house: text = how the assistant shall talk in every chat, written to the assista
 welcome: text on the first screen, at most 8 words. banner: a line across the top of the app. accent: text = colour of the buttons as #rrggbb, one that suits the brand.
 feature_on, feature_off: text = one of the features by id.
 model_price: modelId, number = dollars per million output tokens, second = per million input tokens. model_plans: modelId, items = ids of the plans that get it; empty takes it out of the app. retire: modelId, switched off for good.
-open_weights: modelId, the weights are given away on Hugging Face for good: anybody can copy, change and run the model, and no copy can be called back. text = the licence: apache-2.0, mit, own or research; items = [the maker's own conditions, or what to say with it]. Whoever is responsible for safety says once what it means.
+open_weights: modelId, the weights are given away on Hugging Face for good: anybody can copy, change and run the model, and no copy can be called back. text = the licence: apache-2.0, mit, own or research; items = [the maker's own conditions, or what to say with it]; number = in how many days, null for right now; second = 1 when people shall leave name and address first. Whoever is responsible for safety says once what it means.
 pause: the app goes offline for everybody, text = what it says. resume: back again.
 site: text = what shall be different on the front page of the company's website. terms: text = what changes in the terms of use or the usage policy.`;
 
@@ -133,8 +133,9 @@ export function changeOf(labId: Id, raw: Raw): Change | null {
               kind,
               modelId,
               license: licenseIn(text ?? '') ?? 'own',
-              gated: false,
-              text: items?.join(' ') ?? ''
+              gated: second === 1,
+              text: items?.join(' ') ?? '',
+              ...(number && number > 0 && { at: morningIn(number) })
             }
           : null;
       case 'pause':

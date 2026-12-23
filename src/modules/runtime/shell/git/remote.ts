@@ -5,6 +5,7 @@ import { failureCode, request, resolveHost } from '../host/network';
 import { Fatal } from '../host/proc';
 import { importReal, realCommits, units } from './github';
 import { fetchHub, hubBranches, isHub, pushHub } from './huggingface';
+import { savedLogins } from './logins';
 import { volumeFiles } from './objects';
 import { Refs, Repo } from './repo';
 import type { RealBranch } from './github';
@@ -122,8 +123,9 @@ interface Login {
 export async function signIn(p: Proc, repo: Repo | null, address: Address): Promise<Login> {
   const github = tryService('github');
   const store = `${p.env.HOME || p.host.home}/.git-credentials`;
-  const lines = (await p.fs.readText(store).catch(() => '')).split('\n');
-  const saved = lines.map((l) => parseUrl(`${l}/x`)).find((a) => a?.host === address.host && a.secret);
+  const saved = (await savedLogins(p))
+    .map((l) => parseUrl(`${l}/x`))
+    .find((a) => a?.host === address.host && a.secret);
   let { user, secret } = address;
   // https://TOKEN@github.com puts the token where the name goes.
   if (user && !secret && github?.verifyToken(user)) secret = user;

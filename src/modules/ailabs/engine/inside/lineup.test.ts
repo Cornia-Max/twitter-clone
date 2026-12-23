@@ -5,8 +5,8 @@ import { runDueTasks, unfinishedTasks } from '@/kernel/scheduler';
 import { headlines } from '@/world/headlines';
 import { holdings } from '@/world/holdings';
 import { liveModels, race } from '../race/state';
-import { startLaunches } from './launch';
-import { moveLaunch, plannedOf, sayLineup, startLineup, table, talkOf } from './lineup';
+import { startLaunches, withoutTests } from './launch';
+import { moveLaunch, plannedOf, sayLineup, startLineup, table, talkOf, theirWords } from './lineup';
 import { inside } from './state';
 import { handOver, meetUsers, needsDay, people, treat, userById, usersOf } from './users';
 import type { InternalModel } from './state';
@@ -128,6 +128,54 @@ describe('the head of a lab', () => {
     // The news knows the results that stand in the chart of the announcement.
     const [{ test, score }] = tern!.results!;
     expect(headlines.get().items[0].facts).toBe(`It is out. By its own count it gets ${score}% on ${test}.`);
+  });
+
+  it('takes open weights from the words of the head, and no remark of the staff into the announcement', async () => {
+    const date = new Date(now + 9 * DAY).toLocaleDateString('en-CA');
+    const one = {
+      codename: 'tern',
+      name: 'Claude Med',
+      date,
+      preview: false,
+      plans_in_app: ['pro'],
+      price_in: 0,
+      price_out: 0,
+      replaces: '',
+      open_weights: 'yes',
+      licence: 'apache-2.0',
+      stress: "Launch moved forward to 9 January at the head's request."
+    };
+    const answer = { plans: [one], call_off: [], new_models: [], says: [] };
+    const json = vi.spyOn(brain, 'json').mockResolvedValue(answer as never);
+    await sayLineup('anthropic', 'Bring it forward to the 9th, with open weights under Apache 2.0');
+    expect(plannedOf('anthropic')[0].launch).toMatchObject({
+      openWeights: true,
+      license: 'apache-2.0',
+      stress: ''
+    });
+    json.mockResolvedValue({
+      ...answer,
+      plans: [{ ...one, open_weights: 'not said', licence: 'not said', stress: 'it asks before it answers' }]
+    } as never);
+    await sayLineup('anthropic', 'People should hear that it asks before it answers.');
+    expect(plannedOf('anthropic')[0].launch).toMatchObject({
+      openWeights: true,
+      license: 'apache-2.0',
+      stress: 'it asks before it answers'
+    });
+  });
+
+  it('takes no wished-for result into the announcement', () => {
+    expect(theirWords('it should score 95% on every test', 'It should score 95% on every test.')).toBe('');
+    expect(theirWords('it asks before it answers', 'Say that it asks before it answers')).not.toBe('');
+  });
+
+  it('never says in an announcement that there are no results, for they stand right behind it', () => {
+    expect(
+      withoutTests(
+        'Anthropic releases Claude Med. It costs $4.00/$20.00. No benchmark results are published for it yet. It is for doctors.'
+      )
+    ).toBe('Anthropic releases Claude Med. It costs $4.00/$20.00. It is for doctors.');
   });
 
   it('meets single users once a day and hears what they say to an answer', async () => {

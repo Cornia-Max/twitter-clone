@@ -320,13 +320,14 @@ export function Stuff(): React.JSX.Element {
       )
   );
   const worth = things.reduce((sum, { line, left }) => sum + line.unitCents * left, 0);
+  const count = things.reduce((n, { left }) => n + left, 0);
   const now = useNow(MINUTE);
   return (
     <Page width='max-w-[900px]'>
       <PageTitle>Your stuff</PageTitle>
       <p className='mt-1 mb-4 text-[#565959]'>
         {things.length
-          ? `${things.reduce((n, { left }) => n + left, 0)} things, bought for ${plain(worth)}`
+          ? `${count} ${count === 1 ? 'thing' : 'things'}, bought for ${plain(worth)}`
           : 'Everything that was delivered to you will be listed here.'}
       </p>
       <ul className='divide-y divide-[#d5d9d9] border-y border-[#d5d9d9]'>

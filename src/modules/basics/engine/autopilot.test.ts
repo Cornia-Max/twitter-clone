@@ -193,7 +193,7 @@ it('does what was agreed, also when nothing is left for the player to answer', a
     open: [],
     kind: 'routine',
     costs_usd: 0,
-    comes_in: false,
+    comes_in: true,
     acts: [act],
     ask: null
   };
@@ -201,7 +201,7 @@ it('does what was agreed, also when nothing is left for the player to answer', a
   ring();
   await pass(60_000);
   const line = autopilot.get().log.find((l) => l.act === 'date')!;
-  expect(line.title).toBe('Ann Lee: the shelf');
+  expect(line).toMatchObject({ title: 'Ann Lee: the shelf', income: true });
   // The log looks the call up again when its turn comes, and calls everything off that is not found.
   const found = await matterOf(pilotOf('co')!, line.matter);
   expect(found?.stamp).toBe(line.stamp);

@@ -52,6 +52,8 @@ export interface FollowerWave {
   amount: number;
   /** The post that won them. */
   postId?: Id;
+  /** The place whose head they follow. They come over weeks, however fast others answer, and only while that is so. */
+  placeId?: Id;
 }
 
 export interface StoredPost extends XPost {

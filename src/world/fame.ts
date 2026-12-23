@@ -71,7 +71,11 @@ jokes: 3 to 6 running jokes, nicknames or phrases around it that people really u
 heart: "loved" when there are people who defend it in arguments, wait up for what it brings out and tell their friends about it unasked, however many others moan; "liked" when people use it and are content; "endured" when people only put up with it, such as a cable company.
 shares: of 100 people who write something under its posts, how many are fans, everyday users, people who swear by a rival, critics, and people without an opinion. Whoever is there follows it, and most follow it because they like it: under a loved name about half are fans and one in ten is a critic; under a liked one a third are fans; under an endured one hardly anybody is.
 shares are whole numbers that add up to 100.
-Every entry in at most twelve words, the way such people put it, not a press office. Only what is really widely said. Fewer entries where you do not know more.`;
+Every entry is what one of them would say out loud, in at most twelve words, not a press office and not a description of them: "never going back to paper maps" and "my grandmother has the same one", not "wait for every new model" or "moan about the price". Only what is really widely said.`;
+
+/** What is not asked for by name at the very end comes back with two entries. */
+const FULL_LENGTH =
+  'Each list in full, every entry different from the others and in their own words: 4 to 7 settled, 6 to 9 fans, 4 to 6 users, 2 to 4 rivals, 2 to 4 critics, 3 to 6 jokes. Fewer only where hardly anybody has heard of it.';
 
 const Answer = z.object({
   known: z.enum(['everybody', 'trade', 'few']),
@@ -165,13 +169,22 @@ export async function fameOf(actor: Actor | undefined, lane: Lane = 'react'): Pr
 }
 
 async function learn(actor: Actor, lane: Lane): Promise<Fame | undefined> {
-  const answer = await brain.json({
-    task: 'world.fame',
-    lane,
-    system: SYSTEM,
-    prompt: `<organisation>\n${actor.name}${actor.handles.x ? `, @${actor.handles.x} on X` : ''}${actor.website ? `, ${actor.website}` : ''}${actor.reach > 1 ? `, about ${actor.reach.toLocaleString('en-US')} followers` : ''}\n${oneLine(actor.bio ?? actor.headline ?? '').slice(0, 400)}\n</organisation>\nToday is ${new Date(clock.now()).toDateString()}.`,
-    schema: Answer
-  });
+  const ask = (more = ''): Promise<z.infer<typeof Answer>> =>
+    brain.json({
+      task: 'world.fame',
+      lane,
+      system: SYSTEM,
+      prompt: `<organisation>\n${actor.name}${actor.handles.x ? `, @${actor.handles.x} on X` : ''}${actor.website ? `, ${actor.website}` : ''}${actor.reach > 1 ? `, about ${actor.reach.toLocaleString('en-US')} followers` : ''}\n${oneLine(actor.bio ?? actor.headline ?? '').slice(0, 400)}\n</organisation>\nToday is ${new Date(clock.now()).toDateString()}.\n${more}${FULL_LENGTH}`,
+      schema: Answer
+    });
+  const first = await ask();
+  // With two things to say, a hundred people say the same two things.
+  const thin = first.known === 'everybody' && tidy(first.fans, 9).length < 4;
+  const answer = thin
+    ? await ask(
+        `Asked before, you gave ${first.fans.length} things its fans say: ${JSON.stringify(first.fans)}. That is not enough for a crowd of them.\n`
+      ).catch(() => first)
+    : first;
   const part = (value: number): number => (Number.isFinite(value) ? Math.max(0, value) : 0);
   // Some answers say 0.35 for 35 of 100.
   const said = Object.values(answer.shares).reduce((sum, one) => sum + part(one), 0);
@@ -182,9 +195,10 @@ async function learn(actor: Actor, lane: Lane): Promise<Fame | undefined> {
     answer.shares.others * whole
   ];
   // Asked twice, Claude counts them differently each time. A name people love is one with fans, every time.
-  const loved = answer.heart === 'loved';
-  const fans = loved ? Math.max(part(answer.shares.fans * whole), 48) : answer.shares.fans * whole;
-  const critics = loved ? Math.min(part(answer.shares.critics * whole), 10) : answer.shares.critics * whole;
+  const { heart } = answer;
+  const [least, most] = heart === 'loved' ? [48, 10] : heart === 'liked' ? [38, 14] : [0, 100];
+  const fans = Math.max(part(answer.shares.fans * whole), least);
+  const critics = Math.min(part(answer.shares.critics * whole), most);
   const total = [fans, users, rivals, critics, others].reduce((sum, one) => sum + part(one), 0);
   const plain = plainly(actor);
   const share = (value: number): number => Math.round((part(value) / total) * 100);
@@ -284,7 +298,7 @@ const FEELS: Partial<Record<Stance, { item: string; weight: number }[]>> = {
     { item: 'scheming', weight: 2 },
     { item: 'veteran', weight: 2 },
     { item: 'jesting', weight: 2 },
-    { item: 'ravenous', weight: 1 },
+    { item: 'eager', weight: 1 },
     { item: 'on guard', weight: 1 },
     { item: 'ribbing', weight: 1 }
   ],
@@ -335,7 +349,7 @@ So nobody asks who that is, whether it is true, for proof, numbers, a source or 
 - Who can not stand it says why, in one line.${about('critics', 'With', 1)}
 - Who has no opinion talks about something else in the ${what}, or about themselves.${about('jokes', 'Jokes everybody here gets', 2)}
 First of all: is this ${what} good news, no news or bad news for those who use it?
-- Good news or no news: the word after FAN and after "uses … every day" is how this person feels and how ${what === 'post' ? 'their comment' : 'what they write'} sounds, whatever their nature. A note for you: nobody writes the word itself. jubilant: nothing but joy. grateful: for one certain thing it once did for them. scheming: what they will do with it now. veteran: was here before everybody and was right. jesting: a joke as with a friend. ravenous: wants it now, or the next one already. on guard: takes its side. ribbing: laughs at it, lovingly. practical: tells what it did for them this week. contented: this makes their day easier, and how. inquisitive: where to turn it on. grumbling: as about family, and stays. A happy ${what === 'post' ? 'comment' : 'post'} is happy to its last word: no "but", no condition, no worry about the bill, no "better be".
+- Good news or no news: the word after FAN and after "uses … every day" is how this person feels and how ${what === 'post' ? 'their comment' : 'what they write'} sounds, whatever their nature. A note for you: nobody writes the word itself. jubilant: nothing but joy. grateful: for one certain thing it once did for them. scheming: what they will do with it now. veteran: was here before everybody and was right. jesting: a joke as with a friend. eager: wants it now, or the next one already. on guard: takes its side. ribbing: laughs at it, lovingly. practical: tells what it did for them this week. contented: this makes their day easier, and how. inquisitive: where to turn it on. grumbling: as about family, and stays. A happy ${what === 'post' ? 'comment' : 'post'} is happy to its last word: no "but", no condition, no worry about the bill, no "better be".
 - Bad news (dearer, less, worse, taken away, closed, a promise broken, somebody harmed): these words count for nothing. Whoever loves it is hit hardest: betrayed, furious, sad, sarcastic, says what it does to them, says they are leaving. One in five defends it.
 What is on their minds is no list to work through: only what fits this very ${what} is said, and no complaint comes twice.
 </standing>`;
@@ -347,7 +361,7 @@ Everybody here knows who ${name} is (${settled[0]}), and nobody asks.
 - SUPPORTERS back them, out loud and glad about it: what they like about this very ${what}, why they voted for it or would, a cheer, a joke at the cost of the other camp.
 - OPPONENTS are against them, just as loud: what they dislike about this very ${what}, what they would rather see done, a joke at the cost of this camp.
 - Who has no opinion talks about what it means for them, or about something else in the ${what}.
-Both camps are equally clever, equally funny and get equally many lines, whoever this is and whatever country or party it is about. They argue about what is said and decided here and about positions everybody knows. No rumours, no crimes nobody was convicted of, nothing about health, family or private life, no hate against groups of people, no threats, no call to vote.
+Both camps are equally clever, equally funny and get equally many lines, whoever this is and whatever country or party it is about. Nobody asks for figures or a source. Laughter is spelled as English spells it: lol, haha. They argue about what is said and decided here and about positions everybody knows. No rumours, no crimes nobody was convicted of, nothing about health, family or private life, no hate against groups of people, no threats, no call to vote.
 </standing>`;
 
 const plainWords = (text: string): string =>

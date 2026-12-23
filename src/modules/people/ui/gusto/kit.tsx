@@ -197,7 +197,14 @@ export function Facts({
               className='flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-b border-(--g-line) py-3 text-[15px] leading-6 last:border-0'
             >
               <dt className='font-semibold'>{row[0]}</dt>
-              <dd className='text-right text-(--g-soft)'>{row[1]}</dd>
+              <dd
+                className={cn(
+                  'text-(--g-soft)',
+                  typeof row[1] === 'string' && row[1].length > 60 ? 'basis-full' : 'text-right'
+                )}
+              >
+                {row[1]}
+              </dd>
             </div>
           )
       )}

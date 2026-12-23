@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { createElement, useEffect, useState } from 'react';
 import cn from 'clsx';
 import { os, isOnline } from '@/os/api';
-import { HtmlFrame } from '@/ui/html-frame';
+import { tryService } from '@/kernel/services';
 import { LivePage } from '@/ui/live-page';
 import { Spinner } from '@/ui/spinner';
 import { readable, startSpace, stopSpace, useApp, visit } from '../../engine/running';
+import { fileAt, staticHost } from '../../engine/static-spaces';
 import { gradientOf, stageOf } from '../cards';
 import { A, btn, Icon, line, link, Notice, useFollow, Waiting, wrap } from '../kit';
 import { GradioPage } from './gradio';
-import { useStaticSite } from './static-site';
 import type { ReactNode } from 'react';
+import type { RepoRecord } from '../../engine/types';
 import type { RepoView } from './view';
 
 /** The app itself fills the page below the thin header. */
@@ -20,30 +21,11 @@ export function SpacePage({ repo }: { repo: RepoView }): React.JSX.Element {
 function OwnSpace({ repo }: { repo: RepoView }): React.JSX.Element {
   const record = repo.record;
   const sdk = repo.meta.sdk;
-  const site = useStaticSite(sdk === 'static' ? record : undefined);
-  const follow = useFollow();
   const app = record?.files.some(
     ({ path }) => path === (repo.meta.appFile ?? (sdk === 'docker' ? 'Dockerfile' : 'app.py'))
   );
   if (sdk === 'static') {
-    if (site.loading) return <Waiting rows={3} className={cn(wrap, 'flex-1 pt-10')} />;
-    if (site.html)
-      return (
-        <div className='min-h-[480px] flex-1'>
-          <HtmlFrame
-            html={site.html}
-            title={repo.name}
-            scripts
-            className='h-full min-h-[480px] w-full bg-white'
-            onMessage={(data) => {
-              const message = data as { type?: string; href?: string } | null;
-              if (message?.type !== 'link' || !message.href) return false;
-              follow(message.href);
-              return true;
-            }}
-          />
-        </div>
-      );
+    if (record && fileAt(record, '/')) return <StaticSpace key={record.id} repo={record} />;
     return (
       <Stage repo={repo} title='No application file'>
         <p>This Space has no {repo.meta.appFile ?? 'index.html'}.</p>
@@ -84,6 +66,25 @@ function OwnSpace({ repo }: { repo: RepoView }): React.JSX.Element {
         </A>
       </p>
     </Stage>
+  );
+}
+
+/** A website with an address of its own: its links lead through it, and its scripts reach the addresses of this world. */
+function StaticSpace({ repo }: { repo: RepoRecord }): React.JSX.Element | null {
+  const home = `https://${staticHost(repo.id)}/`;
+  const [url, setUrl] = useState(home);
+  const follow = useFollow();
+  const View = tryService('deploymentView');
+  if (!View) return <Waiting rows={3} className={cn(wrap, 'flex-1 pt-10')} />;
+  return (
+    <div className='h-[480px] flex-1'>
+      {createElement(View, {
+        key: repo.head,
+        projectId: '',
+        url,
+        onNavigate: (to) => (to.startsWith(home) ? setUrl(to) : follow(to))
+      })}
+    </div>
   );
 }
 
@@ -167,7 +168,7 @@ function RealSpace({ repo }: { repo: RepoView }): React.JSX.Element {
     return (
       <div className='min-h-[480px] flex-1'>
         <LivePage
-          url={`https://${repo.id.toLowerCase().replace(/[/._]/g, '-')}.static.hf.space/index.html`}
+          url={`https://${staticHost(repo.id)}/index.html`}
           theme={theme}
           className='h-full min-h-[480px] w-full'
           onMessage={(message) => {

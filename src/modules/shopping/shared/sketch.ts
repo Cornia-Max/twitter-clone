@@ -42,6 +42,7 @@ export async function sketch(
     try {
       const { drawings } = await brain.json({
         task,
+        uninformed: true,
         lane,
         system,
         prompt: group.map(({ what }, i) => `<${refs[i]}>${oneLine(what)}</${refs[i]}>`).join('\n'),

@@ -14,6 +14,7 @@ import { startConsequences } from './consequences';
 import { askAgain, correctHandles } from './counts';
 import { startDelegates } from './delegates';
 import { startDms } from './dms';
+import { followHeads, startHead } from './head';
 import { startHelping } from './helper';
 import { startFamous } from './famous';
 import { startFans } from './fans';
@@ -42,9 +43,12 @@ export function startX(): Unsubscribe[] {
   provide('social', social);
   contributeBrief('x', xBrief);
   for (const login of accountsOf('x')) openPlayerAccount(login);
+  followHeads();
   return [
     bus.on('account.created', (login) => {
-      if (login.service === 'x') openPlayerAccount(login);
+      if (login.service !== 'x') return;
+      openPlayerAccount(login);
+      followHeads();
     }),
     keepPace(hastenReactions),
     secrets.subscribe(noticeClaude),
@@ -55,6 +59,7 @@ export function startX(): Unsubscribe[] {
     ...startWaves(),
     ...startFamous(),
     ...startFans(),
+    ...startHead(),
     ...startModeration(),
     ...startNotes(),
     ...startDms(),

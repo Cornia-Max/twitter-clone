@@ -6,6 +6,7 @@ import { runDueTasks } from '@/kernel/scheduler';
 import { availableCents, money } from '@/world/money';
 import { CATALOGUE } from './catalogue';
 import { homeAddress, selectedLines } from './cart';
+import { canClaim, openCase, settle } from './claims';
 import { cancelParcel, orderById, payBack, placeOrder } from './orders';
 import { quote } from './quote';
 import { watchTheDoor } from './door';
@@ -173,6 +174,29 @@ describe('delivery', () => {
     await passTo(TUESDAY + 20 * DAY);
     expect(delivered).toHaveLength(0);
     expect(balance()).toBe(before);
+  });
+});
+
+describe('claims', () => {
+  it('are opened once at a time, only for what was delivered, and paid once', async () => {
+    const before = balance();
+    const { id } = placed(buy(card, checking));
+    amazon.set((s) => void (s.orders[0].parcels[0].fate = 'stolen'));
+    const now = (): StoredOrder => orderById(id) as StoredOrder;
+    expect(canClaim(now(), 0)).toMatch('not marked as delivered');
+    await passTo(TUESDAY + 12 * DAY);
+    expect(canClaim(now(), 0)).toBe(true);
+    const due = openCase(id, 0, 'The step was empty.');
+    expect(due).toBeGreaterThan(clock.now() + DAY);
+    expect(canClaim(now(), 0)).toMatch('open already');
+    amazon.set((s) => void Object.assign(s.orders[0].cases?.[0] ?? {}, { outcome: 'denied' }));
+    expect(canClaim(now(), 0)).toBe(true);
+    const paid = settle(id, 0, undefined, clock.now());
+    expect(balance()).toBeLessThanOrEqual(before);
+    expect(paid).toBeGreaterThan(0);
+    expect(now().lines[0].gone).toBe(1);
+    expect(settle(id, 0, undefined, clock.now())).toBe(0);
+    expect(canClaim(now(), 0)).toMatch('refunded');
   });
 });
 

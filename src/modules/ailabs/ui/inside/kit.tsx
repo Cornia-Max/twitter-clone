@@ -1,5 +1,6 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
 import cn from 'clsx';
+import { brainAvailable } from '@/brain';
 import { os } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
 import { Spinner } from '@/ui/spinner';
@@ -129,6 +130,13 @@ export function Waiting({
   onAgain: () => void;
 }): React.JSX.Element | null {
   const { state } = working.use((s) => ({ state: s.by[work] }));
+  const again = useRef(onAgain);
+  useEffect(() => void (again.current = onAgain));
+  // Claude has been connected since then: nobody has to ask twice.
+  const back = state === 'no_key' && brainAvailable('live');
+  useEffect(() => {
+    if (back) again.current();
+  }, [back]);
   if (!state) return null;
   return state === 'busy' ? (
     <p role='status' className='flex items-center gap-2.5 py-5 text-[14px] text-(--soft)'>

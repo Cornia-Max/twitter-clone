@@ -69,6 +69,13 @@ export function Prime(): React.JSX.Element {
     setPaying(false);
   };
 
+  const abroad = address && !hasWarehouses(address.countryCode) && (
+    <Note tone='warn' title={`Free delivery is not available in ${address.country}`} className='my-4'>
+      Orders to {address.city} come from the United States and cost shipping, also for members. Member prices
+      and deals apply.
+    </Note>
+  );
+
   if (prime.active && !(prime.canceled && paying))
     return (
       <Page width='max-w-[820px]'>
@@ -85,6 +92,7 @@ export function Prime(): React.JSX.Element {
                 : `Renews on ${day(prime.until)} for ${PRIME[prime.plan ?? 'month'].label}.`}
           </p>
         </div>
+        {abroad}
         <ul className='mt-5 grid gap-4 @2xl:grid-cols-3'>
           {BENEFITS.map(([title, text]) => (
             <li key={title}>
@@ -151,12 +159,7 @@ export function Prime(): React.JSX.Element {
             Your payment was declined. Choose another payment method to get your benefits back.
           </Note>
         )}
-        {address && !hasWarehouses(address.countryCode) && (
-          <Note tone='warn' title={`Free delivery is not available in ${address.country}`} className='mb-4'>
-            Orders to {address.city} come from the United States and cost shipping, also for members. Member
-            prices and deals apply.
-          </Note>
-        )}
+        {abroad}
         {problem && (
           <Note tone='error' title='There was a problem' className='mb-4'>
             {problem}

@@ -155,6 +155,9 @@ export function New({ repository }: { repository: string }): React.JSX.Element {
               <span>{taskOf(model.task)?.name ?? (model.handler ? 'Its own handler.py' : model.task)}</span>
               {!!model.params && <span>{`${paramCount(model.params)} params`}</span>}
               {model.bytes > 0 && <span>{`${gb(model.bytes)} of weights`}</span>}
+              {model.sizeInvented && (
+                <span>The size of the real model is not public: this one is made up.</span>
+              )}
             </p>
             <WhoAnswers kind={model.kind} />
             {model.kind === 'empty' && (

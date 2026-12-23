@@ -6,7 +6,7 @@ import { shortDate } from '@/ui/format';
 import { castInside, castKey, needsCast, working } from '../../engine/inside/cast';
 import { features, featuresOf } from '../../engine/inside/features';
 import { inside, internalsOf, wanted } from '../../engine/inside/state';
-import { cardsOf, movePlan, serve, takeBack } from '../../engine/inside/wanted';
+import { cardsOf, movePlan, serve, speakUp, takeBack, unsaidOf } from '../../engine/inside/wanted';
 import { greeting, lineupKey, sayLineup, table, talkOf } from '../../engine/inside/lineup';
 import { dollars } from '../../engine/race/price';
 import { modelById } from '../../engine/race/state';
@@ -183,7 +183,6 @@ export function Lineup(): React.JSX.Element {
     asking: s.by[lineupKey(lab.id)]
   }));
   const [text, setText] = useState('');
-  const [last, setLast] = useState('');
   const [trouble, setTrouble] = useState('');
   const missing = !state && needsCast(lab.id);
   useEffect(() => {
@@ -192,7 +191,7 @@ export function Lineup(): React.JSX.Element {
   // The calendar begins today and does not crawl on while somebody drags in it.
   const [from] = useState(() => new Date(clock.now()).setHours(0, 0, 0, 0));
   const start = now - from > 1.5 * DAY ? new Date(now).setHours(0, 0, 0, 0) : from;
-  const { plans } = wanted.use((s) => ({ plans: s.plans }));
+  const { plans, unsaid } = wanted.use((s) => ({ plans: s.plans, unsaid: s.unsaid }));
   const cards = cardsOf(lab.id, models, plans, now);
   const planned = cards.filter(({ standing }) => standing !== 'out');
   const out = cards.filter(({ standing }) => standing === 'out');
@@ -205,10 +204,18 @@ export function Lineup(): React.JSX.Element {
     if (ideas && !state && asking !== 'busy') serve(lab.id);
   }, [ideas, state, asking, waiting.length, lab.id]);
   const months = [0, 30, 60, 90].map((days) => ({ days, at: start + days * DAY }));
-  const tell = (words: string): void => {
-    setLast(words);
-    void sayLineup(lab.id, words);
+  const tell = (words: string): void => void sayLineup(lab.id, words);
+  /** What got no answer: the last thing the head said, or else a plan nobody has said anything to. */
+  const again = (): void => {
+    const last = talk.at(-1);
+    if (last && !last.who) tell(last.text);
+    else void speakUp(lab.id);
   };
+  const quiet = unsaidOf(lab.id, unsaid).length > 0;
+  useEffect(() => {
+    // The page was closed while they talked, or before they came to it.
+    if (quiet && !asking) void speakUp(lab.id);
+  }, [quiet, asking, lab.id]);
   return (
     <Body title='Line-up' text={greeting(lab.id)}>
       <Main className='mt-5 h-14! w-full text-[17px]!' onClick={() => go('/lineup/new')}>
@@ -298,7 +305,7 @@ export function Lineup(): React.JSX.Element {
           Tell them
         </Outline>
       </form>
-      <Waiting work={lineupKey(lab.id)} text='They look at the calendar' onAgain={() => last && tell(last)} />
+      <Waiting work={lineupKey(lab.id)} text='They look at the calendar' onAgain={again} />
       {talk.length > 0 && (
         <ol className='mt-5 grid gap-3' aria-live='polite'>
           {talk.slice(-4).map((one) => (

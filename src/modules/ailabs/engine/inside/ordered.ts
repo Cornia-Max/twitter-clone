@@ -8,7 +8,7 @@ import { declareIncident, incidentsOf, isOpen, PAGES, updateIncident } from '../
 import { carryOutAll } from './change';
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
-import { licenseIn, LICENSES } from './open';
+import { callOffOpening, licenseIn, LICENSES, morningIn, plannedOpening } from './open';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 import type { Change } from './change';
@@ -132,14 +132,16 @@ export function orderedPowers(actor: Actor): Power[] {
           LICENSES
         )
           .map(({ name }) => name)
-          .join(', ')}), and conditions if there are any`,
+          .join(
+            ', '
+          )}), and conditions if there are any. amount: in how many days, when a later day was named; nothing for right now`,
         allow: ({ text = '' }: AbilityArgs) =>
           !namedModel(text, closed)
             ? `text has to begin with one of: ${closed.map(({ name }) => name).join(', ')}`
             : licenseIn(text)
               ? true
               : 'needs a licence: ask which one',
-        run: ({ text = '' }) => {
+        run: ({ text = '', amount }) => {
           const model = namedModel(text, closed)?.model;
           const license = licenseIn(text);
           return make(
@@ -149,9 +151,29 @@ export function orderedPowers(actor: Actor): Power[] {
                 modelId: model.id,
                 license,
                 gated: /\bgated?\b|name and (an )?(e-?mail|address)/i.test(text),
-                text: license === 'own' ? halves(text)[1] : ''
+                text: license === 'own' ? halves(text)[1] : '',
+                ...(amount && amount > 0 && { at: morningIn(amount) })
               }
           );
+        }
+      })
+    );
+  const planned = own.filter(({ id }) => plannedOpening(id));
+  if (planned.length)
+    list.push(
+      power({
+        id: 'call_off_open_weights',
+        what: `call off that the weights of a model are given away on the day that was set: ${planned.map(({ name }) => name).join(', ')}. text: the model's name`,
+        public: false,
+        allow: ({ text = '' }: AbilityArgs) =>
+          namedModel(text, planned)
+            ? true
+            : `text has to be one of: ${planned.map(({ name }) => name).join(', ')}`,
+        run: ({ text = '' }) => {
+          const model = namedModel(text, planned)?.model;
+          return model && callOffOpening(lab.id, model.id)
+            ? `The weights of ${model.name} stay with ${lab.name}: the opening was called off.`
+            : '';
         }
       })
     );

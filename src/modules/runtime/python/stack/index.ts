@@ -18,7 +18,7 @@ import {
   routeOf,
   treeOf
 } from './hub-api';
-import type { HubDone, HubRepo, HubService, RepoType } from '@/contracts/hub';
+import type { HubDone, HubRepo, HubService, RepoType, SpaceSdk } from '@/contracts/hub';
 import type { Unsubscribe } from '@/contracts/common';
 import type { HubRoute } from './hub-api';
 import type { SimRequest, SimResponse } from '@/contracts/web';
@@ -235,13 +235,19 @@ async function answer(
       type?: RepoType;
       private?: boolean;
       visibility?: string;
+      sdk?: SpaceSdk;
     };
     const type = asked.type ?? 'model';
     const id = asked.name.includes('/') ? asked.name : `${asked.organization ?? user.username}/${asked.name}`;
     const page = `https://huggingface.co/${type === 'model' ? '' : `${type}s/`}${id}`;
     if (await find(hub, id, type))
       return json(409, { error: `You already created this ${type} repo`, url: page });
-    const made = hub.createRepo({ id, type, private: asked.private ?? asked.visibility === 'private' });
+    const made = hub.createRepo({
+      id,
+      type,
+      private: asked.private ?? asked.visibility === 'private',
+      sdk: asked.sdk
+    });
     if (!made.ok)
       return problem(/^40[13]/.test(made.error) ? Number(made.error.slice(0, 3)) : 400, made.error);
     return json(200, { url: page, name: id, id });

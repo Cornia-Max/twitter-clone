@@ -6,8 +6,8 @@ import { useChair } from '../../engine/inside/lab';
 import { features } from '../../engine/inside/features';
 import { appKey } from '../../engine/inside/behaviour';
 import { messages } from '../../engine/inside/messages';
-import { anyModel, inside, internalById } from '../../engine/inside/state';
-import { planById } from '../../engine/inside/wanted';
+import { anyModel, inside, internalById, wanted } from '../../engine/inside/state';
+import { planById, whereIs } from '../../engine/inside/wanted';
 import { people } from '../../engine/inside/users';
 import { labEntry } from '../../engine/race/labs';
 import { PAGES } from '../../engine/status';
@@ -48,6 +48,7 @@ export function LabInside({
   const lab = labEntry(labId);
   const chair = useChair(labId);
   inside.use((s) => s.models);
+  wanted.use((s) => s.became);
   const { ordered } = features.use((s) => ({ ordered: s.byId }));
   const { users } = people.use((s) => ({ users: s.users }));
   const { chats } = messages.use((s) => ({ chats: s.chats }));
@@ -106,7 +107,7 @@ export function LabInside({
       );
     if (page === 'lineup' && id === 'new') return <NewModel key='new' />;
     if (page === 'lineup' && id === 'change' && step && planById(step))
-      return <NewModel key={step} about={step} />;
+      return <NewModel key={step} about={whereIs(step)} />;
     if (page === 'lineup') return <Lineup />;
     if (page === 'products') return <Products />;
     if (page === 'status') return <Status />;

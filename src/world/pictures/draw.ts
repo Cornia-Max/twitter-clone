@@ -324,6 +324,7 @@ ${logos.length ? `<logos>${logos.map((key) => `logo:${key}`).join(', ')}</logos>
       url,
       width,
       height,
+      sizeBytes: picture.size,
       alt: easel.title || brief.slice(0, 200),
       provenance: by?.real ? 'simulated' : 'fictional'
     };

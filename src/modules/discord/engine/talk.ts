@@ -47,6 +47,7 @@ import {
   lineText,
   personLine,
   placeText,
+  saidEarlier,
   speakersFor,
   seeFiles,
   transcriptOf,
@@ -340,6 +341,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
   const { text, numbers } = transcriptOf(channel, server);
   const next = numbers.size + 1;
   const lastBy = numbers.get(numbers.size)?.authorId;
+  const before = saidEarlier(channel, server);
   const home = channel.kind === 'thread' ? channelOf(channel.parentId) : channel;
   const moderators = server
     ? handles.filter((h) => permissionsIn(server, byHandle.get(h)!.id, home).has('manage_messages'))
@@ -408,6 +410,8 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       `<people>\n${people.map((actor) => personLine(actor, server, now)).join('\n')}\n</people>`,
       `<at_their_computers>\n${touched.length ? `${touched.join('\n')}\nNobody else here has looked at, run or changed anything of the player's.` : "Nobody here has looked at, run or changed anything of the player's so far."}\n</at_their_computers>`,
       facts,
+      before &&
+        `<player_said_earlier>\nWritten in this channel before the messages below. It was read and it stands; nobody asks for it again.\n${before}\n</player_said_earlier>`,
       `<messages>\n${text}\n</messages>`,
       typing.length
         ? `Being typed right now, there in a moment, not to be said again:\n${typing.join('\n')}`

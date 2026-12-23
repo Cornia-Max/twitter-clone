@@ -1,7 +1,8 @@
 import { brainAvailable, BrainError } from '@/brain';
 import { clamp } from '@/kernel/rng';
-import { actors, getActor } from '@/world/actors';
+import { actors, getActor, rememberActor } from '@/world/actors';
 import { castPeople, countryOf, wasOnceNearby } from '@/world/casting';
+import { faces, mayKeep } from '@/world/faces';
 import { AMERICA, isAmerican } from '@/world/names';
 import { crowd, persona, personaId } from '@/world/personas';
 import { insideMark } from '@/world/story/door';
@@ -80,7 +81,7 @@ function mixOnce(): void {
 /** The same for those in whose place an American would stand today: too few of the others were. */
 function evenOnce(): void {
   const { lives, evened } = crowd.get();
-  if (evened) return;
+  if (evened) return faceOnce();
   const others = seedsOf(worldSeed())
     .filter((seed) => countryOf(seed) === AMERICA)
     .map(personaId)
@@ -90,6 +91,46 @@ function evenOnce(): void {
     for (const id of others) delete s.lives[id];
     s.evened = true;
   });
+  faceOnce();
+}
+
+/** The same for portraits several people had: whoever is known by theirs keeps it, the others put up another picture. */
+function faceOnce(): void {
+  const { lives, faced } = crowd.get();
+  if (faced) return;
+  const { byId: people } = regulars();
+  const { byId } = accounts.get();
+  const taken = new Set(Object.values(lives).map(({ face }) => face));
+  const changes = new Map<Id, string>();
+  const waiting = Object.keys(lives).filter((id) => lives[id].face === undefined);
+  for (const id of waiting) {
+    const seen = byId[id]?.avatarUrl ?? getActor(id)?.avatarUrl;
+    if (seen === undefined || (seen && (taken.has(seen) || !mayKeep(seen)))) continue;
+    taken.add(seen);
+    changes.set(id, seen);
+  }
+  const wear = (): void =>
+    crowd.set((s) => {
+      for (const [id, face] of changes) s.lives[id].face = face;
+      s.faced = true;
+    });
+  wear();
+  const looks = faces();
+  for (const id of waiting) {
+    if (changes.has(id)) continue;
+    const face = looks.profile(id, lives[id].picture, people.get(id)?.age);
+    changes.set(id, face);
+    patchPicture(id, face);
+  }
+  wear();
+}
+
+function patchPicture(id: Id, avatarUrl: string): void {
+  accounts.set((s) => {
+    if (s.byId[id]) s.byId[id].avatarUrl = avatarUrl;
+  });
+  const actor = getActor(id);
+  if (actor) rememberActor({ ...actor, avatarUrl });
 }
 
 const asked = new Map<string, number>();

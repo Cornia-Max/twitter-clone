@@ -8,8 +8,9 @@ import { mirror } from '@/mirror';
 import { getActor, rememberActor } from '@/world/actors';
 import { credit, money } from '@/world/money';
 import { actorOfDomain } from '@/world/desks';
+import { faces } from '@/world/faces';
 import { localName } from '@/world/local-names';
-import { fullName, persona, personaAvatar } from '@/world/personas';
+import { fullName, persona } from '@/world/personas';
 import { getPlayer, player, simulatedPhoneNumber } from '@/world/player';
 import { closeAccount, issue, openCycle } from './billing';
 import { rentLevel } from './home';
@@ -73,7 +74,13 @@ export const ownerSketch = (seed: string, { countryCode }: Pick<GeoPlace, 'count
   return {
     ...one,
     name: known?.name ?? fullName(seed),
-    ...(known && { avatarUrl: personaAvatar(seed, known.presents === 'feminine' ? 'woman' : 'man') }),
+    ...(known && {
+      avatarUrl: faces().any(
+        one.id,
+        known.presents === 'feminine' ? 'woman' : 'man',
+        age < 32 ? age + 18 : age
+      )
+    }),
     age: age < 32 ? age + 18 : age
   };
 };

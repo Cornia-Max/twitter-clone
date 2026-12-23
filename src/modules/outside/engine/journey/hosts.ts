@@ -9,7 +9,7 @@ import { playerName } from '@/world/player';
 import { metresBetween } from '../geo';
 import { dateTime, localIso, parseLocal } from '../localtime';
 import { nearest, searchPlaces } from '../places';
-import { homePlace, sameTown } from '../state';
+import { homePlace, sameArea } from '../state';
 import { arrange, visits } from '../visits';
 import type { Actor } from '@/contracts/actors';
 import type { GeoPlace, Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -73,12 +73,12 @@ export async function officeNamed(text: string): Promise<Place | null> {
 }
 
 /** Who has a door in this town: whoever the player has dealt with, and whoever moved there. No request goes out for it. */
-export function hostsIn(town: Pick<GeoPlace, 'city' | 'countryCode'>): Actor[] {
+export function hostsIn(town: GeoPlace): Actor[] {
   return Object.values(actors.get().byId)
     .filter((actor) => {
       if (actor.kind !== 'org') return false;
       const office = officeKnown(actor.id);
-      return !!office && sameTown(office.place, town);
+      return !!office && sameArea(office.place, town);
     })
     .sort((a, b) => b.relation.familiarity - a.relation.familiarity)
     .slice(0, 6);
@@ -157,7 +157,7 @@ async function theirPlace(actor: Actor): Promise<Place | null> {
 const livesElsewhere = (actor: Actor): boolean => {
   const home = homePlace();
   const office = actor.kind === 'org' ? officeKnown(actor.id) : undefined;
-  if (office) return !sameTown(office.place, home);
+  if (office) return !sameArea(office.place, home);
   return !!actor.location && !!home.city && !actor.location.toLowerCase().includes(home.city.toLowerCase());
 };
 

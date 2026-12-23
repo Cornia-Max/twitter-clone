@@ -152,6 +152,8 @@ export interface HubChange {
   closed: boolean;
 }
 
+export type SpaceSdk = 'gradio' | 'docker' | 'static';
+
 export interface HubService {
   /** What became of a repository of the real Hub here. Null: it is as it really is. */
   changed?(id: string, type: RepoType): HubChange | null;
@@ -186,6 +188,8 @@ export interface HubService {
     type: RepoType;
     private?: boolean;
     license?: string;
+    /** What a Space runs on. Left out: Gradio. */
+    sdk?: SpaceSdk;
   }): { ok: true; repo: HubRepo } | { ok: false; error: string };
   /** Copies files from another volume into the repo (what push_to_hub / upload_folder do). */
   uploadFolder(input: {

@@ -1,7 +1,9 @@
 import { bus } from '@/kernel/bus';
-import { clock, MINUTE } from '@/kernel/clock';
+import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { record } from '@/world/journal';
+import { playerName } from '@/world/player';
 import { changeModel, modelById } from '../race/state';
 import { chairOf } from './lab';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -43,8 +45,14 @@ export function licenseIn(text: string): OpenLicense | undefined {
   return undefined;
 }
 
-/** How large it is said to be. A maker who never said so before has to, once everybody can count: dearer means larger. */
+/** Files need a size, and the maker of a closed model never told it: dearer means larger. It is marked as made up. */
 const sizeOf = (outputPerMUsd: number): number => Math.round(clamp(outputPerMUsd * 14, 4, 2000)) * 1e9;
+
+/** Nine in the morning, that many days from now: when releases go out. */
+export function morningIn(days: number): Ms {
+  const day = new Date(clock.now() + Math.max(1, Math.round(days)) * DAY);
+  return day.setHours(9, 0, 0, 0);
+}
 
 export const isLater = (change: OpenChange): boolean => (change.at ?? 0) > clock.now() + MINUTE;
 
@@ -65,6 +73,28 @@ export function openWords({ modelId, license, gated, text, at }: OpenChange): st
   return `${day} weights of ${model.name} are given away ${terms}: anybody can download them from Hugging Face and run the model without ${gated ? 'paying its maker, after leaving a name and an address' : 'asking its maker'}.${said} Copies cannot be called back.`;
 }
 
+const planKey = (modelId: string): string => `ailabs.open:${modelId}`;
+
+/** The day that was set for a model, and on what terms. */
+export function plannedOpening(modelId: string): { at: Ms; change: OpenChange } | undefined {
+  const task = pendingTasks('ailabs.open').find(({ payload }) => payload.change.modelId === modelId);
+  return task && { at: task.at, change: task.payload.change };
+}
+
+/** Until the day has come it can be called off. */
+export function callOffOpening(labId: Id, modelId: string): boolean {
+  const model = modelById(modelId);
+  if (!model || !plannedOpening(modelId)) return false;
+  cancelTask(planKey(modelId));
+  const companyId = chairOf(labId)?.companyId;
+  record({
+    text: `${playerName()} called it off: the weights of ${model.name} are not given away on the day that was set.`,
+    who: companyId ? [companyId] : [],
+    weight: 0.3
+  });
+  return true;
+}
+
 export function openNow(labId: Id, change: OpenChange): void {
   const model = modelById(change.modelId);
   if (!model || model.openWeights) return;
@@ -72,8 +102,10 @@ export function openNow(labId: Id, change: OpenChange): void {
     return void schedule(
       'ailabs.open',
       { labId, change: { ...change, at: undefined } },
-      { at: change.at!, key: `ailabs.open:${model.id}` }
+      { at: change.at!, key: planKey(model.id) }
     );
+  // Done before the day that was set for it.
+  cancelTask(planKey(model.id));
   changeModel(model.id, {
     openWeights: true,
     license: change.license,

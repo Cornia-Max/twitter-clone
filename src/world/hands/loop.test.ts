@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { clock, MINUTE } from '@/kernel/clock';
+import { rememberActor } from '@/world/actors';
+import { persona } from '@/world/personas';
+import { hands, openRoom, startJob } from '.';
+import { folderFor, saysItTwice, stillOpen } from './loop';
+import type { TranscriptLine } from '@/contracts/actors';
+
+vi.mock('@/brain', () => ({
+  brain: {},
+  brainAvailable: () => false,
+  BrainError: class extends Error {}
+}));
+
+const mei = rememberActor(persona('hands-loop-mei'));
+let lines: TranscriptLine[] = [];
+let close = (): void => {};
+const line = (from: TranscriptLine['from'], text: string, ago: number): TranscriptLine => ({
+  from,
+  name: from,
+  text,
+  at: clock.now() - ago
+});
+
+beforeEach(() => {
+  hands.reset();
+  close = openRoom({
+    app: 'slack',
+    heard: ({ after }) => lines.filter(({ at }) => at > after),
+    say: async () => true
+  });
+});
+afterEach(() => close());
+
+it('is on it once: what was said in the chat is not said again when they sit down', () => {
+  const job = startJob({ actorId: mei.id, goal: 'answer that post', place: { app: 'slack', ref: 'c' } });
+  const first = { says: 'on it. checking their newest post', then: 'go_on', does: [{}] } as never;
+  lines = [line('player', 'answer that post', 9 * MINUTE)];
+  expect(saysItTwice(job, first)).toBe(false);
+  // Somebody else wrote in the channel after them, and they needed a while to sit down.
+  lines.push(line('actor', 'on it', 7 * MINUTE), line('other', 'good luck', MINUTE));
+  expect(saysItTwice(job, first)).toBe(true);
+  lines.push(line('player', 'and be nice', 0));
+  expect(saysItTwice(job, first)).toBe(false);
+});
+
+it('goes on until the model is hosted, and waits for nobody it asked nothing', () => {
+  const goal = 'make a tiny model that sorts messages, then host it on an endpoint. token hf_abc';
+  const made = ['committed to the public model alexr/sorter on Hugging Face as alexr: weights.npz'];
+  expect(stillOpen({ goal, did: made }, { says: 'done', then: 'done' })).toMatch(/no endpoint was made/);
+  expect(stillOpen({ goal, did: made }, { says: 'host it as is?', then: 'wait' })).toMatch(/not asked/);
+  const hosted = [...made, 'put alexr/sorter online as the inference endpoint alexr/sorter on Hugging Face'];
+  expect(stillOpen({ goal, did: hosted }, { says: 'done', then: 'done' })).toBeNull();
+  expect(stillOpen({ goal: 'fix the readme', did: [] }, { says: null, then: 'wait' })).toMatch(
+    /nobody answers/
+  );
+  expect(stillOpen({ goal: 'host a dinner', did: [] }, { says: null, then: 'done' })).toBeNull();
+});
+
+it('gives every job a folder of its own', () => {
+  const goal = 'hey can you make a tiny model that sorts support messages';
+  expect(folderFor({ id: 'job_a1b2c3', goal })).toBe('work/tiny-model-sorts-2c3');
+  expect(folderFor({ id: 'job_zz9', goal: '¿?' })).toBe('work/zz9');
+});

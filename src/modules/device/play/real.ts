@@ -43,13 +43,34 @@ const PACKAGES: Record<string, string> = {
   stripe: 'com.stripe.android.dashboard',
   terminal: 'com.termux',
   x: 'com.twitter.android',
-  safety: 'com.google.android.apps.safetyhub'
+  safety: 'com.google.android.apps.safetyhub',
+  camera: 'com.google.android.GoogleCamera',
+  weather: 'com.google.android.apps.weather',
+  slack: 'com.Slack'
 };
+/** The app of this world behind the name of a package. */
+export const appOfPackage = (id: string): string | undefined =>
+  Object.keys(PACKAGES).find((app) => PACKAGES[app] === id);
+export const isPackage = (id: string): boolean => /^[a-zA-Z]\w*(\.\w+)+$/.test(id);
 
-type Counted = Pick<MirrorPlayApp, 'downloads' | 'rating' | 'ratings' | 'stars'> & { at: Ms };
+type Counted = Pick<
+  MirrorPlayApp,
+  'downloads' | 'rating' | 'ratings' | 'stars' | 'screenshots' | 'updatedAt' | 'whatsNew'
+> & { at: Ms };
 export const counted = createSlice('device_play_counted', () => ({ byApp: {} as Record<string, Counted> }));
 
-const short = (n: number): string =>
+/** Pages of real apps that this world has no copy of, by their package. `null`: the store does not have it. */
+export const abroad = createSlice(
+  'device_play_abroad',
+  () => ({
+    pages: {} as Record<string, (MirrorPlayApp & { at: Ms }) | null>,
+    /** What was found for some words. */
+    found: {} as Record<string, string[]>
+  }),
+  { persist: false }
+);
+
+export const short = (n: number): string =>
   new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 }).format(n);
 
 /**
@@ -83,8 +104,14 @@ function next(): void {
       .playApp(PACKAGES[id])
       .then((app) => {
         if (!app) return;
-        const { downloads, rating, ratings, stars } = app;
-        counted.set((s) => void (s.byApp[id] = { downloads, rating, ratings, stars, at: clock.now() }));
+        const { downloads, rating, ratings, stars, screenshots, updatedAt, whatsNew } = app;
+        counted.set(
+          (s) =>
+            void (s.byApp[id] = {
+              ...{ downloads, rating, ratings, stars, screenshots, updatedAt, whatsNew },
+              at: clock.now()
+            })
+        );
       })
       .catch(() => undefined)
       .finally(() => {
@@ -107,4 +134,38 @@ export function countApps(ids: string[]): void {
   for (const id of wanted) asked.set(id, now);
   queue = [...wanted, ...queue];
   next();
+}
+
+/** The page of a real app that is not in this world. */
+export async function readAbroad(id: string): Promise<void> {
+  if (abroad.get().pages[id] !== undefined || !isOnline()) return;
+  const app = await mirror.playApp(id).catch(() => undefined);
+  if (app === undefined) return;
+  abroad.set((s) => void (s.pages[id] = app && { ...app, at: clock.now() }));
+}
+
+/** 'https://play.google.com/store/apps/details?id=com.duolingo&hl=en' → 'com.duolingo' */
+export const packageIn = (link: string): string | undefined =>
+  /play\.google\.com\/store\/apps\/details\?(?:[^#]*&)?id=([\w.]+)/.exec(link)?.[1];
+
+const searching = new Set<string>();
+/** Looks for real apps that are not in this world. Google's own store search is closed to programs. */
+export async function searchAbroad(query: string): Promise<void> {
+  const words = query.trim().toLowerCase();
+  if (words.length < 2 || abroad.get().found[words] || searching.has(words) || !isOnline()) return;
+  searching.add(words);
+  try {
+    const [known, hits] = await Promise.all([
+      mirror.playFind(words).catch(() => []),
+      mirror.webSearch(`site:play.google.com/store/apps/details ${words}`).catch(() => [])
+    ]);
+    const ids = [...new Set([...known, ...hits.flatMap(({ url }) => packageIn(url) ?? [])])]
+      .filter((id) => !appOfPackage(id))
+      .slice(0, 8);
+    await Promise.all(ids.map(readAbroad));
+    const { pages } = abroad.get();
+    abroad.set((s) => void (s.found[words] = ids.filter((id) => pages[id])));
+  } finally {
+    searching.delete(words);
+  }
 }

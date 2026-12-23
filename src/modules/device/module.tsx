@@ -5,7 +5,7 @@ import { emptyExpired } from './files/trash';
 import { startHouse as startStorePages } from './play/house';
 import { startPlay } from './play/store';
 import { startHouse } from './youtube/house';
-import './shared/marks';
+import { startTalk } from './youtube/talk';
 import type { ModuleDef } from '@/contracts/module';
 
 const Camera = lazy(() => import('./camera/ui/camera'));
@@ -28,7 +28,16 @@ const definition: ModuleDef = {
       component: Camera,
       preinstalled: true,
       dock: true,
-      chrome: { background: '#000000', foreground: 'light' }
+      chrome: { background: '#000000', foreground: 'light' },
+      store: {
+        developer: 'Google LLC',
+        category: 'Photography',
+        sizeMb: 128,
+        summary: 'Take beautiful photos and videos',
+        description:
+          'Photos, videos and long exposures with the camera of the device you are holding: switch between front and back, zoom, set a timer, and brighten the night with Night Sight. Every picture goes to your gallery and can be shared from there.',
+        contentRating: 'Everyone'
+      }
     },
     {
       id: 'photos',
@@ -68,7 +77,22 @@ const definition: ModuleDef = {
         contentRating: 'Everyone'
       }
     },
-    { id: 'weather', name: 'Weather', brand: 'weather', component: Weather, preinstalled: true },
+    {
+      id: 'weather',
+      name: 'Weather',
+      brand: 'weather',
+      component: Weather,
+      preinstalled: true,
+      store: {
+        developer: 'Google LLC',
+        category: 'Weather',
+        sizeMb: 24,
+        summary: 'Forecasts for the places that matter to you',
+        description:
+          'The weather where you are and in the cities you save: hour by hour, for the next ten days, with wind, rain, sun and official warnings.',
+        contentRating: 'Everyone'
+      }
+    },
     {
       id: 'maps',
       name: 'Maps',
@@ -160,7 +184,7 @@ const definition: ModuleDef = {
   ],
   start: () => {
     provideDrive();
-    return [...startPlay(), ...startStorePages(), ...startHouse()];
+    return [...startPlay(), ...startStorePages(), ...startHouse(), ...startTalk()];
   },
   ticks: [{ everyMs: HOUR, run: (now) => void emptyExpired(now) }]
 };

@@ -25,6 +25,10 @@ const machine = {
   ssh: { user: 'root', host: '203.0.113.5', port: 22011 },
   image: 'runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404'
 } as unknown as Machine;
+const created = vi.fn<HubService['createRepo']>(({ id, type }) => ({
+  ok: true,
+  repo: { id, type } as HubRepo
+}));
 const uploaded = vi.fn<HubService['uploadFolder']>(() => Promise.resolve({ ok: true, commit: 'c0ffee' }));
 
 beforeEach(() => {
@@ -47,7 +51,7 @@ beforeEach(() => {
           : null
       ),
     access: () => 'granted',
-    createRepo: ({ id, type }) => ({ ok: true, repo: { id, type } as HubRepo }),
+    createRepo: created,
     uploadFolder: uploaded
   } as Partial<HubService> as HubService);
 });
@@ -88,6 +92,17 @@ describe('vllm serve', () => {
 });
 
 describe('hf', () => {
+  it('makes the kind of Space that was asked for, however the option is written', async () => {
+    const $ = await pod();
+    await $('hf auth login --token hf_good');
+    for (const option of ['--space-sdk static', '--space_sdk static', '--space_sdk=static']) {
+      expect((await $(`hf repo create page --repo-type space ${option}`)).status).toBe(0);
+      expect(created).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 'ada/page', type: 'space', sdk: 'static' })
+      );
+    }
+    expect((await $('hf repo create page --repo-type space')).out).toContain('No space_sdk provided');
+  }, 20_000);
   it('signs in with a valid token only, and uploads', async () => {
     const $ = await pod();
     expect((await $('hf auth login --token hf_bad')).status).not.toBe(0);

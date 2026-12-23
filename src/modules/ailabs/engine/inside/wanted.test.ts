@@ -4,13 +4,14 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { pendingTasks, runDueTasks, unfinishedTasks } from '@/kernel/scheduler';
 import { headlines } from '@/world/headlines';
 import { holdings } from '@/world/holdings';
-import { answers, felt, startAnswers } from '../race/answer-back';
-import { fitted, resultsChart, wrapped } from '../race/chart';
+import { answers, felt, startAnswers, whoFeels } from '../race/answer-back';
+import { fitted, launchChart, resultsChart, wrapped } from '../race/chart';
 import { dollars, priceField } from '../race/price';
 import { comparedWith } from '../race/rows';
 import { liveModels, modelById, race } from '../race/state';
 import { contextOf } from '../chat/persona';
 import { behaviour, keyOf, showFew, startTrials, toldNow, putIn } from './behaviour';
+import { chatAppOf, everydayModel, madeForOne } from './app';
 import { castInside } from './cast';
 import { startLaunches } from './launch';
 import { chatsOf, fetchChats, messages, moreDue, readChat } from './messages';
@@ -22,13 +23,19 @@ import {
   emptyPlan,
   movePlan,
   namesFor,
+  planById,
   planProblem,
   putOnLineup,
   serve,
+  speakUp,
   startsOf,
   startWanted,
-  takeBack
+  takeBack,
+  talkOver,
+  unsaidOf,
+  whereIs
 } from './wanted';
+import { writersFor } from './writers';
 import type { Compared } from '../race/rows';
 import type { LabModel } from '@/contracts/race';
 import type { InternalModel } from './state';
@@ -227,9 +234,60 @@ describe('a new model on the line-up', () => {
     const [idea] = wantedOf(LAB);
     expect(idea.candidate).toBeTruthy();
     await pass((idea.candidate!.readyAt - now) / DAY + 0.1);
-    await pass(0.1);
     expect(wantedOf(LAB)).toHaveLength(0);
+    // Not in the middle of the night on which it was ready: on the morning after, as the card said.
+    const bound = cardsOf(LAB).find(({ name }) => name === 'Claude Law')!;
+    expect(new Date(bound.at).getHours()).toBe(9);
+    expect(bound.notBefore).toBeUndefined();
+    await pass(1.1);
     expect(liveModels().some(({ name }) => name === 'Claude Law')).toBe(true);
+  });
+
+  it('lets the form go on when the plan finds its model in the middle of a change', () => {
+    plan('Claude Law', 3);
+    const [{ id }] = wantedOf(LAB);
+    wanted.set((s) => {
+      const form = { ...planById(id)!, name: 'Claude Counsel' };
+      s.drafts[LAB] = { about: id, form, input: '5', output: '25' };
+    });
+    serve(LAB);
+    const model = whereIs(id);
+    expect(model).toMatch(/^internal/);
+    expect(planById(id)?.name).toBe('Claude Law');
+    const draft = wanted.get().drafts[LAB];
+    expect(draft).toMatchObject({ about: model, form: { name: 'Claude Counsel' } });
+    // The page still knows it by the plan it was opened for.
+    expect(putOnLineup(LAB, draft.form, id)).toBeNull();
+    expect(cardsOf(LAB).map(({ name }) => name)).toEqual(['Claude Counsel']);
+    takeBack(id);
+    expect(cardsOf(LAB)).toHaveLength(0);
+  });
+
+  it('hears what people say to every plan, also to one put in while they talk, and again after a failure', async () => {
+    const { BrainError } = await import('@/brain');
+    const json = vi.spyOn(brain, 'json').mockRejectedValue(new BrainError('no_key', 'x'));
+    plan('Claude Quick', 10, 5);
+    plan('Claude Law', 3);
+    const [law, quick] = wantedOf(LAB).map(({ id }) => id);
+    await talkOver(LAB, quick);
+    expect(unsaidOf(LAB)).toEqual([quick]);
+    json.mockImplementation(((ask: { prompt: string }) =>
+      Promise.resolve({
+        fits: 'none',
+        says: [{ name: 'Ada', title: 'Sales', text: /<the_plan>\n([^,]+)/.exec(ask.prompt)![1] }]
+      })) as never);
+    const talk = speakUp(LAB);
+    await talkOver(LAB, law);
+    await talk;
+    expect(table.get().said.map(({ text }) => text)).toEqual(['Claude Quick', 'Claude Law']);
+    expect(unsaidOf(LAB)).toEqual([]);
+  });
+
+  it('keeps a model of the right class for a plan that waits', () => {
+    inside.set((s) => void (s.models = {}));
+    for (let i = 0; i < 4; i++) plan(`Claude Large ${i + 1}`, 3 + i, 25);
+    serve(LAB);
+    expect(wantedOf(LAB).map(({ candidate }) => candidate?.basedOn)).toEqual(Array(4).fill('anthropic/opus'));
   });
 
   it('keeps every version of what a model is told, before and after its release', async () => {
@@ -258,50 +316,112 @@ describe('a new model on the line-up', () => {
     expect(behaviour.get().trials[`app:${LAB}`].heard?.[0].name).toBe('Noor');
   });
 
-  it('brings messages in bunches, keeps no word of a forbidden one, and lets people come back', async () => {
-    const one = (name: string, more = {}): object => ({
-      name,
-      again: '',
-      picture: 'none',
-      handle: name,
+  /** Claude answers every line of the facts it was given. */
+  const writes = (ask: { prompt: string }, more = {}): { chats: object[] } => ({
+    chats: [...ask.prompt.matchAll(/^(c\d): (.*)$/gm)].map(([, ref, facts]) => ({
+      ref,
+      name: `Luc ${ref} ${now}`,
+      picture: 'man',
+      handle: `luc${ref}`,
       work: 'Baker',
       city: 'Lyon, France',
       voice: 'short',
-      plan: 'Free',
       language: 'French',
       opening: 'Bonjour, ma pâte ne lève pas',
       about: 'Wants to save a dough.',
-      topic: 'trouble',
-      how: 'shared',
+      special: '',
       feels: 'mixed',
       refused: '',
+      ...(facts.includes('refused') && {
+        opening: 'secret words',
+        refused: 'Wanted something harmful; the assistant declined.'
+      }),
       ...more
-    });
-    const json = vi.spyOn(brain, 'json').mockResolvedValue({
-      chats: [
-        one('Luc'),
-        one('Pim', { opening: 'secret words', refused: 'Wanted something harmful; the assistant declined.' })
-      ]
-    });
+    }))
+  });
+
+  it('brings messages in bunches, keeps no word of a forbidden one, and lets people come back', async () => {
+    let answer = (ask: { prompt: string }): object => writes(ask);
+    vi.spyOn(brain, 'json').mockImplementation(((ask: { prompt: string }) =>
+      Promise.resolve(answer(ask))) as never);
     expect(moreDue(LAB)).toBe(true);
     await fetchChats(LAB);
-    const [first, second] = chatsOf(LAB, messages.get().chats).sort(
-      (a, b) => Number(!!a.refused) - Number(!!b.refused)
-    );
+    const all = chatsOf(LAB, messages.get().chats);
+    expect(all).toHaveLength(8);
     expect(JSON.stringify([messages.get(), people.get()])).not.toContain('secret words');
     expect(moreDue(LAB)).toBe(false);
-    json.mockResolvedValue({ turns: [{ by: 'it', text: 'Chaud ?' }] });
-    await readChat(second.id);
-    expect(messages.get().chats.find(({ id }) => id === second.id)?.turns).toBeUndefined();
-    await readChat(first.id);
-    expect(messages.get().chats.find(({ id }) => id === first.id)?.turns).toHaveLength(2);
-    now += 3 * DAY;
-    json.mockResolvedValue({ chats: [one('Luc', { again: 'Luc', opening: 'Merci !' })] });
+    answer = () => ({ turns: [{ by: 'it', text: 'Chaud ?' }] });
+    for (const { id, refused } of all.slice(0, 8)) {
+      await readChat(id);
+      expect(messages.get().chats.find((one) => one.id === id)?.turns?.length).toBe(refused ? undefined : 2);
+    }
+    // Two weeks without a look: they are spread over the time, and somebody from before is among them.
+    now += 13 * DAY;
+    answer = writes;
     await fetchChats(LAB);
-    expect(usersOf(LAB, people.get().users)).toHaveLength(2);
-    expect(chatsOf(LAB, messages.get().chats).filter(({ userId }) => userId === first.userId)).toHaveLength(
-      2
+    const fresh = chatsOf(LAB, messages.get().chats).filter(({ at }) => at > now - 13 * DAY);
+    expect(fresh).toHaveLength(6);
+    expect(Math.min(...fresh.map(({ at }) => at))).toBeLessThan(now - DAY);
+    const met = usersOf(LAB, people.get().users);
+    expect(met.length).toBeLessThanOrEqual(14);
+    expect(new Set(met.map(({ name }) => name)).size).toBe(met.length);
+  });
+
+  it('writes under a chat only a model that was out and is meant for it', async () => {
+    const law = { ...real('anthropic/law', 'Claude Law', 25, 0.1), provenance: 'simulated' } as LabModel;
+    race.set((s) => void (s.sims = [law]));
+    inside.set((s) => {
+      s.models.law = {
+        ...drawer('law', 'anthropic/opus'),
+        state: 'out',
+        releasedAs: law.id,
+        launch: {
+          ...emptyPlan(LAB),
+          name: 'Claude Law',
+          purpose: 'Contracts for law firms.',
+          decidedAt: now,
+          against: []
+        }
+      };
+    });
+    expect(madeForOne(LAB).map(({ model }) => model.name)).toEqual(['Claude Law']);
+    for (const plan of ['free', 'pro', 'max'])
+      expect(everydayModel(LAB, plan, now)?.id).not.toBe('anthropic/law');
+    vi.spyOn(brain, 'json').mockImplementation(((ask: { prompt: string }) =>
+      Promise.resolve(writes(ask, { special: 'Claude Law' }))) as never);
+    await fetchChats(LAB);
+    const made = new Map(liveModels().map(({ id, releasedAt }) => [id, releasedAt]));
+    for (const { modelId, at } of chatsOf(LAB, messages.get().chats))
+      expect(made.get(modelId!)).toBeLessThanOrEqual(at);
+  });
+
+  it('gives a lab without a chat app in this phone the one people know it by', () => {
+    expect(chatAppOf('mistral')).toMatchObject({ name: 'Le Chat' });
+    expect(chatAppOf('mistral').product).toBeUndefined();
+    expect(chatAppOf('cohere').name).toContain('Cohere');
+    race.set((s) => {
+      s.real.push(
+        real('mistral/large', 'Mistral Large 4', 2, 30),
+        real('mistral/nano', 'Mistral Nano 4', 0.2, 30)
+      );
+    });
+    expect(everydayModel('mistral', 'paid', now)?.id).toBe('mistral/large');
+    expect(everydayModel('mistral', 'free', now)?.id).toBe('mistral/nano');
+  });
+
+  it('throws the dice anew for every bunch', () => {
+    const app = chatAppOf(LAB);
+    const cards = [1, 2, 3].map((n) =>
+      writersFor(`x${n}`, 8, { app, now, since: 10 * DAY, back: [] }).map(({ topic, plan, card }) => ({
+        topic,
+        plan: plan.name,
+        words: Number(/about (\d+) words/.exec(card)?.[1])
+      }))
     );
+    const shape = (list: { topic: string }[]): string => list.map(({ topic }) => topic).join();
+    expect(new Set(cards.map(shape)).size).toBe(3);
+    const words = cards.flat().flatMap((one) => (one.words ? [one.words] : []));
+    expect(Math.max(...words) / Math.min(...words)).toBeGreaterThan(8);
   });
 
   const inChart = (name: string, results: Record<string, number>, must?: boolean): Compared => ({
@@ -369,6 +489,42 @@ describe('a new model on the line-up', () => {
       ];
     });
     expect(comparedWith(modelById('openai/next')!).map(({ name }) => name)).toEqual(['Claude Law']);
+  });
+
+  it('draws no chart in which the new model stands lowest everywhere', () => {
+    const made = (id: string, name: string, days: number, hle: number, swe: number): LabModel =>
+      ({
+        ...real(id, name, 10, days),
+        provenance: 'simulated',
+        results: [
+          { test: 'HLE', score: hle, at: now, by: 'x' },
+          { test: 'SWE', score: swe, at: now, by: 'x' }
+        ]
+      }) as LabModel;
+    const own = made('mistral/new', 'Mistral 6', 0, 30, 40);
+    const shown = (sims: LabModel[]): string | undefined => {
+      race.set((s) => void (s.sims = [own, ...sims]));
+      return launchChart(own)?.alt;
+    };
+    const strong = made('openai/top', 'GPT-7', 3, 60, 80);
+    const even = made('google/even', 'Gemini 5', 9, 20, 60);
+    expect(shown([strong])).toBeUndefined();
+    expect(shown([strong, even])).toMatch(/Mistral 6.*Gemini 5/);
+    expect(shown([strong, even])).not.toContain('GPT-7');
+    expect(shown([{ ...even, labId: 'openai' }])).toContain('Gemini 5');
+  });
+
+  it('spreads who answers over the rivals', () => {
+    const count = (): number =>
+      Array.from({ length: 200 }, () => whoFeels(modelById('anthropic/opus')!)).filter(
+        (one) => one === 'openai'
+      ).length;
+    const before = count();
+    answers.set((s) => {
+      const said = { labId: LAB, byLab: 'openai', at: now, kind: 'post' as const, text: 'x', modelId: 'y' };
+      s.items = [1, 2, 3].map((n) => ({ ...said, id: `a${n}` }));
+    });
+    expect(count()).toBeLessThan(before / 2);
   });
 
   it('lets a rival answer with a price', async () => {

@@ -210,7 +210,7 @@ export function planParcel(input: {
         ? `TBA${digits(id, 12)}`
         : digits(id, 12);
   const hub = r.pick(HUBS[address.countryCode] ?? HUBS.US);
-  const near = [address.city, address.region].filter(Boolean).join(', ');
+  const near = [...new Set([address.city, address.region])].filter(Boolean).join(', ');
 
   const delivered = Math.round(promise[0] + (promise[1] - promise[0]) * r.float(0.25, 0.92));
   const slot = speed === 'overnight' ? 1.2 * HOUR : speed === 'same_day' ? 2.2 * HOUR : r.float(3, 6) * HOUR;

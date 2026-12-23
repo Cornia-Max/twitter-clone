@@ -4,9 +4,9 @@ import { MINUTE, useNow } from '@/kernel/clock';
 import { farVisits } from '../../engine/journey';
 import { departure, journeys, nextWay } from '../../engine/journey/state';
 import { dateTime } from '../../engine/localtime';
-import { currentPlace, homePlace, outside, sameTown } from '../../engine/state';
+import { currentPlace, homePlace, outside, sameArea } from '../../engine/state';
 import { FOCUS, LINE, Pill, Round, SOFT, SURFACE } from '../kit';
-import { goPath } from '../routes';
+import { goPath, placeIn } from '../routes';
 import { PlanTrip } from './plan';
 import { TripPage } from './trip';
 import type { SurfaceProps } from '@/contracts/module';
@@ -44,6 +44,7 @@ export function Travel({
         key={url.search}
         visitId={url.searchParams.get('visit') ?? undefined}
         companyId={url.searchParams.get('company') ?? undefined}
+        place={placeIn(url.searchParams) ?? undefined}
         onBack={back}
         onBooked={(id) => navigate(`/travel/${id}`, { replace: true })}
       />
@@ -95,7 +96,7 @@ export function Travel({
       </header>
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <div className='mx-auto max-w-[620px] pb-28'>
-          {!sameTown(here, homePlace()) && (
+          {!sameArea(here, homePlace()) && (
             <p className={cn('px-5 pb-3 text-[15px]', SOFT)}>
               You are in {here.city || here.name}, {here.country}.
             </p>

@@ -88,6 +88,8 @@ export const life = createSlice('x.life', () => ({
   watchers: {} as Record<Id, Ms>,
   /** Real organisations whose account was looked for, by actor, and when. */
   sought: {} as Record<Id, Ms>,
+  /** Places the player was put at the head of, when they were first followed for it and by how many right away. */
+  heads: {} as Record<Id, { at: Ms; first: number; badge?: string }>,
   /** What Claude said their handles are, so that a source which did not answer is not a reason to ask again. */
   guessed: {} as Record<Id, { at: Ms; handles: string[] }>
 }));

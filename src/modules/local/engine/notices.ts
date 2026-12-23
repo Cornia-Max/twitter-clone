@@ -189,7 +189,7 @@ const button = (account: Account, label: string): Letter['button'] => {
   return provider && { label, url: portalUrl(provider) };
 };
 const factsOf = (account: Account, bill: LocalBill): [string, string][] => [
-  ['Account', account.number],
+  ...(isPerson(account) ? [] : ([['Account', account.number]] as [string, string][])),
   ['Amount', amountOf(bill)],
   ...(bill.currency === 'USD' ? [] : ([['In US dollars', usd(bill.amountCents)]] as [string, string][])),
   ['Due', day(bill.dueAt)]
@@ -340,6 +340,13 @@ export function final(account: Account, bill: LocalBill, cutAt: Ms, at: Ms): voi
     important: true,
     at
   });
+  if (isPerson(account))
+    return void inPerson(
+      account,
+      `The rent of ${owed} has been owed since ${day(bill.dueAt)}. A written notice to pay or leave went out today by e-mail: all of it by ${day(cutAt)}, or the tenant is out.`,
+      `I sent you the notice by e-mail. ${owed} by ${day(cutAt)}, or you have to leave.`,
+      at
+    );
   text(
     account,
     `${issuer}: FINAL NOTICE. ${owed} overdue on acct ending ${masked(account)}. Pay before ${day(cutAt)}.`,

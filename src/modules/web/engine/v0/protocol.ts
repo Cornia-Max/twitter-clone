@@ -73,6 +73,8 @@ export function readReply(text: string): Reply {
       pieces.push({ kind: 'use', kits: (given.kits ?? inner).split(/[\s,]+/).filter(Boolean) });
     else if (name === 'do') {
       const { action = '', ...args } = given;
+      // What is sent somewhere has quotes in it, so it stands inside the tag.
+      if (inner.trim()) args.body ??= inner.trim();
       if (action) pieces.push({ kind: 'do', action, args });
     } else if (name === 'delete') pieces.push({ kind: 'delete', path: pathOf(given.path ?? inner.trim()) });
     else

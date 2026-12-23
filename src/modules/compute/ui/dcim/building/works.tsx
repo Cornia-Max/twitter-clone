@@ -186,6 +186,10 @@ export function WorksPage({
   );
 }
 
+/** On a phone the next step would open below the screen. */
+const intoView = (box: HTMLElement | null): void =>
+  box?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
 function Bids({ project, now }: { project: Project; now: number }): React.JSX.Element {
   const [chosen, setChosen] = useState<string>();
   const [source, setSource] = useState<PaySource | null>(null);
@@ -252,7 +256,7 @@ function Bids({ project, now }: { project: Project; now: number }): React.JSX.El
         </p>
       )}
       {chosen && !waiting && (
-        <div className='mt-3 grid max-w-xl grid-cols-1 gap-3'>
+        <div key={chosen} ref={intoView} className='mt-3 grid max-w-xl grid-cols-1 gap-3'>
           <Pay value={source} onChange={setSource} />
           {problem}
           <Button

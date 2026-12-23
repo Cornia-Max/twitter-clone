@@ -250,7 +250,7 @@ function runDay(id: Id, at: Ms): void {
     collectVotes(p, wave);
     p.promoted = true;
   });
-  addFollowers(accountId, result.follows, at, tau, postId);
+  addFollowers(accountId, result.follows, at, tau, { postId });
   ads.set((s) => {
     const item = s.items[id];
     item.status = 'active';

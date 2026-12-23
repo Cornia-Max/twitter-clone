@@ -1,11 +1,12 @@
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
 import { finalMetrics } from './metrics';
-import { accountById } from './accounts';
+import { accountById, playerAccounts } from './accounts';
 import { postsBy } from './posts';
 import { life, moderation, myId } from './state';
 import type { Id, Ms } from '@/contracts/common';
 import type { Standing } from './impact';
+import type { StoredAccount } from './types';
 
 /** Attention fades within a day or two; what people think of you lingers for weeks. */
 const ATTENTION_SPAN = 1.2 * DAY;
@@ -54,10 +55,19 @@ export const sentiment = (): number => sentimentOf(life.get().pulses, clock.now(
 /** How much further X carries what subscribers write. */
 const REACH = { basic: 1.2, premium: 1.6, plus: 2.2, org: 1.9 } as const;
 
+/** Of those who follow a place so many come across what its head says on their own account. */
+const LISTEN = 0.25;
+function onlookersOf(account: StoredAccount | undefined): number {
+  if (!account?.isPlayer || account.companyId || account.protected) return 0;
+  const led = playerAccounts().map(({ companyId, followers }) => (companyId ? followers : 0));
+  return Math.round(Math.max(0, ...led) * LISTEN);
+}
+
 export function standingOf(accountId: Id): Standing {
   const account = accountById(accountId);
   return {
     followers: account?.followers ?? 0,
+    office: onlookersOf(account),
     verified: !!account && account.verified !== 'none',
     boost: account?.plan && REACH[account.plan],
     closed: account?.protected,

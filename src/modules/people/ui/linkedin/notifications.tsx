@@ -3,8 +3,9 @@ import cn from 'clsx';
 import { Settings, Trash2 } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { Menu } from '@/ui/menu';
-import { linkedin } from '../../engine/state';
+import { reactionsAt } from '../../engine/feed';
 import { answerInvite } from '../../engine/network';
+import { linkedin, posts } from '../../engine/state';
 import { Rail } from './feed';
 import { InMark } from './icons';
 import { Button, Card, Chip, Empty, Face, look, useNav, useWho } from './kit';
@@ -64,6 +65,11 @@ function Row({ notice: n }: { notice: Notice }): React.JSX.Element {
   const waiting = linkedin.use(
     (s) => n.kind === 'invite' && s.invites.some((i) => i.actorId === n.actorId && i.direction === 'in')
   );
+  // As many as under the post itself by now.
+  const reactions = posts.use((s) => {
+    const post = n.kind === 'reaction' && s.items.find(({ id }) => n.path.endsWith(id));
+    return post ? reactionsAt(post, now) : 0;
+  });
   const open = (): void => {
     linkedin.set((s) => {
       const it = s.notices.find(({ id }) => id === n.id);
@@ -85,7 +91,11 @@ function Row({ notice: n }: { notice: Notice }): React.JSX.Element {
         {n.actorId ? <Face id={n.actorId} size={48} /> : <InMark size={48} />}
         <span className='min-w-0 flex-1 pt-0.5 text-[14px] leading-5'>
           {n.actorId && <b className='font-semibold'>{who.name} </b>}
-          <span className='[overflow-wrap:anywhere]'>{n.text}</span>
+          <span className='[overflow-wrap:anywhere]'>
+            {reactions > 2
+              ? `and ${(reactions - 1).toLocaleString('en-US')} others reacted to your post`
+              : n.text}
+          </span>
         </span>
       </button>
       <span className='flex shrink-0 flex-col items-center text-[12px] text-(--li-soft)'>

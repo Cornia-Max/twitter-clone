@@ -491,7 +491,8 @@ class Engine {
       }
       const half = Math.max(14, button.offsetWidth / 2);
       const x = THREE.MathUtils.clamp((at.x * 0.5 + 0.5) * w, half + 4, w - half - 4);
-      const y = THREE.MathUtils.clamp((0.5 - at.y * 0.5) * h, 30, h - 4);
+      // The name of the place and the way out lie over the top of the picture.
+      const y = THREE.MathUtils.clamp((0.5 - at.y * 0.5) * h, Math.min(94, h / 3), h - 4);
       button.style.visibility = '';
       button.style.transform = `translate3d(${(x - half).toFixed(1)}px, ${(y - 28).toFixed(1)}px, 0)`;
       const on = button.dataset.on !== undefined;

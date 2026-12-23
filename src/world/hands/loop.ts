@@ -50,6 +50,8 @@ interface Work {
   open?: { decision: Decision; spoken: boolean; results: string[]; minutes: number };
   /** Answers that could not be read, in a row. */
   slips?: number;
+  /** They were shown once what is still missing. */
+  reminded?: boolean;
 }
 export const works = createSlice('hands.work', () => ({ byJob: {} as Record<Id, Work> }), {
   compact: ({ byJob }) => ({
@@ -234,15 +236,17 @@ function toldAlready({ turns }: Work): boolean {
 }
 
 /** In the chat they said a moment ago that they are on it. Before they saw anything there is nothing to add to that. */
-function saysItTwice(job: Job, { says, then, does }: Pick<Decision, 'says' | 'then' | 'does'>): boolean {
+export function saysItTwice(
+  job: Job,
+  { says, then, does }: Pick<Decision, 'says' | 'then' | 'does'>
+): boolean {
   if (then !== 'go_on' || !does.length || says?.includes('?')) return false;
   if (job.closing || job.did.length || job.looked?.length || !job.place) return false;
   const place = { actorId: job.actorId, ref: job.place.ref };
-  return (
-    roomFor(job)
-      ?.heard({ ...place, after: clock.now() - 5 * MINUTE })
-      .at(-1)?.from === 'actor'
-  );
+  // Counted from when they sat down: thinking takes a while, and in a channel others have written in between.
+  const lines = roomFor(job)?.heard({ ...place, after: job.startedAt - 10 * MINUTE }) ?? [];
+  const asked = lines.findLastIndex(({ from }) => from === 'player');
+  return lines.slice(asked + 1).some(({ from }) => from === 'actor');
 }
 
 /**
@@ -400,14 +404,48 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
   }
 }
 
+const HOSTING = /\bendpoint|\bhost(?:ed|ing)?\b|\bdeploy/i;
+/**
+ * What was ordered and has a place where it would stand on record, and does not stand there. Whoever thinks they are
+ * finished, or sits waiting although they asked for nothing, hears it once and goes on.
+ */
+export function stillOpen(
+  { goal, did }: Pick<Job, 'goal' | 'did'>,
+  { says, then }: Pick<Decision, 'says' | 'then'>
+): string | null {
+  if (then !== 'done' && then !== 'wait') return null;
+  const waitsForNothing = then === 'wait' && !says?.trim();
+  // Only a model has its place there. "Host a dinner" is something else.
+  const hosted =
+    !HOSTING.test(goal) ||
+    !/\bmodel|classifier|hugging/i.test(goal) ||
+    did.some((line) => HOSTING.test(line));
+  if (hosted && !waitsForNothing) return null;
+  return [
+    waitsForNothing && 'They asked for nothing, so nobody answers and nothing happens while they wait.',
+    !hosted &&
+      'The goal says it is to be hosted, and no endpoint was made so far: that part is still to be done, whatever the numbers of the model are. A question the goal answers already is not asked. If it really cannot be done, they say what is in the way.',
+    'They go on now.'
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 function conclude(job: Job, at: Ms): void {
-  const open = works.get().byJob[job.id]?.open;
+  const work = works.get().byJob[job.id];
+  const open = work?.open;
   if (!open || !isOpen(jobOf(job.id))) return;
   const { decision, results, minutes } = open;
-  const heard = fromPlayer(newWords(job, works.get().byJob[job.id]?.heardAt ?? 0));
-  const looksAgain = decision.does.length > 0 || heard || results.includes(NOTHING_ATTACHED);
+  const heard = fromPlayer(newWords(job, work.heardAt));
+  const missing =
+    decision.does.length || heard || work.reminded ? null : stillOpen(jobOf(job.id) ?? job, decision);
+  const looksAgain = decision.does.length > 0 || heard || !!missing || results.includes(NOTHING_ATTACHED);
   keep(job.id, (w) => {
-    w.turns.push({ said: JSON.stringify(decision), seen: results.join('\n') || '(nothing happened)' });
+    if (missing) w.reminded = true;
+    w.turns.push({
+      said: JSON.stringify(decision),
+      seen: [...results, missing].filter(Boolean).join('\n') || '(nothing happened)'
+    });
     delete w.open;
   });
   change(job.id, (j) => {
@@ -456,6 +494,19 @@ function comesFirst(other: Job, job: Job): boolean {
   return other.startedAt < job.startedAt || (other.startedAt === job.startedAt && other.id < job.id);
 }
 
+const SMALL_WORDS =
+  /^(?:the|and|for|can|you|make|please|with|that|this|into|them|then|have|will|from|what|your|their|hey|get|new|put|out|its|has|not|are|was)$/;
+/** "work/tiny-model-sorts-k3f": what they would call it themselves, and never the same for two jobs. */
+export function folderFor({ id, goal }: Pick<Job, 'id' | 'goal'>): string {
+  const words = (
+    mask(goal)
+      .split('\n')[0]
+      .toLowerCase()
+      .match(/[a-z]{3,}/g) ?? []
+  ).filter((word) => !SMALL_WORDS.test(word));
+  return `work/${[...words.slice(0, 3), id.replace(/\W/g, '').slice(-3).toLowerCase()].join('-')}`;
+}
+
 async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
   const actor = getActor(job.actorId);
   if (!actor || !actor.simulatable) return finish(job, 'gave_up', clock.now());
@@ -474,6 +525,8 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
     });
   const lane = job.unasked ? 'ambient' : 'react';
   const desk = deskOf(actor);
+  // Nothing of theirs lies between the files of a job, so whatever is published from there belongs to it.
+  desk.workIn(folderFor(job));
   const worker: Worker = { actor, job, desk, keys: (service) => keysOf(actor.id, service) };
   const tools = toolsFor(worker);
 

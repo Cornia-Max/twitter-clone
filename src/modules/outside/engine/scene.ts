@@ -15,12 +15,14 @@ import { atTheDoor, letWaitingIn } from './arrivals';
 import { invitePower, numberOf } from './contact';
 import { directionOf } from './direction';
 import { metresBetween } from './geo';
+import { atTheRacks, hallAt, hallDeeds } from './halls';
 import { hoursText } from './hours';
 import { KIND_LABEL } from './kinds';
 import { dateTime, timeOf } from './localtime';
 import { block, offersText, openingSchema, STAGE_MANAGER, turnSchema } from './scene-prompt';
 import { calledOf, line, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
-import { banOf, currentSpot, outside, pastAt } from './state';
+import { banOf, currentSpot, homePlace, outside, pastAt, sameArea } from './state';
+import { atTheBranch, branchDeeds } from './branch';
 import { atTheDesk } from './journey/hosts';
 import { currentTrip, ride } from './trips';
 import { begin, conclude, outcomesOf, readiness, visitAt, visitOf } from './visits';
@@ -62,7 +64,7 @@ export function doorOf(place: Place, now = clock.now()): Door {
   if (visit) return { open: true, visitId: visit.id };
   const hours = hoursText(place, now);
   if (!hours.open) return { open: false, why: `Closed. ${hours.detail ?? ''}`.trim() };
-  if (place.kind === 'datacenter' || place.category === 'Preschool')
+  if ((place.kind === 'datacenter' && !hallAt(place)) || place.category === 'Preschool')
     return { open: false, why: 'Only for people with an appointment.' };
   return { open: true };
 }
@@ -130,7 +132,8 @@ export function enterVisit(visitId: string): string | null {
   const minutes = visit.at === undefined ? 0 : Math.round((now - visit.at) / MINUTE);
   const situation = [
     visit.situation,
-    minutes > 3 && `${playerName()} is ${minutes} minutes late.`,
+    minutes > 3 &&
+      `It should have begun at ${timeOf(visit.at!, visit.place.timezone)}: ${playerName()} is ${minutes} minutes late.`,
     minutes < -10 && `${playerName()} is ${-minutes} minutes early.`,
     visit.byVideo &&
       'It is a video call: everybody sits in front of their own camera, nobody can touch or hand over anything.'
@@ -154,7 +157,11 @@ export function enterPlace(place: Place): string | null {
   if (!door.open) return door.why;
   if (door.visitId) return enterVisit(door.visitId);
   goInside(place);
-  setScene(blank(place, atTheDesk(place), { passing: place.kind === 'street' }));
+  setScene(
+    blank(place, atTheRacks(place) || atTheBranch(place) || atTheDesk(place), {
+      passing: place.kind === 'street'
+    })
+  );
   void openScene();
   return null;
 }
@@ -204,16 +211,30 @@ async function placeText(scene: Scene): Promise<string> {
   const before = pastAt(place.id).slice(0, 3);
   const hours = hoursText(place, now);
   return [
-    `${place.name}${place.address ? `, ${place.address}` : ''}, ${place.city}: ${place.category ?? KIND_LABEL[place.kind]}.`,
+    `${[...new Set([place.name, ...(place.address ?? '').split(', '), place.city])].filter(Boolean).join(', ')}: ${place.category ?? KIND_LABEL[place.kind]}.`,
     `Local time: ${dateTime(now, place.timezone)}. Outside: ${skyWord(sky.code)}${sky.tempC !== undefined ? `, ${Math.round(sky.tempC)} °C` : ''}, ${sky.altitude > 0 ? 'daylight' : sky.altitude > -6 ? 'dusk' : 'dark'}.`,
     !scene.visitId && hours.detail && `${hours.label}. ${hours.detail}.`,
     !scene.byVideo && `The room: ${room.description}`,
     ...(tryService('crime')?.look(place) ?? []),
     place.kind === 'home' && !scene.byVideo && belongings(),
-    ...before.map((past) => `The player was here on ${dateTime(past.at, place.timezone)}: ${past.summary}`)
+    ...before.map(
+      (past) =>
+        `The player was here on ${dateTime(past.at, place.timezone)}: ${past.summary}${past.cast?.length ? ` Met then: ${past.cast.map(({ name, role }) => `${name}, ${role}`).join('; ')}.` : ''}`
+    ),
+    before.some(({ cast }) => cast?.length) &&
+      'Whoever works here is here again, under the same name, unless their shift is over.'
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** Somebody met here before looks as they did, and is who they are to the player by now. */
+function recognise(person: ScenePerson, place: Place): void {
+  if (person.actorId) return;
+  const before = pastAt(place.id)
+    .flatMap(({ cast }) => cast ?? [])
+    .find(({ name }) => name === person.name);
+  if (before) Object.assign(person, before, { role: person.role });
 }
 
 const spotText = (room: Room): string =>
@@ -289,6 +310,7 @@ export async function openScene(): Promise<void> {
         person.name = listedAs.name.trim().slice(0, 60);
       if (!spots.has(person.spotId))
         person.spotId = room.spots[Math.min(i + 1, room.spots.length - 1)]?.id ?? '';
+      recognise(person, latest.place);
       if (!person.actorId)
         person.stranger = strangerFrom(person.look.seed, {
           ...person.look,
@@ -327,15 +349,24 @@ const spokenLines = (scene: Scene): TranscriptLine[] =>
       at
     }));
 
-/** What nobody does while they stand in front of each other; a next meeting has an offer of its own. */
+/** What nobody does while they stand in front of each other, if at all, then afterwards; a next meeting has an offer of its own. */
 const FROM_AFAR = new Set([
   'invite_to_meet',
   'ring_player',
   'call_player',
   'text_player',
   'message_on_x',
-  'follow_on_x'
+  'follow_on_x',
+  'send_legal_letter',
+  'sue',
+  'seek_injunction',
+  'complain_to_authority',
+  'tip_off_press'
 ]);
+
+/** Next time is where they are now. */
+const meetingTown = ({ place, byVideo }: Scene): Place =>
+  byVideo || sameArea(place, homePlace()) ? homePlace() : place;
 
 /** Everything that can really come out of this moment, and through whom. */
 export function offersIn(scene: Scene): Offer[] {
@@ -358,6 +389,7 @@ export function offersIn(scene: Scene): Offer[] {
       .map(({ id }) => id);
     for (const ability of outcomesOf(visit)) add({ ability, who: [...invited, 'world'] });
   }
+  for (const ability of [...hallDeeds(place), ...branchDeeds(place)]) add({ ability, who: ids });
   const strangers = here.filter((person) => !person.actorId).map(({ id }) => id);
   if (strangers.length)
     add({
@@ -373,7 +405,7 @@ export function offersIn(scene: Scene): Offer[] {
     add({
       who: personal,
       ability: {
-        ...invitePower(actorOfPerson(here.find(({ id }) => id === personal[0])!)!),
+        ...invitePower(actorOfPerson(here.find(({ id }) => id === personal[0])!)!, meetingTown(scene)),
         id: 'next_meeting'
       }
     });
@@ -587,14 +619,17 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
   const answering =
     doing.text && !scene.door && answer.beats.find(({ who, say: words }) => who !== 'world' && words);
   if (answering && !answer.player_spot && !doing.to) played.scene.near = answering.who;
-  for (const person of played.scene.people)
-    if (!person.actorId && !person.stranger)
+  for (const person of played.scene.people) {
+    if (person.actorId || person.stranger) continue;
+    recognise(person, latest.place);
+    if (!person.actorId)
       person.stranger = strangerFrom(person.look.seed, {
         ...person.look,
         name: person.name,
         role: person.role,
         agenda: person.agenda
       });
+  }
   if (latest.door === 'shut')
     for (const entry of played.scene.lines.slice(latest.lines.length)) {
       const person = played.scene.people.find(({ id }) => id === entry.by);
@@ -647,7 +682,8 @@ async function carryOut(offer: Offer, who: string, args: AbilityArgs): Promise<s
     if (!actorId) return '';
     if (id === 'next_meeting') {
       const actor = getActor(actorId);
-      return actor ? invitePower(actor).run(args) : '';
+      const scene = currentScene();
+      return actor && scene ? invitePower(actor, meetingTown(scene)).run(args) : '';
     }
     // Referee rulings take their own time and need not hold up the room.
     if (id === 'own_idea') {
@@ -775,7 +811,11 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
         placeId: scene.place.id,
         placeName: scene.place.name,
         summary: plain,
-        actorIds
+        actorIds,
+        cast: scene.people
+          .filter(({ stranger, actorId }) => stranger ?? actorId)
+          .slice(0, 4)
+          .map(({ name, role, look, known, actorId }) => ({ name, role, look, known, actorId }))
       });
     });
   }

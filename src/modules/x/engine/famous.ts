@@ -10,6 +10,7 @@ import { accountById, actorOfAccount, findAccount, meet, playerLine } from './ac
 import { CATALOGUE } from './catalogue';
 import { onClaudeTask } from './claude-task';
 import { collectVotes } from './consequences';
+import { withinReach } from './impact';
 import { addWave, finalMetrics } from './metrics';
 import { makePiece, seePictures, withPictures } from './pictures';
 import {
@@ -61,15 +62,15 @@ function realTargets(post: StoredPost): StoredAccount[] {
 
 /** They get thousands of mentions. Being known to them, being known at all and being talked about are what helps. */
 export function chanceOfAnswer(actor: Pick<Actor, 'kind' | 'reach' | 'relation'>, post: StoredPost): number {
-  const { followers, buzz: talk } = standingOf(post.authorId);
+  const standing = standingOf(post.authorId);
   const { familiarity, sentiment } = actor.relation;
   const crowd = clamp(1.6 - Math.log10(actor.reach + 10) * 0.16, 0.3, 1);
   const chance =
     0.012 +
     (actor.kind === 'org' ? 0.015 : 0) +
-    Math.min(0.2, Math.log10(followers + 1) ** 2 * 0.007) +
+    Math.min(0.2, Math.log10(withinReach(standing) + 1) ** 2 * 0.007) +
     familiarity * 0.006 +
-    talk * 0.25;
+    standing.buzz * 0.25;
   return clamp(chance * crowd * (sentiment < -30 ? 0.2 : 1), 0, 0.85);
 }
 

@@ -121,6 +121,11 @@ export interface RuntimeService {
  */
 /** Volumes that begin like this are the whole disk of somebody else's own computer. */
 export const PERSONAL = 'desk_';
+/**
+ * Logins of git that the machine itself looks after, like the keyring of a desktop: one address per line. Outside of the
+ * home folder, so that nobody publishes them by uploading a folder of theirs.
+ */
+export const KEYRING = '/run/user/1000/keyring/git';
 export const containerVolume = (machineId: Id): string => `sys_${machineId}`;
 
 /** What a terminal draws on, normally xterm.js. */

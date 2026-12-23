@@ -25,7 +25,9 @@ import {
   disconnect,
   editMe,
   openProfile,
+  ownFollowers,
   profileStrength,
+  profileViews,
   toggleFollow
 } from '../../engine/network';
 import { applicationOf, employeeOf, hiring, linkedin, ME, posts, useMe, useMember } from '../../engine/state';
@@ -542,10 +544,10 @@ function Mine(): React.JSX.Element | null {
   const { navigate } = useNav();
   const [editing, setEditing] = useState<Editing>();
   const [writing, setWriting] = useState(false);
-  const { n, viewers } = linkedin.use((s) => ({
-    n: Object.keys(s.connections).length,
-    viewers: s.me?.viewers.length ?? 0
-  }));
+  const n = linkedin.use((s) => Object.keys(s.connections).length);
+  const now = useNow(MINUTE);
+  const followers = ownFollowers(now);
+  const { named, hidden } = profileViews(me, now);
   if (!me) return null;
   const strength = profileStrength(me);
   const change = (what: 'photoUrl' | 'coverUrl') => (): void =>
@@ -591,12 +593,14 @@ function Mine(): React.JSX.Element | null {
               </h1>
               <p className='text-[16px] leading-6'>{me.headline || 'Add a headline'}</p>
               <p className='mt-1 text-[14px] leading-5 text-(--li-soft)'>{me.location}</p>
-              <Go
-                to='/mynetwork/connections'
-                className='mt-1 inline-block text-[14px] font-semibold text-(--li-blue) hover:underline'
-              >
-                {plural(n, 'connection')}
-              </Go>
+              <p className='mt-1 text-[14px] leading-5'>
+                {followers > 0 && (
+                  <span className='text-(--li-soft)'>{plural(followers + n, 'follower')} · </span>
+                )}
+                <Go to='/mynetwork/connections' className='font-semibold text-(--li-blue) hover:underline'>
+                  {plural(n, 'connection')}
+                </Go>
+              </p>
             </div>
             <RoundButton aria-label='Edit intro' onClick={() => setEditing({ kind: 'intro' })}>
               <Pencil size={20} />
@@ -664,8 +668,8 @@ function Mine(): React.JSX.Element | null {
         >
           <Contact size={24} className='text-(--li-soft)' />
           <span>
-            <b className='block text-[16px]'>{plural(viewers, 'profile view')}</b> Discover who’s viewed your
-            profile.
+            <b className='block text-[16px]'>{plural(named.length + hidden, 'profile view')}</b> Discover
+            who’s viewed your profile.
           </span>
         </button>
       </Block>
@@ -1007,23 +1011,29 @@ export function Viewers(): React.JSX.Element {
   const now = useNow(MINUTE);
   const premium = linkedin.use((s) => !!s.premium);
   const { navigate } = useNav();
-  const list = me?.viewers ?? [];
+  const { named: list, hidden } = profileViews(me, now);
+  const total = list.length + hidden;
   return (
     <Page title='Who’s viewed your profile'>
       <p className='px-4 pb-3 text-[14px] text-(--li-soft)'>
-        <b className='block text-[24px] leading-8 text-(--li-text)'>{list.length}</b> Profile viewers in the
-        past 90 days
+        <b className='block text-[24px] leading-8 text-(--li-text)'>{total.toLocaleString('en-US')}</b>{' '}
+        Profile viewers in the past 90 days
       </p>
       <ul>
         {list.slice(0, premium ? 60 : 1).map((v) => (
           <Viewer key={`${v.actorId}${v.at}`} id={v.actorId} when={since(v.at, now)} />
         ))}
       </ul>
-      {!premium && list.length > 1 && (
+      {premium && hidden > 0 && (
+        <p className='border-t border-(--li-line) px-4 py-3 text-[14px] leading-5 text-(--li-soft)'>
+          And {plural(hidden, 'more member')} in private mode.
+        </p>
+      )}
+      {!premium && total > 1 && (
         <div className='m-4 rounded-lg bg-(--li-box) p-4 text-center'>
           <InMark size={28} color='#c37d16' />
           <p className='mt-2 text-[14px] leading-5'>
-            {plural(list.length - 1, 'more member')} viewed your profile. See who they are with Premium.
+            {plural(total - 1, 'more member')} viewed your profile. See who they are with Premium.
           </p>
           <Button look='gold' className='mt-3' onClick={() => navigate('/premium')}>
             Try Premium

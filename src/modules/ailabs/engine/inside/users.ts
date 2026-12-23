@@ -6,17 +6,20 @@ import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
 import { tryService } from '@/kernel/services';
 import { getActor, rememberActor } from '@/world/actors';
+import { faces } from '@/world/faces';
+import { standMark } from '@/world/fans/mark';
 import { headlines } from '@/world/headlines';
 import { record } from '@/world/journal';
 import { crowd, persona, personaId } from '@/world/personas';
 import { playerName } from '@/world/player';
-import { productOf, rulesOf } from '../chat/rules';
+import { rulesOf } from '../chat/rules';
 import { labEntry } from '../race/labs';
 import { modelById } from '../race/state';
+import { chatAppOf } from './app';
 import { once } from './cast';
 import { featuresOf } from './features';
 import { chairOf } from './lab';
-import { productOfLab } from './launch';
+import { staffOf } from './staff';
 import type { Id, Ms } from '@/contracts/common';
 
 /* Single people who used the app, not counters. Everybody here is invented and exists elsewhere in this world too. */
@@ -93,9 +96,8 @@ const edit = (id: Id, change: (user: AppUser) => void): void =>
 
 /** New people are met once a day at most, and only while somebody looks. */
 export function needsDay(labId: Id, now: Ms = clock.now()): boolean {
-  const app = productOfLab(labId);
   const last = people.get().days[labId]?.at;
-  return !!app && !!chairOf(labId) && (last === undefined || now - last > DAY);
+  return !!chairOf(labId) && (last === undefined || now - last > DAY);
 }
 
 const linkTo = (post: { id: Id; authorId: Id }): string =>
@@ -137,14 +139,17 @@ const Day = z.object({
 
 /** What changed about the app lately, as far as people who use it notice. */
 export function goingOn(labId: Id): string {
-  const app = productOfLab(labId)!;
-  const product = productOf(app.id);
-  const rules = rulesOf(app.id);
+  const { product, plans } = chatAppOf(labId);
+  const rules = product && rulesOf(product.id);
   const since = clock.now() - 10 * DAY;
   return [
-    `Plans: ${product.plans.map(({ name, monthlyCents }) => `${name} $${monthlyCents / 100} a month`).join(', ')}.`,
-    rules.banner && `Across the top of the app stands: ${rules.banner}`,
-    rules.gone.length && `No longer there: ${rules.gone.map((id) => modelById(id)?.name ?? id).join(', ')}.`,
+    product
+      ? `Plans: ${product.plans.map(({ name, monthlyCents }) => `${name} $${monthlyCents / 100} a month`).join(', ')}.`
+      : plans.length > 1
+        ? 'Most have it for free, some pay for more.'
+        : 'It costs nothing to try them there.',
+    rules?.banner && `Across the top of the app stands: ${rules.banner}`,
+    rules?.gone.length && `No longer there: ${rules.gone.map((id) => modelById(id)?.name ?? id).join(', ')}.`,
     ...featuresOf(labId)
       .filter(({ stage }) => stage === 'out')
       .slice(0, 5)
@@ -168,8 +173,9 @@ export function goingOn(labId: Id): string {
 /** Everybody the page shows is somebody: with a face, a job and an account, and what they posted stands on X. */
 export const meetUsers = (labId: Id): Promise<void> =>
   once(dayKey(labId), async () => {
-    const app = productOfLab(labId);
-    if (!app || !chairOf(labId)) return;
+    if (!chairOf(labId)) return;
+    const app = chatAppOf(labId);
+    const staff = staffOf(labId).map(({ name }) => name);
     const before = usersOf(labId, people.get().users)
       .slice(0, 12)
       .map(({ name, who }) => `${name}, ${who}`);
@@ -178,7 +184,9 @@ export const meetUsers = (labId: Id): Promise<void> =>
       lane: 'react',
       system: SYSTEM,
       prompt: [
-        `<app>${productOf(app.id).name}, by ${labEntry(labId)?.name}</app>`,
+        `<app>${oneLine(app.name)}, by ${labEntry(labId)?.name}. Plans: ${app.plans.map(({ name }) => name).join(', ')}</app>`,
+        staff.length &&
+          `<works_there>${oneLine(staff.join(', '))}. Nobody of the nine has one of these names.</works_there>`,
         `<what_is_going_on>\n${goingOn(labId)}\n</what_is_going_on>`,
         before.length && `<met_already>${oneLine(before.join('; '))}</met_already>`
       ]
@@ -188,10 +196,11 @@ export const meetUsers = (labId: Id): Promise<void> =>
       maxTokens: 3600
     });
     const now = clock.now();
+    const looks = faces();
     const met = answer.people.slice(0, 10).flatMap((one, i): AppUser[] => {
       const name = oneLine(one.name).slice(0, 50);
       const did = oneLine(one.did).slice(0, 600);
-      if (!name || !did) return [];
+      if (!name || !did || staff.includes(name)) return [];
       const seed = `user:${labId}:${now}:${i}`;
       const handle = one.handle.replace(/[^A-Za-z0-9_]/g, '').slice(0, 15);
       crowd.set((s) => {
@@ -203,7 +212,8 @@ export const meetUsers = (labId: Id): Promise<void> =>
           interests: [],
           voice: oneLine(one.voice).slice(0, 160),
           bio: '',
-          picture: one.picture
+          picture: one.picture,
+          face: looks.profile(seed, one.picture, persona(seed).age)
         };
       });
       const actor = rememberActor(persona(seed));
@@ -275,8 +285,8 @@ export const treat = (id: Id, act: Act, words = ''): Promise<void> =>
   once(turnKey(id), async () => {
     const user = userById(id);
     const chair = user && chairOf(user.labId);
-    const app = user && productOfLab(user.labId);
-    if (!user || !chair || !app) return;
+    if (!user || !chair) return;
+    const app = chatAppOf(user.labId);
     const said = words.trim().slice(0, 1500);
     if (act === 'answer' && !said) return;
     const answer = await brain.json({
@@ -284,8 +294,8 @@ export const treat = (id: Id, act: Act, words = ''): Promise<void> =>
       lane: 'live',
       system: TURN,
       prompt: [
-        `<app>${productOf(app.id).name}, by ${labEntry(user.labId)?.name}</app>`,
-        `<user>${user.name}, ${user.who}, plan ${user.plan}. Writes like this: ${oneLine(getActor(user.actorId)?.voice ?? '')}\nWhat happened: ${user.did}\nFeels: ${user.feels}. ${user.words ? `Wrote (${user.sign}): "${oneLine(user.words)}"` : ''}</user>`,
+        `<app>${oneLine(app.name)}, by ${labEntry(user.labId)?.name}</app>`,
+        `<user>${user.name}, ${user.who}, plan ${user.plan}. Writes like this: ${oneLine(getActor(user.actorId)?.voice ?? '')} ${standMark(getActor(user.actorId))}\nWhat happened: ${user.did}\nFeels: ${user.feels}. ${user.words ? `Wrote (${user.sign}): "${oneLine(user.words)}"` : ''}</user>`,
         user.talk.length &&
           `<so_far>\n${user.talk
             .slice(-8)

@@ -124,6 +124,9 @@ describe('the player', () => {
     expect(calledOf(scene.people[0])).toBe('guest');
     const next = play(scene, turn({ beats: [beat({ who: 'p1', say: 'I am Ines, hello.' })] }), 30, new Set());
     expect(next.scene.people.map(calledOf)).toEqual(['Ines', 'guest']);
+    const silent = play(scene, turn({ beats: [beat({ who: 'p1', do: 'Ines looks up.' })] }), 30, new Set());
+    expect(silent.scene.lines.at(-1)?.do).toBe('looks up.');
+    expect(calledOf(silent.scene.people[0])).toBe('guest');
   });
   it('turns to whom they speak to', () => {
     expect(spoken(scene, 'Hey', 'p2', 'Alex', 20).near).toBe('p2');

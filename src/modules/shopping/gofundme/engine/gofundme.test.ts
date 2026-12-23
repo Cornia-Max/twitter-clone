@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { accountsState } from '@/world/accounts-state';
@@ -222,6 +223,28 @@ describe('fundraisers of others', () => {
     expect(takeBack('t1').ok).toBe(true);
     expect(takeBack('t1').ok).toBe(false);
     expect(cash()).toBe(1_000_00);
+  });
+
+  it('are written down again every month, also while the card payment is pending', () => {
+    causes.set((s) => void (s.byId[cause.id] = cause));
+    give({
+      token: 't3',
+      campaignId: cause.id,
+      cents: 20_00,
+      tipCents: 0,
+      source: { accountId: checking },
+      anonymous: false,
+      monthly: true
+    });
+    const [subscription] = Object.values(money.get().subscriptions);
+    money.set((s) => {
+      const first = s.txns.find(({ ref }) => ref === subscription.ref);
+      if (first) s.txns.unshift({ ...first, id: 'next', status: 'pending', at: first.at + 30 * DAY });
+    });
+    bus.emit('money.subscription', { subscription, event: 'renewed' });
+    bus.emit('money.subscription', { subscription, event: 'renewed' });
+    expect(gofundme.get().gifts.map(({ txnId }) => txnId)).toContain('next');
+    expect(gofundme.get().gifts).toHaveLength(2);
   });
 
   it('keep nothing when the payment is declined', () => {

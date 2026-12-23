@@ -7,6 +7,7 @@ import { products, rulesOf } from '../chat/rules';
 import { modelById, race } from '../race/state';
 import { orgOfLab } from '../race/releases';
 import { incidentsOf, isOpen, startStatus, statusBook } from '../status';
+import { plannedOpening } from './open';
 import { orderedPowers } from './ordered';
 import type { LabModel } from '@/contracts/race';
 import type { Power } from '@/world/powers';
@@ -30,6 +31,25 @@ const use = (id: string, args: { text?: string; amount?: number }): unknown => {
   expect(power.allow?.(args) ?? true).toBe(true);
   return power.run(args);
 };
+
+const haiku = (): void =>
+  race.set((s) => {
+    s.real = [
+      {
+        id: 'anthropic/claude-haiku-5.5',
+        labId: 'anthropic',
+        name: 'Claude Haiku 5.5',
+        releasedAt: clock.now() - 30 * DAY,
+        capability: { reasoning: 60, coding: 60, writing: 60, instruction: 60, tools: 60, safety: 60 },
+        contextLength: 200_000,
+        inputPerMUsd: 1,
+        outputPerMUsd: 5,
+        openWeights: false,
+        blurb: 'Small and fast.',
+        provenance: 'mirrored'
+      }
+    ] as unknown as LabModel[];
+  });
 
 describe('what staff do to the products on an order', () => {
   beforeEach(() => {
@@ -66,25 +86,26 @@ describe('what staff do to the products on an order', () => {
     expect(incidentsOf(HOST).some(isOpen)).toBe(false);
   });
 
+  it('plans the day the weights go out, moves it and calls it off', () => {
+    sit(true);
+    haiku();
+    const id = 'anthropic/claude-haiku-5.5';
+    use('open_weights', { text: 'Claude Haiku 5.5: MIT', amount: 3 });
+    expect(modelById(id)?.openWeights).toBe(false);
+    const first = plannedOpening(id);
+    expect(first?.change.license).toBe('mit');
+    expect(first!.at).toBeGreaterThan(clock.now() + DAY);
+    use('open_weights', { text: 'Claude Haiku 5.5: Apache 2.0', amount: 9 });
+    expect(plannedOpening(id)?.change.license).toBe('apache-2.0');
+    expect(plannedOpening(id)!.at).toBeGreaterThan(first!.at);
+    use('call_off_open_weights', { text: 'Claude Haiku 5.5' });
+    expect(plannedOpening(id)).toBeUndefined();
+    expect(powers().some((one) => one.id === 'call_off_open_weights')).toBe(false);
+  });
+
   it('gives the weights of a model away once, with a licence, and never takes them back', () => {
     sit(true);
-    race.set((s) => {
-      s.real = [
-        {
-          id: 'anthropic/claude-haiku-5.5',
-          labId: 'anthropic',
-          name: 'Claude Haiku 5.5',
-          releasedAt: clock.now() - 30 * DAY,
-          capability: { reasoning: 60, coding: 60, writing: 60, instruction: 60, tools: 60, safety: 60 },
-          contextLength: 200_000,
-          inputPerMUsd: 1,
-          outputPerMUsd: 5,
-          openWeights: false,
-          blurb: 'Small and fast.',
-          provenance: 'mirrored'
-        }
-      ] as unknown as LabModel[];
-    });
+    haiku();
     const seen: unknown[] = [];
     const off = bus.on('race.opened', (event) => void seen.push(event));
     const power = powers().find(({ id }) => id === 'open_weights');
@@ -99,6 +120,8 @@ describe('what staff do to the products on an order', () => {
     expect(seen).toHaveLength(1);
     expect(headlines.get().items[0]).toMatchObject({ kind: 'model_release' });
     expect(powers().some(({ id }) => id === 'open_weights')).toBe(false);
+    // Nobody ever said how large it is, so the size is marked as made up.
+    expect(modelById('anthropic/claude-haiku-5.5')?.sizeInvented).toBe(true);
     off();
   });
 });

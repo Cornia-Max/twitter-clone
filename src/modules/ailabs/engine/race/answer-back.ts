@@ -13,10 +13,10 @@ import { recall } from '@/world/journal';
 import { chairOf } from '../inside/lab';
 import { colleague, staffLines } from '../inside/staff';
 import { indexOf } from './capability';
-import { resultsChart } from './chart';
+import { ahead, launchChart, resultsChart } from './chart';
 import { labEntry } from './labs';
 import { decide, nextUp, orgOfLab, plan, priceTag } from './releases';
-import { compared, comparedWith, readRows, resultsFor, rowsCredit } from './rows';
+import { compared, readRows, resultsFor, rowsCredit } from './rows';
 import { changeModel, liveModels, modelById } from './state';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
@@ -87,7 +87,11 @@ export function whoFeels(model: LabModel): Id | undefined {
       Math.exp(-Math.abs(Math.log(other.outputPerMUsd / model.outputPerMUsd)) / 2.2);
     closest.set(other.labId, Math.max(closest.get(other.labId) ?? 0, near * fame));
   }
-  const list = [...closest].map(([item, weight]) => ({ item, weight: weight ** 3 }));
+  const now = clock.now();
+  // Whoever has just spoken up leaves the next one to somebody else, more often than not.
+  const lately = (labId: Id): number =>
+    answers.get().items.filter((one) => one.byLab === labId && now - one.at < 12 * DAY).length;
+  const list = [...closest].map(([item, weight]) => ({ item, weight: weight ** 2 * 0.4 ** lately(item) }));
   return list.length ? chaos.weighted(list) : undefined;
 }
 
@@ -107,7 +111,7 @@ export function felt(what: Felt, at: Ms = clock.now()): void {
 const SYSTEM = `You are an AI lab, and a rival has just done something your customers ask you about. Silence is no choice this time: you decide how you answer it in public, in the way that is yours.
 You are this company with its real habits and its real voice on X: some never name a rival and simply ship, some tease, some let a price speak, some publish a dry table without a word about anybody. <known> is what is really on your site and in your posts these days and what you did in this world. Do what this company would do on this day, not what is loudest.
 does: post (words on your X account; with chart true the one in <the_chart> goes with them, which says more than words where it speaks for you. Nobody posts a chart in which their own model stands lower in every test. With it, the words are about the two models in it and no other); price (you cut the price of one of your models, model and price_out say which and to what); release (what lies in <nearly_finished> goes out now, only when something stands there).
-text: the post in the voice of your account, at most 240 characters, no hashtags, without greeting the rival. Empty for release, which is announced on its own.
+text: the post in the voice of your account, at most 240 characters, no hashtags, without greeting the rival. It is an answer: whoever has just read the news about their model sees at once what you hold against it, for the same people, the same kind of work or the same money, and with a model of yours of that class, not with the largest one you have where theirs is a small one. Nothing you said in <said_before> comes back, neither the thought nor the way the sentence is built. Empty for release, which is announced on its own.
 Only facts that stand here: no result, number or claim of your own making, not who measured or published a result (that stands under the chart), and nothing about how a model is made.`;
 
 const Said = (models: [string, ...string[]]) =>
@@ -148,20 +152,17 @@ async function answer({ labId, modelId, why, before, byLab }: Felt & { byLab: Id
     resultsFor(ours).flatMap(({ test }) =>
       resultsFor(model).some((entry) => entry.test === test) ? [test] : []
     );
-  const best = own
-    .filter((model) => shared(model).length)
-    .sort(
-      (a, b) =>
-        Math.min(3, shared(b).length) - Math.min(3, shared(a).length) ||
-        indexOf(b.capability) - indexOf(a.capability)
-    )[0];
+  // One of the same class: whoever asks about their small model does not want to hear about the largest of ours.
+  const close = (model: LabModel): number =>
+    Math.min(3, shared(model).length) *
+    Math.exp(-Math.abs(Math.log(model.outputPerMUsd / ours.outputPerMUsd)) / 1.2) *
+    Math.exp(-Math.abs(indexOf(model.capability) - indexOf(ours.capability)) / 9);
+  const [best] = own.filter((model) => shared(model).length).sort((a, b) => close(b) - close(a));
+  const pair = best && [compared(best), { ...compared(ours), must: true }];
+  // Nobody shows the world that they are behind everywhere.
   const drawn =
-    best &&
-    resultsChart({
-      models: [compared(best), { ...compared(ours), must: true }],
-      brand: lab.brand,
-      credit: rowsCredit()
-    });
+    pair && ahead(pair) ? resultsChart({ models: pair, brand: lab.brand, credit: rowsCredit() }) : undefined;
+  const earlier = answers.get().items.filter((one) => one.byLab === byLab && one.kind !== 'release');
   const next = nextUp(byLab);
   const ready = next && next.readyAt - at < NEARLY && at - own[0].releasedAt > 4 * DAY ? next : undefined;
   const known = await tryService('agency')?.dossier(org.id);
@@ -175,8 +176,13 @@ async function answer({ labId, modelId, why, before, byLab }: Felt & { byLab: Id
       known && `<known>\n${known}\n</known>`,
       `<what_happened>\n${maker.name} ${why === 'price' ? `cut the price of ${oneLine(ours.name)}${before ? ` from ${before}` : ''} to ${priceTag(ours)}` : `released ${oneLine(ours.name)}`}. ${oneLine(ours.blurb)}\n${inNumbers(ours)}\n</what_happened>`,
       `<your_models>\n${own.map(inNumbers).join('\n')}\n</your_models>`,
-      `<the_chart>${drawn ? oneLine(drawn.alt ?? '') : 'There is none: no test has a result for both sides.'}</the_chart>`,
+      `<the_chart>${drawn ? oneLine(drawn.alt ?? '') : 'There is none that would help you. Say nothing about charts or tests.'}</the_chart>`,
       `<nearly_finished>${ready ? `A model built on ${oneLine(modelById(ready.basedOn)?.name ?? 'an older one')}. The teams ${ready.readyAt > at ? `want until ${new Date(ready.readyAt).toDateString()}` : 'are done with it'}.` : 'nothing'}</nearly_finished>`,
+      earlier.length &&
+        `<said_before>\n${earlier
+          .slice(0, 5)
+          .map((one) => oneLine(one.text))
+          .join('\n')}\n</said_before>`,
       `<what_you_know_about_them>\n${recall({ actorId: org.id, about: `${maker.name} ${ours.name}`, limit: 5, at }).join('\n')}\n</what_you_know_about_them>`
     ]
       .filter(Boolean)
@@ -225,7 +231,7 @@ async function answer({ labId, modelId, why, before, byLab }: Felt & { byLab: Id
         kind: 'release',
         text: `${lab.name} released ${shipped.name} at ${priceTag(shipped)}.`,
         theirs: shipped.id,
-        chart: chartOf(shipped),
+        chart: launchChart(shipped),
         postUrl: `https://x.com/${lab.xHandle}`
       });
     }
@@ -258,15 +264,6 @@ async function answer({ labId, modelId, why, before, byLab }: Felt & { byLab: Id
   keep({ kind: 'post', text, chart: media, theirs: media && best?.id, postUrl: post(media) });
 }
 
-const chartOf = (model: LabModel): MediaItem | undefined =>
-  model.results?.length
-    ? resultsChart({
-        models: [compared(model), ...comparedWith(model)],
-        brand: labEntry(model.labId)?.brand ?? '',
-        credit: rowsCredit()
-      })
-    : undefined;
-
 /* ------------------------------------------------------ our side -------------------------------------------------- */
 
 declare module '@/kernel/scheduler' {
@@ -276,18 +273,28 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-const OURS = `A rival has publicly answered something your company did. You are one person of this company (its inside is invented for a game, nobody is a real person) and you say to the head what you make of it: one or two short spoken sentences, concrete about THIS answer, from your own job: annoyed, amused, respectful, worried about one customer. If the chart leaves something out, say what stands there and what does not. Only facts that stand here, no result or number of your own making, no advice on how to make a model.`;
+const OURS = `A rival has publicly answered something your company did. You are one person of this company (its inside is invented for a game, nobody is a real person) and you say to the head what you make of it: one or two short spoken sentences, concrete about THIS answer, from your own job: annoyed, amused, respectful, worried about one customer. You speak in the office, to the head alone, as people speak: no press line, nothing for the outside. Keep apart whose model is whose: <our_model> is yours, every other one is not. Only where <their_chart> stands is there a chart; if it leaves something out, say what stands there and what does not. Where there is none, say nothing about charts or tests. Only facts that stand here, no result or number of your own making, no advice on how to make a model.`;
 
 async function oursSay(id: Id): Promise<void> {
   const one = answers.get().items.find((entry) => entry.id === id);
   const lab = one && labEntry(one.byLab);
   const chair = one && chairOf(one.labId);
   if (!one || one.ours || !lab || !chair) return;
+  const ours = modelById(one.modelId);
+  const theirs = one.theirs ? modelById(one.theirs) : undefined;
   const { name, title, text } = await brain.json({
     task: 'ailabs.answer.ours',
     lane: 'react',
     system: OURS,
-    prompt: `<company>${labEntry(one.labId)?.name}</company>\n<staff>\n${staffLines(one.labId) || 'Not known by name yet: invent somebody.'}\n</staff>\n<what_they_did>\n${lab.name}: ${quoted(one.text)}${one.chart ? `\nTheir chart: ${oneLine(one.chart.alt ?? '')}` : ''}\n</what_they_did>\n<our_model>${oneLine(modelById(one.modelId)?.name ?? '')}</our_model>`,
+    prompt: [
+      `<company>${labEntry(one.labId)?.name}</company>`,
+      `<staff>\n${staffLines(one.labId) || 'Not known by name yet: invent somebody.'}\n</staff>`,
+      ours && `<our_model>${oneLine(ours.name)}, ${priceTag(ours)}. ${oneLine(ours.blurb)}</our_model>`,
+      `<what_${one.byLab}_did>\n${lab.name} ${one.kind === 'price' ? 'cut a price' : one.kind === 'release' ? 'brought out a model' : 'wrote on X'}: ${quoted(one.text)}${theirs ? `\nTheir model: ${oneLine(theirs.name)}, ${priceTag(theirs)}` : ''}\n</what_${one.byLab}_did>`,
+      one.chart && `<their_chart>${oneLine(one.chart.alt ?? '')}</their_chart>`
+    ]
+      .filter(Boolean)
+      .join('\n'),
     schema: z.object({ name: z.string(), title: z.string(), text: z.string() }),
     maxTokens: 300
   });

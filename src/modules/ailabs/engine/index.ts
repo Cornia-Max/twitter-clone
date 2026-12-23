@@ -29,6 +29,7 @@ import { liveModels } from './race/state';
 import { startHeld } from './held';
 import { announceTrouble, incidentsAt, outagesSince, PAGES, startStatus, troubleAt } from './status';
 import { startTests, tidyLists } from './tests';
+import { startOpened } from './tests/opened';
 import type { ModuleDef } from '@/contracts/module';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -83,6 +84,7 @@ export function start(): () => void {
     startReleases(),
     watchNewcomers(),
     ...startTests(),
+    ...startOpened(),
     startPlans(),
     startLaunches(),
     startLineup(),

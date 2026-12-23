@@ -67,6 +67,7 @@ async function write(product: Product): Promise<void> {
   const known = shelves.get().opinions[product.id]?.votes;
   const answer = await brain.json({
     task: 'amazon.product',
+    uninformed: true,
     lane: 'live',
     system: SYSTEM,
     prompt: `<listing>

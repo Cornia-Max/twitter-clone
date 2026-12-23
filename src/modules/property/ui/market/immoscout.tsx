@@ -89,7 +89,7 @@ export default function ImmoScout({ path, navigate, back }: SurfaceProps): React
           onClick={() => setMenu(!menu)}
           aria-expanded={menu}
         >
-          <Menu size={20} /> <span className='hidden @2xl:inline'>Menü</span>
+          <Menu size={20} /> <span className='sr-only @2xl:not-sr-only'>Menü</span>
         </button>
         <Logo onClick={() => navigate('/gewerbe.html')} />
         <button className='ml-auto font-semibold' onClick={() => openApp('gmail')}>
@@ -264,7 +264,7 @@ function Results({
           className='flex h-11 items-center gap-2 rounded-md border border-[#bebebe] px-3 font-semibold'
           onClick={() => setFilters(true)}
         >
-          <SlidersHorizontal size={18} /> <span className='hidden @lg:inline'>Filter</span>
+          <SlidersHorizontal size={18} /> <span className='sr-only @lg:not-sr-only'>Filter</span>
           {filtersSet(query) > 0 && (
             <span className='rounded-full px-1.5 text-[12px] text-white' style={{ background: NAVY }}>
               {filtersSet(query)}
@@ -276,7 +276,7 @@ function Results({
           onClick={() => search({ map: !query.map })}
         >
           {query.map ? <List size={18} /> : <MapIcon size={18} />}{' '}
-          <span className='hidden @lg:inline'>{query.map ? 'Liste' : 'Karte'}</span>
+          <span className='sr-only @lg:not-sr-only'>{query.map ? 'Liste' : 'Karte'}</span>
         </button>
       </div>
       <div className='flex min-h-0 flex-1'>

@@ -34,6 +34,7 @@ import { timeOf } from '../engine/localtime';
 import { placeFromMap, placesOf, searchPlaces, spotPlace } from '../engine/places';
 import { callerHere } from '../engine/arrivals';
 import { placeOnTheWay } from '../engine/encounters';
+import { ownHalls } from '../engine/halls';
 import { answerEncounter, doorOf, enterPlace, enterVisit, lookAround } from '../engine/scene';
 import { currentPlace, currentSpot, homePlace, looks, outside } from '../engine/state';
 import { leaveBy, visitAt, visits } from '../engine/visits';
@@ -57,7 +58,7 @@ import {
 } from './kit';
 import { isHere, OpenLine, PlaceSheet } from './place-sheet';
 import { VisitSheet } from './plans';
-import { goPath, placeIn, placePath } from './routes';
+import { goPath, placeIn, placePath, tripPath } from './routes';
 import { useUnits } from './units';
 import { PlaceLine, SearchBar } from './search';
 import { SkipAhead } from './skip-ahead';
@@ -152,14 +153,25 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
   );
   const markers: MapMarker[] = [
     { ...homePlace(), id: 'home', look: 'place', icon: 'home', onClick: () => open(homePlace()) },
-    ...appointments.map((visit): MapMarker => ({
-      ...visit.place,
-      id: visit.id,
-      look: 'place',
-      icon: iconOf(visit.place),
-      label: visit.title,
-      onClick: () => navigate(`/visit/${visit.id}`)
-    })),
+    ...ownHalls()
+      .filter(({ id }) => id !== chosen?.id)
+      .map((hall): MapMarker => ({
+        ...hall,
+        look: 'place',
+        icon: iconOf(hall),
+        label: hall.name,
+        onClick: () => open(hall)
+      })),
+    ...appointments
+      .filter((visit) => visit.place.id !== chosen?.id)
+      .map((visit): MapMarker => ({
+        ...visit.place,
+        id: visit.id,
+        look: 'place',
+        icon: iconOf(visit.place),
+        label: visit.title,
+        onClick: () => navigate(`/visit/${visit.id}`)
+      })),
     ...(found ?? []).slice(0, 24).map((hit): MapMarker => ({
       ...hit,
       look: 'place',
@@ -225,6 +237,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
         onRoute={setRoutes}
         onHeight={setCovered}
         onLeft={() => navigate('/')}
+        onPlan={() => navigate(tripPath(chosen))}
       />
     )
   ) : chosen ? (

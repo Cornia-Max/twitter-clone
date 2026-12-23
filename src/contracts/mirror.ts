@@ -46,6 +46,17 @@ export interface MirrorPlayApp {
   ratings?: number;
   /** How many gave five, four, three, two and one star. */
   stars?: number[];
+  icon?: string;
+  /** Pictures of the store page, on Google's own servers. */
+  screenshots?: string[];
+  summary?: string;
+  /** Plain text with line breaks. */
+  description?: string;
+  category?: string;
+  contentRating?: string;
+  updatedAt?: Ms;
+  whatsNew?: string;
+  website?: string;
 }
 /** The numbers below a video on YouTube. */
 export interface MirrorVideo {
@@ -739,6 +750,8 @@ export interface MirrorApi {
   pypiRelease(name: string, version: string): Promise<PypiRelease | null>;
   /** Null: no such app in the store, or it could not be asked. */
   playApp(id: string): Promise<MirrorPlayApp | null>;
+  /** Package names of real Android apps for a few words, from Wikidata: 'com.spotify.music'. */
+  playFind(query: string): Promise<string[]>;
   youtubeVideo(id: string): Promise<MirrorVideo | null>;
   /** '/@name' or '/channel/UC…' */
   youtubeChannel(path: string): Promise<MirrorChannel | null>;

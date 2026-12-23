@@ -41,6 +41,8 @@ function withTone(j: Judgement): Judgement & { laugh: number; sour: number } {
 
 export interface Standing {
   followers: number;
+  /** Followers of the place the author leads who come across what its head says. They follow the place, not them. */
+  office?: number;
   verified: boolean;
   /** 0..1, how much people talk about the player already. */
   buzz: number;
@@ -49,6 +51,9 @@ export interface Standing {
   /** Protected posts: only followers ever see them. */
   closed?: boolean;
 }
+
+/** Everybody who may find it without the algorithm trying it on strangers. */
+export const withinReach = ({ followers, office = 0 }: Standing): number => followers + office;
 
 const liftOf = ({ boost, verified }: Standing): number => boost ?? (verified ? 1.6 : 1);
 
@@ -94,7 +99,9 @@ export function impactOf(input: {
   const honest = (1 - clamp(j.spam, 0, 1)) ** 2;
   const appeal = clamp(0.45 * j.quality + 0.55 * j.hook, 0, 1) * honest;
 
-  const followers = standing.followers * r.float(0.06, 0.16) * (0.4 + 0.6 * appeal);
+  const share = r.float(0.06, 0.16) * (0.4 + 0.6 * appeal);
+  const followers = standing.followers * share;
+  const onlookers = (standing.office ?? 0) * share;
   const strangers = standing.closed
     ? 0
     : stage
@@ -106,15 +113,15 @@ export function impactOf(input: {
     : 1 + 13 * appeal ** 4 * (1 + 1.2 * j.controversy) * luck ** 1.12 * (stage ? 0.35 : 1);
   const views = Math.min(
     9e7,
-    Math.round((followers * (stage ? 0.35 : 1) + strangers * boost * Math.sqrt(luck)) * escape)
+    Math.round(((followers + onlookers) * (stage ? 0.35 : 1) + strangers * boost * Math.sqrt(luck)) * escape)
   );
 
   const friendly = views < 600 ? 0.012 * honest : 0;
   const likeRate = (0.003 + 0.045 * j.quality ** 1.3 * (1 - 0.4 * j.controversy)) * honest + friendly;
   const likes = poisson(views * likeRate * (1 + 0.5 * j.laugh) * (1 - 0.6 * j.sour), r);
   const follows = poisson(
-    views *
-      0.0007 *
+    // Whoever only knew the place so far has a reason to follow its head.
+    (views * 0.0007 + onlookers * 0.006) *
       j.quality ** 1.5 *
       honest *
       (standing.verified ? 1.2 : 1) *
@@ -142,7 +149,7 @@ export function impactOf(input: {
 
 /** How many people may answer in the first hours. When nobody knows you, two or three who happened to see it. */
 export function roomForReplies(standing: Standing, luck: number, stage?: Stage): number {
-  const known = Math.log10(standing.followers + 1) * 1.5 + standing.buzz * 4;
+  const known = Math.log10(withinReach(standing) + 1) * 1.5 + standing.buzz * 4;
   const seen = stage ? Math.log10(stage.parentViews + 1) * 0.35 : 0;
   return clamp(Math.round((2.6 + known * 1.4 + seen) * Math.min(3, luck ** 0.45)), 2, 16);
 }
@@ -151,7 +158,7 @@ export function roomForReplies(standing: Standing, luck: number, stage?: Stage):
 export function plainViews(seed: string, standing: Standing, stage?: Stage): number {
   const r = rng(`plain:${seed}`);
   return Math.round(
-    standing.followers * r.float(0.03, 0.07) +
+    withinReach(standing) * r.float(0.03, 0.07) +
       (standing.closed ? 0 : (stage ? r.float(2, 9) : r.float(4, 16)) * liftOf(standing))
   );
 }

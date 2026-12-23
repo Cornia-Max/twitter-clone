@@ -33,6 +33,20 @@ const dig = (from: Cell, ...path: number[]): Cell =>
 const number = (value: Cell): number | undefined => (typeof value === 'number' ? value : undefined);
 const string = (value: Cell): string | undefined => (typeof value === 'string' ? value : undefined);
 
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ' };
+/** What a page writes with <br> and entities, as plain text. */
+const plain = (html: string | undefined): string | undefined =>
+  html
+    ?.replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(?:#(\d+)|(\w+));/g, (all, code: string, name: string) =>
+      code ? String.fromCodePoint(Number(code)) : (ENTITIES[name] ?? all)
+    )
+    .trim();
+/** Only pictures from where Google keeps them. */
+const picture = (value: Cell): string | undefined =>
+  string(value)?.startsWith('https://play-lh.googleusercontent.com/') ? (value as string) : undefined;
+
 export function playFrom(html: string, id: string): MirrorPlayApp | null {
   const data = /AF_initDataCallback\(\{key: 'ds:5'[^]*?data:([^]*?), sideChannel/.exec(html)?.[1];
   let app: Cell;
@@ -44,6 +58,21 @@ export function playFrom(html: string, id: string): MirrorPlayApp | null {
   const title = string(dig(app, 0, 0));
   if (!title) return null;
   const stars = [5, 4, 3, 2, 1].map((n) => number(dig(app, 51, 1, n, 1)) ?? 0);
+  const shots = dig(app, 78, 0);
+  const updated = number(dig(app, 145, 0, 1, 0));
+  const more: Partial<MirrorPlayApp> = {
+    icon: picture(dig(app, 95, 0, 3, 2)),
+    screenshots: (Array.isArray(shots) ? (shots as Cell[]) : [])
+      .flatMap((shot) => picture(dig(shot, 3, 2)) ?? [])
+      .slice(0, 8),
+    summary: plain(string(dig(app, 73, 0, 1))),
+    description: plain(string(dig(app, 72, 0, 1)))?.slice(0, 5000),
+    category: string(dig(app, 79, 0, 0, 0)),
+    contentRating: string(dig(app, 9, 0)),
+    updatedAt: updated && updated * 1000,
+    whatsNew: plain(string(dig(app, 144, 1, 1)))?.slice(0, 1200),
+    website: string(dig(app, 69, 0, 5, 2))
+  };
   return {
     id,
     title,
@@ -51,7 +80,10 @@ export function playFrom(html: string, id: string): MirrorPlayApp | null {
     downloads: string(dig(app, 13, 3)),
     rating: number(dig(app, 51, 0, 1)),
     ratings: number(dig(app, 51, 2, 1)),
-    ...(stars.some(Boolean) && { stars })
+    ...(stars.some(Boolean) && { stars }),
+    ...Object.fromEntries(
+      Object.entries(more).filter(([, value]) => (Array.isArray(value) ? value.length : value))
+    )
   };
 }
 
@@ -140,6 +172,31 @@ export async function playApp(id: string): Promise<MirrorPlayApp | null> {
   const app = playFrom(html, id);
   if (!app) throw new MirrorError('status', 'The store page has another form');
   return app;
+}
+/** Google closes its store search to programs, but Wikidata knows the package names of most apps people ask for. */
+export async function playFind(query: string): Promise<string[]> {
+  const api = 'https://www.wikidata.org/w/api.php?format=json&';
+  const words = query.replace(/[^\p{L}\p{N} .+-]/gu, ' ').trim();
+  if (!words) return [];
+  const { query: found } = await getJson<{ query?: { search?: { title: string }[] } }>(
+    `${api}action=query&list=search&srnamespace=0&srlimit=8&srsearch=${encodeURIComponent(`${words} haswbstatement:P3418`)}`
+  );
+  const ids = (found?.search ?? []).map(({ title }) => title);
+  if (!ids.length) return [];
+  type Claim = { rank: string; mainsnak: { datavalue?: { value?: string } } };
+  const { entities = {} } = await getJson<{
+    entities?: Record<string, { claims?: { P3418?: Claim[] } }>;
+  }>(`${api}action=wbgetentities&props=claims&ids=${ids.join('|')}`, { maxBytes: 12_000_000 });
+  return [
+    ...new Set(
+      ids.flatMap((id) => {
+        const all = entities[id]?.claims?.P3418 ?? [];
+        const best =
+          all.find(({ rank }) => rank === 'preferred') ?? all.find(({ rank }) => rank !== 'deprecated');
+        return best?.mainsnak.datavalue?.value ?? [];
+      })
+    )
+  ];
 }
 /**
  * YouTube does not want programs on its video pages. An open service that browsers of viewers report to keeps the views

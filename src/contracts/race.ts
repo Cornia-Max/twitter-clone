@@ -28,6 +28,8 @@ export interface LabModel {
   /** On what terms, where its maker opened the weights in this world. */
   license?: OpenLicense;
   params?: number;
+  /** Its maker never said how large it is: `params` was made up in this world when the weights were given away. */
+  sizeInvented?: true;
   blurb: string;
   /** 'mirrored' for models that exist in reality, 'simulated' for releases that happen only in this world. */
   provenance: Provenance;

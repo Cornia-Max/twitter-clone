@@ -315,7 +315,9 @@ export async function settleCall(
         d: { label: LABEL[act.id] ?? result, why: `Agreed on the phone with ${talk.who}.`, act },
         input,
         cents,
-        wait: act.wait
+        wait: act.wait,
+        // Asked again before it goes out: a customer's order is no expense then either.
+        income: said.comes_in
       })),
       talk.tookOver && matter === own ? { approved: true } : {}
     );

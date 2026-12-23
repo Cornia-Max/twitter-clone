@@ -18,6 +18,7 @@ import { startReleases } from './releases';
 import { clearSpaces } from './running';
 import { hubService } from './service';
 import { liveRepos } from './state';
+import { startStaticSpaces } from './static-spaces';
 import { compareContested } from './twins';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -49,7 +50,8 @@ export function start(): Unsubscribe[] {
     ...startReleases(),
     ...startHubHands(),
     ...startMembers(),
-    ...startEndpoints()
+    ...startEndpoints(),
+    startStaticSpaces()
   ];
 }
 

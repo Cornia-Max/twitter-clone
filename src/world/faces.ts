@@ -33,13 +33,24 @@ const PORTRAITS: { from: number; to: number; men: string; women: string }[] = [
 type Someone = Extract<Picture, 'man' | 'woman'>;
 const isPortrait = (picture: Picture): picture is Someone => picture === 'man' || picture === 'woman';
 
-/** Of whom it is not known how old they are, nobody would say that they are old. */
-const portraits = (who: Someone, age = 30): string[] =>
-  PORTRAITS.filter(({ from, to }) => age >= from && age <= to).flatMap(({ men, women }) =>
+const everyPortrait = (who: Someone, among = PORTRAITS): string[] =>
+  among.flatMap(({ men, women }) =>
     (who === 'man' ? men : women)
       .split(' ')
       .map((n) => `https://randomuser.me/api/portraits/${who === 'man' ? 'men' : 'women'}/${n}.jpg`)
   );
+
+/** Of whom it is not known how old they are, nobody would say that they are old. */
+const portraits = (who: Someone, age = 30): string[] =>
+  everyPortrait(
+    who,
+    PORTRAITS.filter(({ from, to }) => age >= from && age <= to)
+  );
+
+/** One of the portraits this world hands out, or no portrait at all: those left out are there twice. */
+export const mayKeep = (url: string): boolean =>
+  !url.includes('randomuser.me') ||
+  (['man', 'woman'] as const).some((who) => everyPortrait(who).includes(url));
 
 export interface Faces {
   /** For a pass, a team page, a law firm: a portrait nobody has yet, otherwise the one the fewest have. */

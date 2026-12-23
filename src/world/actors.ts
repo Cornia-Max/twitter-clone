@@ -20,7 +20,7 @@ import { harmless, isKnownAccount, readable, rememberPlace, withoutCommand } fro
 import { noticeNumber, wishForCall } from './phone-number';
 import { saidWithout } from './pictures';
 import { powersOf } from './powers';
-import { playerName } from './player';
+import { playerName, withoutRole } from './player';
 import { keepWords, lastCall } from './ringing';
 import { standMark } from './fans/mark';
 import { insideMark } from './story/door';
@@ -171,7 +171,9 @@ export function actorCard(actor: Actor): string {
     `Audience: ${actor.reach.toLocaleString('en-US')}`,
     actor.interests.length > 0 && `Into: ${actor.interests.join(', ')}`,
     `How they write, a habit they do not notice themselves: ${actor.voice}`,
+    // Everybody knows what a real person is like. Guessed numbers would only say something else.
     !office.length &&
+      !actor.real &&
       actor.kind !== 'org' &&
       actor.kind !== 'service' &&
       `Temperament: ${describe(t.warmth, 'cold', 'neutral', 'warm')}, ${describe(t.skepticism, 'trusting', 'sensible', 'very skeptical')}, ${describe(t.temper, 'patient', 'normal temper', 'short fuse')}, ${describe(t.humor, 'serious', 'some humour', 'jokes constantly')}, ${describe(t.techSavvy, 'not technical', 'average with tech', 'very technical')}`,
@@ -466,7 +468,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     planned.push({ abilityId: invite.id, args: { text: agreed }, ability: invite });
 
   const words = answer.messages
-    .map((m) => untitled(harmless(m.trim(), isKnownAccount), told))
+    .map((m) => untitled(harmless(withoutRole(m.trim()), isKnownAccount), told))
     .filter(Boolean)
     .slice(0, 3);
   // What stands in a command is on its card, and nobody says it a second time.

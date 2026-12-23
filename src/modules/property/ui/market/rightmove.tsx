@@ -318,7 +318,7 @@ function Results({
                     className='flex items-center gap-1.5 border-l border-[#d0d0d6] pl-4'
                     onClick={() => search({ map: true })}
                   >
-                    <MapPin size={20} /> <span className='hidden @md:inline'>Map View</span>
+                    <MapPin size={20} /> <span className='sr-only @md:not-sr-only'>Map View</span>
                   </button>
                 </span>
               </div>

@@ -2,8 +2,9 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { getActor } from '@/world/actors';
-import { setRegulars, setTalk } from '@/world/fans';
+import { setRegulars, setSpoke, setTalk } from '@/world/fans';
 import { accountById, accountOfCompany, findAccount } from './accounts';
+import { moveHead } from './head';
 import { settleFollowers } from './metrics';
 import { allPeople } from './population';
 import { accounts, isMine, posts } from './state';
@@ -33,6 +34,16 @@ function talkedOf(name: string, names: string[]): { id: Id; by: string; text: st
     .map((post) => ({ id: post.id, by: `@${accountById(post.authorId)?.handle ?? '?'}`, text: post.text }));
 }
 
+function saidBy(actorId: Id, names: string[], since: Ms): string | undefined {
+  const words = names.map((word) => word.toLowerCase());
+  return Object.values(posts.get().byId).find(
+    ({ authorId, createdAt, text }) =>
+      createdAt >= since &&
+      accountById(authorId)?.actorId === actorId &&
+      words.some((word) => text.toLowerCase().includes(word))
+  )?.text;
+}
+
 const accountOf = (nameId: Id): StoredAccount | undefined => {
   const handle = getActor(nameId)?.handles.x;
   return accountOfCompany(nameId) ?? (handle ? findAccount(handle) : undefined);
@@ -55,6 +66,7 @@ function moved(nameId: Id, by: number, size: number, at: Ms): void {
     one.followers = followers;
     one.growth = [...growth, { at, tau: 20 * HOUR, amount }];
   });
+  moveHead(nameId, amount, at, 20 * HOUR);
 }
 
 const GOOD: Headline['kind'][] = ['model_release', 'product_launch', 'milestone', 'research', 'crowdfunding'];
@@ -63,6 +75,7 @@ const BAD: Headline['kind'][] = ['outage', 'incident', 'layoff', 'controversy', 
 export function startFans(): Unsubscribe[] {
   setRegulars(allPeople);
   setTalk(talkedOf);
+  setSpoke(saidBy);
   return [
     bus.on('fans.moved', ({ nameId, by, at }) => moved(nameId, by, 0.8, at)),
     // Whoever is not led by the player has nobody who is asked how they take it: the kind of news has to do.

@@ -2,7 +2,7 @@ import { clock, SECOND } from '@/kernel/clock';
 import { cancelTask, pendingTasks, schedule, squeeze } from '@/kernel/scheduler';
 import { patchAccount, playerAccounts } from './accounts';
 import { finalMetrics, followersAt, metricsAt } from './metrics';
-import { accounts, postIndex, posts } from './state';
+import { accounts, posts } from './state';
 import type { Id, Ms } from '@/contracts/common';
 import type { StoredPost } from './types';
 
@@ -50,29 +50,35 @@ export function hastenReactions(within: Ms): void {
 
   const tau = Math.max(within / 4, 5 * SECOND);
   const slow = (wave: { at: Ms; tau: Ms }): boolean => wave.tau > tau * 1.5 && wave.at + 6 * wave.tau > now;
+  const mine = new Set(playerAccounts().map(({ id }) => id));
+  // What stands under a post is read by the same people, and at the same time.
+  const lively = Object.values(posts.get().byId).filter(
+    (post) => post.waves?.some(slow) && (mine.has(post.authorId) || followsPlayer(post, byId))
+  );
+  if (lively.length)
+    posts.set((s) => {
+      for (const { id } of lively) {
+        const post = s.byId[id];
+        const settled = metricsAt(post.metrics, post.waves, now);
+        const end = finalMetrics(post);
+        const rest = { ...end };
+        for (const key of Object.keys(rest) as (keyof typeof rest)[])
+          rest[key] = Math.max(0, end[key] - settled[key]);
+        post.metrics = settled;
+        post.waves = [{ at: Math.max(now, post.createdAt), tau, ...rest }];
+        for (const wave of post.pollWaves ?? []) if (slow(wave)) wave.tau = tau;
+      }
+    });
   for (const account of playerAccounts()) {
-    const lively = (postIndex().byAuthor.get(account.id) ?? []).filter((id) => byId[id].waves?.some(slow));
-    if (lively.length)
-      posts.set((s) => {
-        for (const id of lively) {
-          const post = s.byId[id];
-          const settled = metricsAt(post.metrics, post.waves, now);
-          const end = finalMetrics(post);
-          const rest = { ...end };
-          for (const key of Object.keys(rest) as (keyof typeof rest)[])
-            rest[key] = Math.max(0, end[key] - settled[key]);
-          post.metrics = settled;
-          post.waves = [{ at: now, tau, ...rest }];
-          for (const wave of post.pollWaves ?? []) if (slow(wave)) wave.tau = tau;
-        }
-      });
-    if (account.growth?.some(slow))
-      patchAccount(account.id, (own) => {
-        const waves = own.growth ?? [];
-        const settled = followersAt(own.followers, waves, now);
-        const rest = followersAt(own.followers, waves, Number.POSITIVE_INFINITY) - settled;
-        own.followers = settled;
-        own.growth = [{ at: now, tau, amount: rest }];
-      });
+    if (!account.growth?.some((wave) => !wave.placeId && slow(wave))) continue;
+    patchAccount(account.id, (own) => {
+      const [lasting, waves] = [true, false].map((of) =>
+        (own.growth ?? []).filter((w) => !!w.placeId === of)
+      );
+      const settled = followersAt(own.followers, waves, now);
+      const rest = followersAt(own.followers, waves, Number.POSITIVE_INFINITY) - settled;
+      own.followers = settled;
+      own.growth = [...lasting, { at: now, tau, amount: rest }];
+    });
   }
 }

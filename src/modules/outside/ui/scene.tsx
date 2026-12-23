@@ -208,7 +208,7 @@ function BillCard({ scene }: { scene: Scene }): React.JSX.Element | null {
   return (
     <section aria-label='To pay' className={cn('rounded-2xl border p-4', LINE)}>
       <div className='flex items-baseline justify-between gap-3'>
-        <p className='text-[15px] font-medium'>{bill.item}</p>
+        <p className='text-[15px] font-medium first-letter:uppercase'>{bill.item}</p>
         <p className='text-[19px] font-medium tabular-nums'>{usd(bill.amountCents)}</p>
       </div>
       <PayWith
@@ -277,7 +277,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   const shut = scene.door === 'shut' && scene.status !== 'over';
   const over = scene.status === 'over' && lines.length === scene.lines.length;
   const last = lines.at(-1);
-  const talking = voices.speaking ?? (!voices.sound && last?.say ? last.by : undefined);
+  const talking = voices.speaking ?? (last?.say ? last.by : undefined);
   const speaking = talking !== 'player' && scene.status !== 'over' ? talking : undefined;
   const custody = scene.status === 'live' ? directionOf(scene)?.stay : undefined;
   const extra = scene.status === 'live' ? panelOf(scene) : undefined;
@@ -509,9 +509,11 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
             <section aria-label='How it ended' className={cn('mt-1 rounded-2xl border p-4', LINE)}>
               <h2 className='text-[18px] font-medium'>{ENDS[scene.end.how]}</h2>
               <p className='mt-1 text-[14.5px] leading-snug'>{scene.end.summary}</p>
-              {scene.end.why && scene.end.why !== scene.end.summary && (
-                <p className={cn('mt-1.5 text-[13.5px]', SOFT)}>{scene.end.why}</p>
-              )}
+              {(scene.end.how === 'thrown_out' || scene.end.how === 'taken') &&
+                scene.end.why &&
+                scene.end.why !== scene.end.summary && (
+                  <p className={cn('mt-1.5 text-[13.5px]', SOFT)}>{scene.end.why}</p>
+                )}
               <Pill
                 tone='primary'
                 className='mt-4 w-full'

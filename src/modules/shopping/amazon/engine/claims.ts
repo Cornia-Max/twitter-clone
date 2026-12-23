@@ -104,6 +104,7 @@ async function decide(orderId: Id, index: number, at: Ms, waited: number) {
   try {
     const { pay, message } = await brain.json({
       task: 'amazon.claim',
+      uninformed: true,
       lane: 'react',
       system: SYSTEM,
       schema: Answer,

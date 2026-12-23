@@ -2,7 +2,7 @@ import { hash } from '@/kernel/rng';
 import { service } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { basename, normalizePath, vfs } from '@/kernel/vfs';
-import { PERSONAL } from '@/contracts/runtime';
+import { KEYRING, PERSONAL } from '@/contracts/runtime';
 import { mimeOf } from '@/ui/mime';
 import { envOf, gitLoginsOf, mask } from './doors';
 import type { Actor } from '@/contracts/actors';
@@ -21,6 +21,8 @@ interface Terminal {
   env: Record<string, string>;
   /** Keys that were set for them, as they were then. What they set themselves afterwards stays. */
   gave?: Record<string, string>;
+  /** The folder of the job they are at. */
+  job?: string;
   /** With colours. The oldest lines fall out at the top, as in every terminal. */
   screen: string;
 }
@@ -166,9 +168,36 @@ class Computer implements Desk {
       await vfs.write(volume, ssh, 'Host *\n  StrictHostKeyChecking accept-new\n');
     this.given = { ...shell.env };
     const again = Object.entries(memory.env).map(([name, value]) => `export ${name}=${quote(value)}`);
+    if (memory.job) again.push(`mkdir -p ${quote(memory.job)}`);
     if (memory.cwd !== shell.cwd) again.push(`cd ${quote(memory.cwd)} 2>/dev/null || cd`);
     if (again.length) await this.quietly(shell, again.join('; '));
+    await this.tidyLogins();
     return (this.shell = shell);
+  }
+
+  workIn(folder: string): void {
+    const at = `${this.home}/${folder}`;
+    if (this.memory.job === at) return;
+    // The next command opens the terminal there.
+    this.shell?.dispose();
+    this.shell = null;
+    this.keep({ job: at, cwd: at });
+  }
+
+  /** On machines from before, the logins that were set for them lie in the home folder. */
+  private async tidyLogins(): Promise<void> {
+    const old = `${this.home}/.git-credentials`;
+    const given = Object.entries(this.memory.gave ?? {}).filter(([name]) => name.startsWith('git '));
+    if (!given.length || !(await vfs.exists(this.volume, old))) return;
+    const lines = (await vfs.readText(this.volume, old)).split('\n').filter(Boolean);
+    const [ours, own] = [true, false].map((mine) =>
+      lines.filter((line) => given.some(([, secret]) => line.includes(`:${secret}@`)) === mine)
+    );
+    if (!ours.length) return;
+    const there = await vfs.readText(this.volume, KEYRING).catch(() => '');
+    await vfs.write(this.volume, KEYRING, `${ours.join('\n')}\n${there}`);
+    if (own.length) await vfs.write(this.volume, old, `${own.join('\n')}\n`);
+    else await vfs.rm(this.volume, old);
   }
 
   /** A key on this machine is one git knows too, or everybody has to find out at the first push. The newest counts. */
@@ -178,11 +207,10 @@ class Computer implements Desk {
       ([server, secret]) => gave[`git ${server}`] !== secret
     );
     if (!fresh.length) return;
-    const store = `${this.home}/.git-credentials`;
-    const before = await vfs.readText(this.volume, store).catch(() => '');
+    const before = await vfs.readText(this.volume, KEYRING).catch(() => '');
     await vfs.write(
       this.volume,
-      store,
+      KEYRING,
       `${fresh.map(([server, secret]) => `https://user:${secret}@${server}\n`).join('')}${before}`
     );
     this.keep({

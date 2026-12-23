@@ -183,12 +183,26 @@ export function listen(host: Host, port: number, server: LocalServer): (() => vo
   local.set(key, server);
   // A port the machine has open to the internet leads to whatever listens on it, whoever wrote that program.
   const open = host.machine?.ports?.find((p) => p.port === port);
-  const close = open && tryService('net')?.handle(open.url.replace(/^https?:\/\//, ''), server);
+  const net = tryService('net');
+  const closes = open ? [net?.handle(open.url.replace(/^https?:\/\//, ''), server)] : [];
+  // Chrome on the phone and the pages in it reach what runs on the phone.
+  if (host.kind === 'phone')
+    for (const name of ['localhost', '127.0.0.1'])
+      closes.push(net?.handle(`${name}:${port}`, onThisPhone(server)));
   return () => {
     local.delete(key);
-    close?.();
+    closes.forEach((close) => close?.());
   };
 }
+/** "localhost" is whoever says it: a function in a data centre that asks for it means its own machine. */
+const onThisPhone =
+  (server: LocalServer): LocalServer =>
+  async (request) => {
+    const { hostname, protocol } = new URL(request.url);
+    if (request.origin !== 'site' && request.origin !== 'app') throw new NetProblem('ECONNREFUSED', hostname);
+    if (protocol === 'https:') throw new NetProblem('EPROTO', hostname);
+    return server(request);
+  };
 export const isListening = (host: Host, port: number): boolean =>
   local.has(`${host.key}:${port}`) || host.record.daemons.some((d) => d.data.port === String(port));
 

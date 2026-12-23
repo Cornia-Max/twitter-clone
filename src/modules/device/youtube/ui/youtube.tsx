@@ -31,6 +31,8 @@ import {
   youtube
 } from '../videos';
 import { changed, inThisWorld, listed } from '../changed';
+import { videoRef } from '../talk';
+import { Comments, CommentsCard } from './comments';
 import { Player } from './player';
 import { Community, Studio, useBoss } from './studio';
 import type { SurfaceProps } from '@/contracts/module';
@@ -772,6 +774,7 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
   const video = inThisWorld(known ?? { id, title: '', channel: '', channelPath: '', text: '' }, change);
   const boss = useBoss(video.channelPath);
   const [studio, setStudio] = useState(false);
+  const [talking, setTalking] = useState(false);
   const noted = useRef(false);
   useEffect(() => {
     let left = false;
@@ -887,7 +890,22 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
             )}
           </div>
           <div className='contents @3xl:block'>
-            <div className='thin-scrollbar min-h-0 @max-3xl:flex-1 @max-3xl:overflow-y-auto'>
+            {talking && !change?.commentsOff && (
+              <div className='min-h-0 flex-1 @3xl:hidden'>
+                <Comments
+                  room={videoRef(id)}
+                  channel={video.channel}
+                  original={linkOf(id)}
+                  onClose={() => setTalking(false)}
+                />
+              </div>
+            )}
+            <div
+              className={cn(
+                'thin-scrollbar min-h-0 @max-3xl:flex-1 @max-3xl:overflow-y-auto',
+                talking && !change?.commentsOff && '@max-3xl:hidden'
+              )}
+            >
               <section className='px-3 pt-3 @3xl:px-0'>
                 <h1 className='text-lg leading-6 font-bold @3xl:text-xl @3xl:leading-7'>
                   {video.title || 'YouTube video'}
@@ -963,12 +981,18 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
                     its owner in this world.
                   </p>
                 )}
-                <p className='pt-3 text-xs text-(--sub)'>
-                  {change?.commentsOff ? 'Comments are turned off. ' : 'Comments stay on the real YouTube. '}
-                  <a href={linkOf(id)} target='_blank' rel='noreferrer' className='text-(--primary)'>
-                    Open it in a new tab
-                  </a>
-                </p>
+                {change?.commentsOff ? (
+                  <p className='pt-4 text-sm text-(--sub)'>Comments are turned off.</p>
+                ) : (
+                  video.title && (
+                    <>
+                      <CommentsCard room={videoRef(id)} onOpen={() => setTalking(true)} />
+                      <Below>
+                        <Comments room={videoRef(id)} channel={video.channel} original={linkOf(id)} />
+                      </Below>
+                    </>
+                  )
+                )}
               </section>
               <div className='pt-4 pb-6 @3xl:hidden'>
                 {next.map((other) => (
@@ -987,6 +1011,23 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
           )}
         </aside>
       </div>
+    </div>
+  );
+}
+
+/** Only on a wide screen, and only once somebody has scrolled there: nobody writes for a page nobody reads. */
+function Below({ children }: { children: React.ReactNode }): React.JSX.Element {
+  const mark = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (!mark.current || seen) return;
+    const watch = new IntersectionObserver(([entry]) => entry.isIntersecting && setSeen(true));
+    watch.observe(mark.current);
+    return () => watch.disconnect();
+  }, [seen]);
+  return (
+    <div ref={mark} className='hidden min-h-40 @3xl:block'>
+      {seen && children}
     </div>
   );
 }

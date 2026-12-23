@@ -119,7 +119,9 @@ export const endpoints = createSlice(
     /** Newest first. */
     calls: {} as Record<Id, Call[]>,
     /** By username. */
-    wallets: {} as Record<string, Wallet>
+    wallets: {} as Record<string, Wallet>,
+    /** Debts that an earlier version ran up are gone (`forgive`). */
+    fair: false
   }),
   {
     compact: (s) => ({

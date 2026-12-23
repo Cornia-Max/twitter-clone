@@ -15,7 +15,7 @@ export interface Life {
   voice: string;
   bio: string;
   picture: Picture;
-  /** Their profile picture, '' without one. Not known of those who came to be before 23 December. */
+  /** Their profile picture, '' without one. Not known in a world from before 23 December, until it has been put right. */
   face?: string;
   /** The country they were drawn from. Not known of those who came to be before 22 December, evening. */
   country?: string;
@@ -29,6 +29,8 @@ export const crowd = createSlice('crowd', () => ({
   mixed: false,
   /** Half of them are American. False in a world from before the evening of 22 December, until it has been put right. */
   evened: false,
+  /** Nobody has the portrait of somebody else. False in a world from before 23 December, until it has been put right. */
+  faced: false,
   /** Met while too many of them came from the player's own country. They stay who they are and turn up less often. */
   nearby: [] as Id[]
 }));

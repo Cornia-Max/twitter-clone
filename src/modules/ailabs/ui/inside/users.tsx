@@ -18,7 +18,7 @@ import {
   unlock,
   usersOf
 } from '../../engine/inside/users';
-import { productOfLab } from '../../engine/inside/launch';
+import { chatAppOf } from '../../engine/inside/app';
 import { FIELD, Main, Outline, RING, TextLink } from '../chat/kit';
 import { Body, Invented, Part, useLab, Waiting } from './kit';
 import { reach } from './team';
@@ -76,19 +76,11 @@ export function Users(): React.JSX.Element {
   useEffect(() => {
     if (missing) void meetUsers(lab.id);
   }, [missing, lab.id]);
-  const app = productOfLab(lab.id);
+  const app = chatAppOf(lab.id);
   const all = usersOf(lab.id, users);
   const chosen = FILTERS.find(({ id }) => id === filter)!;
   const list = all.filter(chosen.of);
   const day = days[lab.id];
-  if (!app)
-    return (
-      <Body title='What users are doing' text={`${lab.name} has no chat app in this world.`}>
-        <Outline className='mt-4' onClick={() => go('/team')}>
-          The engineers
-        </Outline>
-      </Body>
-    );
   return (
     <Body
       title='What users are doing'

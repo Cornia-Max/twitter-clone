@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft } from 'lucide-react';
 import { clock, DAY } from '@/kernel/clock';
@@ -72,10 +72,11 @@ export function NewModel({ about }: { about?: string }): React.JSX.Element {
   const { draft } = wanted.use((s) => ({ draft: s.drafts[lab.id] }));
   const { models } = inside.use((s) => ({ models: s.models }));
   const mine = draft && draft.about === about ? draft : undefined;
-  const [first] = useState((): WantedDraft => {
+  // Read again when the plan finds its model while the form is open: it goes on as the same plan.
+  const first = useMemo((): WantedDraft => {
     const form = (about ? planById(about) : undefined) ?? emptyPlan(lab.id);
     return { about, form, input: priceField(form.inputPerMUsd), output: priceField(form.outputPerMUsd) };
-  });
+  }, [about, lab.id]);
   const { form, input, output } = mine ?? first;
   const [problem, setProblem] = useState<string | null>(null);
   const starts = startsOf(lab.id);
@@ -108,7 +109,7 @@ export function NewModel({ about }: { about?: string }): React.JSX.Element {
         ...(wasSuggested && names[0] && !about && { name: names[0] }),
         contextLength: one.next.contextLength
       },
-      about ? {} : { input: priceField(one.next.inputPerMUsd), output: priceField(one.next.outputPerMUsd) }
+      about ? {} : { input: priceField(one.inputPerMUsd), output: priceField(one.outputPerMUsd) }
     );
   };
   const names = namesFor(lab.id, start ?? starts.find(({ id }) => id === 'everyday') ?? starts[0], about);

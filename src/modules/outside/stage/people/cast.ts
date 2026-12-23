@@ -27,6 +27,8 @@ export class Cast {
   private playerSpot: string | null = null;
   /** Who talks, and who did last. */
   private speaker: string | null = null;
+  /** Whoever spoke last, newest first: they stay in the picture until somebody else has the word. */
+  private heard: string[] = [];
   private before: string | null = null;
   private time = 0;
   private readonly blobs: THREE.InstancedMesh;
@@ -178,6 +180,8 @@ export class Cast {
     if (talking !== this.speaker) {
       if (this.speaker) this.before = this.speaker;
       this.speaker = talking;
+      if (talking && talking !== PLAYER)
+        this.heard = [talking, ...this.heard.filter((id) => id !== talking)].slice(0, 2);
     }
   }
 
@@ -396,7 +400,7 @@ export class Cast {
         new THREE.Vector3(x, 0.1, z)
       );
     };
-    const talkers = [this.partner, this.speaker].filter((id) => id && id !== PLAYER);
+    const talkers = [this.partner, ...this.heard].filter((id) => id && this.figures.has(id));
     if (!talkers.length) return [];
     add(PLAYER);
     for (const id of new Set(talkers)) add(id);

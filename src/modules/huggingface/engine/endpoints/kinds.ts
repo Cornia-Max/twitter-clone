@@ -28,6 +28,8 @@ export interface Answerer {
   /** Bytes of the weights as the repository lists them, 0 when unknown. */
   bytes: number;
   params?: number;
+  /** The size of the real one is not public, this one was made up. */
+  sizeInvented?: true;
   context: number;
   /** Changes with every commit. */
   head: string;
@@ -98,6 +100,7 @@ function ofThisWorld(repo: RepoRecord): Answerer {
     chat: isChatTask(task) && !!inspection.chatTemplate,
     bytes,
     params: inspection.params,
+    ...(repo.sizeInvented && { sizeInvented: true as const }),
     context: inspection.contextLength ?? 4096,
     head: repo.head,
     private: repo.private,

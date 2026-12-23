@@ -253,7 +253,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
     return repo && !canSee(repo, who()) ? [] : threadsAt(id, type).map(asDiscussion);
   },
   exposures: () => hub.get().exposures,
-  createRepo: ({ id, type, private: isPrivate, license }) => {
+  createRepo: ({ id, type, private: isPrivate, license, sdk = 'gradio' }) => {
     const made = createRepo({
       id,
       type,
@@ -261,7 +261,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
       license,
       as: who(),
       ...(type === 'space' && {
-        space: { sdk: 'gradio' as const, emoji: '🚀', colorFrom: 'blue', colorTo: 'indigo' }
+        space: { sdk, emoji: '🚀', colorFrom: 'blue', colorTo: 'indigo' }
       })
     });
     return made.ok ? { ok: true, repo: toHubRepo(made.repo) } : made;

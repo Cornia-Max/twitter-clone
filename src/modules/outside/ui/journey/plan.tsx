@@ -179,17 +179,19 @@ function Entry({ country, rule }: { country: string; rule: EntryRule | null }): 
 export function PlanTrip({
   visitId,
   companyId,
+  place,
   onBack,
   onBooked
 }: {
   visitId?: Id;
   companyId?: Id;
+  place?: Place;
   onBack: () => void;
   onBooked: (id: Id) => void;
 }): React.JSX.Element {
   const visit = visitOf(visitId);
   const [from] = useState(currentPlace);
-  const [to, setTo] = useState<Place | null>(visit?.place ?? null);
+  const [to, setTo] = useState<Place | null>(visit?.place ?? place ?? null);
   // Whoever has an appointment flies the day before it.
   const [leave, setLeave] = useState(() =>
     dayOf(

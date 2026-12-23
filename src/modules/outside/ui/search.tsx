@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { ArrowLeft, CalendarClock, History, Home, Search, X } from 'lucide-react';
 import { clock } from '@/kernel/clock';
 import { Spinner } from '@/ui/spinner';
+import { ownHalls } from '../engine/halls';
 import { hoursText } from '../engine/hours';
 import { metresBetween } from '../engine/geo';
 import { searchPlaces } from '../engine/places';
@@ -223,6 +224,14 @@ export function SearchBar({
                   </span>
                 }
               />
+              {ownHalls().map((hall) => (
+                <PlaceLine
+                  key={hall.id}
+                  place={hall}
+                  note={`${hall.category} · ${hall.city}`}
+                  onClick={() => pick(hall)}
+                />
+              ))}
               {upcoming.map((visit) => (
                 <PlaceLine
                   key={visit.id}

@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { toast } from '@/os/api';
+import { useWaiting } from '@/kernel/scheduler';
 import { includedIn, menuOf } from '../../engine/chat/products';
 import { NO_RULES, productOf, products, rulesOf } from '../../engine/chat/rules';
 import { working } from '../../engine/inside/cast';
 import { carryOutAll, FEATURES, inPlainWords, tidy } from '../../engine/inside/change';
 import { productOfLab } from '../../engine/inside/launch';
+import { callOffOpening, LICENSES, plannedOpening } from '../../engine/inside/open';
 import { giveOrder, orderKey } from '../../engine/inside/orders';
 import { priceField } from '../../engine/race/price';
 import { liveModels, race } from '../../engine/race/state';
@@ -54,11 +56,50 @@ function NumberField({
   );
 }
 
+/** The day that was set for giving the weights away. Until then it can be changed or called off. */
+function Planned({
+  labId,
+  modelId,
+  onChange
+}: {
+  labId: string;
+  modelId: string;
+  onChange: () => void;
+}): React.JSX.Element | null {
+  const plan = plannedOpening(modelId);
+  if (!plan) return null;
+  const { license, gated } = plan.change;
+  const day = new Date(plan.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  return (
+    <span className='flex basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-(--select) px-3 py-2'>
+      <span className='min-w-0 flex-1 basis-40'>
+        <span className='block font-medium'>{`Weights open on ${day}`}</span>
+        <span className='block text-(--soft)'>
+          {LICENSES[license].name}
+          {gated && ', name and address first'}
+        </span>
+      </span>
+      <TextLink className='text-[13px]' onClick={onChange}>
+        Change
+      </TextLink>
+      <TextLink
+        className='text-[13px] text-(--danger)!'
+        onClick={() => {
+          if (callOffOpening(labId, modelId)) toast('Called off. The weights stay with you');
+        }}
+      >
+        Call it off
+      </TextLink>
+    </span>
+  );
+}
+
 /** Everything the head of a lab can set directly, collected until it is put live. */
 export function Products(): React.JSX.Element {
   const { lab } = useLab();
   products.use((s) => s.rules);
   race.use((s) => s);
+  useWaiting(['ailabs.open']);
   const [draft, setDraft] = useState<Draft>({});
   const [retiring, setRetiring] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
@@ -301,6 +342,8 @@ export function Products(): React.JSX.Element {
                     <span className='flex-1' />
                     {model.openWeights ? (
                       <span className='text-(--soft)'>Open weights</span>
+                    ) : plannedOpening(model.id) ? (
+                      <Planned labId={lab.id} modelId={model.id} onChange={() => setOpening(model.id)} />
                     ) : (
                       <TextLink className='text-[13px]' onClick={() => setOpening(model.id)}>
                         Open the weights

@@ -14,6 +14,17 @@ export const playerName = (): string => {
   return me ? `${me.firstName} ${me.lastName}`.trim() : 'You';
 };
 
+const SPORT =
+  /\b(match|teams?|games?|goals?|league|coach|season|nba|nfl|fifa|ball|scored?|club|transfer|draft|chess)\b/i;
+/**
+ * The questions call them "the player", and now and then somebody who answers does so too. That is never part of what
+ * people read: there they have a name. A footballer stays a player.
+ */
+export function withoutRole(text: string, name = playerName()): string {
+  const loud = text.replace(/\[?\bTHE PLAYER\b\]?/g, /[a-z]{3}/.test(text) ? name : name.toUpperCase());
+  return SPORT.test(loud) ? loud : loud.replace(/[[(]?\bthe player\b[\])]?/gi, name);
+}
+
 /**
  * Fictional-use numbers only: +1 (area) 555-0100 through 555-0199 are reserved and can never ring a real phone. Without
  * a place it is one from where the player lives.

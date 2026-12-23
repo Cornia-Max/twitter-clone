@@ -88,6 +88,8 @@ export interface Me {
   openToWork?: boolean;
   /** People who looked at the profile, newest first. */
   viewers: { actorId: Id; at: Ms }[];
+  /** And those of whom one only learns how many they were, newest first. */
+  passers?: { at: Ms; count: number }[];
 }
 
 /* ------------------------------------------------------ LinkedIn -------------------------------------------------- */
@@ -466,6 +468,10 @@ export interface Deal {
   offeredAt: Ms;
   signedAt?: Ms;
   closesAt?: Ms;
+  /** They hold the wire until something they asked for is there; how often they looked at it. */
+  held?: { at: Ms; because: string; times: number };
+  /** They decided to send the money. */
+  released?: boolean;
   /** What has been done on the way to the wire. */
   paperwork: { at: Ms; text: string }[];
 }

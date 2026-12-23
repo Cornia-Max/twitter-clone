@@ -16,8 +16,10 @@ import { parseRoute, routeTo } from '../../shared/route';
 import { categoryOf, listed, searchApps, shelves, topApps } from '../catalogue';
 import { progressOf } from '../progress';
 import { changed } from '../changed';
-import { countApps, counted, withCounts } from '../real';
+import { appOfPackage, countApps, counted, isPackage, withCounts } from '../real';
+import { AbroadPage, AbroadResults } from './abroad';
 import { Answer, Owner, useMade } from './owner';
+import { Pictures } from './pictures';
 import {
   cancelInstall,
   histogram,
@@ -49,7 +51,7 @@ function normal(path: string): string {
   const { pathname, query } = parseRoute(path);
   if (!pathname.startsWith('/store')) return path;
   const id = query.get('id');
-  if (id) return `/details/${id}`;
+  if (id) return `/details/${appOfPackage(id) ?? id}`;
   if (pathname.startsWith('/store/search')) return routeTo('/search', { q: query.get('q') ?? '' });
   return '/';
 }
@@ -376,7 +378,7 @@ function Tiles({
       <div className='px-6 @3xl:px-18'>
         <Head onMore={onMore}>{title}</Head>
       </div>
-      <div className='flex gap-3 overflow-x-auto px-6 pt-5 pb-1 [scrollbar-width:none] @3xl:gap-6 @3xl:px-18'>
+      <div className='flex items-start gap-3 overflow-x-auto px-6 pt-5 pb-1 [scrollbar-width:none] @3xl:gap-6 @3xl:px-18'>
         {list.map((app) => (
           <button
             key={app.id}
@@ -630,24 +632,14 @@ function Search({ apps, go, first }: Page & { first: string }): React.JSX.Elemen
       </form>
       <div className='thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-10 @3xl:px-18'>
         {query ? (
-          <div className='grid grid-cols-1 gap-x-14 pt-2 @3xl:grid-cols-2'>
-            {found.map((app) => (
-              <AppRow key={app.id} app={app} go={go} />
-            ))}
-            {!found.length && (
-              <Empty icon='search' title={`We couldn’t find anything for “${query}”`}>
-                This store lists the apps that exist in this world. Everything else can be reached as a
-                website in Chrome.
-                <Btn
-                  look='outlined'
-                  className='mt-4'
-                  onClick={() => openUrl(`https://www.google.com/search?q=${encodeURIComponent(query)}`)}
-                >
-                  Search the web
-                </Btn>
-              </Empty>
-            )}
-          </div>
+          <>
+            <div className='grid grid-cols-1 gap-x-14 pt-2 @3xl:grid-cols-2'>
+              {found.map((app) => (
+                <AppRow key={app.id} app={app} go={go} />
+              ))}
+            </div>
+            <AbroadResults key={query} query={query} go={go} />
+          </>
         ) : (
           <>
             {recent.length > 0 && (
@@ -996,7 +988,8 @@ function Details({
   back: () => void;
   surface: SurfaceProps['surface'];
 }): React.JSX.Element {
-  const app = apps.find((other) => other.id === id);
+  const app = apps.find((other) => other.id === (appOfPackage(id) ?? id));
+  if (!app && isPackage(id)) return <AbroadPage id={id} go={go} back={back} />;
   if (!app)
     return (
       <>
@@ -1201,6 +1194,7 @@ function DetailsPage({
   const { progress, total } = useInstall(app);
   const wished = play.use((s) => s.wishlist.includes(app.id));
   const made = useMade(app.id);
+  const page = counted.use((s) => s.byApp[app.id]);
   const url = `https://play.google.com/store/apps/details?id=${app.id}`;
   const sameMaker = topApps(apps).filter(
     (other) => other.store.developer === app.store.developer && other.id !== app.id
@@ -1307,6 +1301,7 @@ function DetailsPage({
           </span>
         </div>
 
+        {page?.screenshots && <Pictures list={page.screenshots} name={app.name} />}
         {made && <Owner app={app} />}
         <div className='@5xl:flex @5xl:gap-18 @5xl:pr-18'>
           <div className='min-w-0 flex-1'>
@@ -1322,6 +1317,11 @@ function DetailsPage({
               >
                 {categoryOf(app)}
               </button>
+              {page?.screenshots && (
+                <p className='pt-4 text-xs leading-4 text-(--sub)'>
+                  Pictures and numbers are those of the real {app.name} on Google Play.
+                </p>
+              )}
             </section>
             <section className='px-6 pt-10 @3xl:px-18'>
               <Head onMore={() => go(`/details/${app.id}/safety`)}>Data safety</Head>

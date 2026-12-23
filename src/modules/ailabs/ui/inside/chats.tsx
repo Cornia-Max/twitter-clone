@@ -6,6 +6,7 @@ import { openUrl, os } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { timeAgo } from '@/ui/format';
 import { Markdown } from '@/ui/markdown';
+import { chatAppOf } from '../../engine/inside/app';
 import { behaviour, keepExample } from '../../engine/inside/behaviour';
 import { working } from '../../engine/inside/cast';
 import { buildersOf, crews } from '../../engine/inside/crew';
@@ -70,16 +71,7 @@ const Pill = ({
 
 /** Chats and the people behind them: two ways to look at the same app. */
 export function Messages({ who }: { who?: boolean }): React.JSX.Element {
-  const { lab, go } = useLab();
-  const app = productOfLab(lab.id);
-  if (!app)
-    return (
-      <Body title='Messages' text={`${lab.name} has no chat app in this world, so nobody writes to it here.`}>
-        <Outline className='mt-4 h-11!' onClick={() => go('/lineup')}>
-          The line-up
-        </Outline>
-      </Body>
-    );
+  const { go } = useLab();
   return (
     <>
       <div className='mx-auto w-full max-w-[860px] px-4 pt-4 @3xl/app:px-8'>
@@ -144,7 +136,10 @@ function Inbox(): React.JSX.Element {
       .includes(looked);
   });
   return (
-    <Body title='Messages' text='Chats people agreed to share, and chats that were reported.'>
+    <Body
+      title='Messages'
+      text={`What people write to ${chatAppOf(lab.id).name}: chats they agreed to share, and chats that were reported.`}
+    >
       <label className='relative mt-4 block'>
         <Search size={18} className='absolute top-1/2 left-3.5 -translate-y-1/2 text-(--faint)' aria-hidden />
         <input
@@ -295,39 +290,37 @@ export function ChatPage({ chat, user }: { chat: Chat; user?: AppUser }): React.
       {chat.refused ? (
         <p className='mt-4 rounded-xl bg-(--hover) px-4 py-3.5 text-[16px] leading-6'>{chat.refused}</p>
       ) : (
-        app && (
-          <div
-            className={cn(
-              themeOf(app.id, dark),
-              '-mx-4 mt-4 grid grid-cols-[minmax(0,1fr)] gap-5 border-y border-(--line) bg-(--page) px-4 py-5 text-(--ink) @3xl/app:mx-0 @3xl/app:rounded-2xl @3xl/app:border'
-            )}
-          >
-            {turns.map((turn, i) => {
-              const text = (english && 'english' in turn && turn.english) || turn.text;
-              return turn.by === 'them' ? (
-                <div
-                  key={i}
-                  dir='auto'
-                  className={cn(
-                    'max-w-[85%] justify-self-end text-[16px] leading-6 wrap-anywhere whitespace-pre-wrap',
-                    BUBBLE[app.id]
-                  )}
-                >
-                  {text}
-                </div>
-              ) : (
-                <div
-                  key={i}
-                  dir='auto'
-                  className='min-w-0 font-(family-name:--answer) text-[16px] leading-[26px] wrap-anywhere'
-                >
-                  <Markdown text={text} />
-                </div>
-              );
-            })}
-            <Waiting work={chatKey(chat.id)} text='Opening the chat' onAgain={() => void readChat(chat.id)} />
-          </div>
-        )
+        <div
+          className={cn(
+            app && themeOf(app.id, dark),
+            '-mx-4 mt-4 grid grid-cols-[minmax(0,1fr)] gap-5 border-y border-(--line) bg-(--page) px-4 py-5 text-(--ink) @3xl/app:mx-0 @3xl/app:rounded-2xl @3xl/app:border'
+          )}
+        >
+          {turns.map((turn, i) => {
+            const text = (english && 'english' in turn && turn.english) || turn.text;
+            return turn.by === 'them' ? (
+              <div
+                key={i}
+                dir='auto'
+                className={cn(
+                  'max-w-[85%] justify-self-end text-[16px] leading-6 wrap-anywhere whitespace-pre-wrap',
+                  app ? BUBBLE[app.id] : 'rounded-2xl bg-(--hover) px-4 py-2.5'
+                )}
+              >
+                {text}
+              </div>
+            ) : (
+              <div
+                key={i}
+                dir='auto'
+                className='min-w-0 font-(family-name:--answer) text-[16px] leading-[26px] wrap-anywhere'
+              >
+                <Markdown text={text} />
+              </div>
+            );
+          })}
+          <Waiting work={chatKey(chat.id)} text='Opening the chat' onAgain={() => void readChat(chat.id)} />
+        </div>
       )}
       {foreign && chat.turns && (
         <Outline

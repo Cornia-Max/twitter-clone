@@ -4,6 +4,7 @@ import { vfs } from '@/kernel/vfs';
 import { failureCode, request } from '../host/network';
 import { Fatal } from '../host/proc';
 import { bodyBytes } from '../programs/net';
+import { savedLogins } from './logins';
 import { bytesOf } from './objects';
 import { units } from './github';
 import { parseUrl } from './remote';
@@ -34,14 +35,13 @@ interface Visitor {
   hub: HubService;
   user: { username: string; role: string } | null;
 }
-/** git knows nothing of HF_TOKEN: the token stands in the address or in ~/.git-credentials, or it has to be typed. */
+/** git knows nothing of HF_TOKEN: the token stands in the address or in what git has saved, or it has to be typed. */
 async function visit(p: Proc, address: Address, mustSignIn: boolean): Promise<Visitor> {
   const service = tryService('hub');
   if (!service)
     throw stop(`fatal: unable to access '${plain(address)}/': Could not resolve host: huggingface.co`);
   let token = address.secret ?? (address.user?.startsWith('hf_') ? address.user : undefined);
-  token ??= (await p.fs.readText(`${p.env.HOME || p.host.home}/.git-credentials`).catch(() => ''))
-    .split('\n')
+  token ??= (await savedLogins(p))
     .map((line) => parseUrl(`${line}/x`))
     .find((saved) => saved?.host === address.host && saved.secret)?.secret;
   if (!token && mustSignIn) {

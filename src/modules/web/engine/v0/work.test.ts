@@ -6,10 +6,13 @@ import { provide } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { createAccount } from '@/world/accounts';
 import { setAuto, wiring } from '@/world/connect';
+import { openDoor } from '@/world/hands/doors';
 import { setEsbuild } from '../builder/esbuild';
 import { fakeEsbuild } from '../builder/fake-esbuild';
 import { createProject } from '../deploy';
 import { registerDomain, setDns } from '../domains';
+import { handle } from '../handlers';
+import { net } from '../net';
 import { webService } from '../index';
 import { domainConfig } from '../resolve';
 import { web } from '../state';
@@ -17,6 +20,7 @@ import { mayPay } from './actions/domains';
 import { chatForProject } from './project';
 import { chatOf, v0 } from './state';
 import { ask, newChat, setDoAll, stop, take, undo } from './work';
+import type { SimRequest } from '@/contracts/web';
 import type { Message } from './state';
 
 /** What Claude says next, one answer per question. The questions are kept. */
@@ -102,6 +106,46 @@ describe('v0 at work', () => {
     expect(said.outcome?.items.every(({ ok }) => ok)).toBe(true);
     expect(web.get().domains[domain].dns.some(({ type }) => type === 'NS')).toBe(false);
     expect(questions[0]).toContain('tidemill.com does NOT work');
+  });
+
+  it('puts a key from the conversation into the project, and learns what an address answers', async () => {
+    const close = openDoor({
+      service: 'huggingface',
+      keysIn: (text) =>
+        [...text.matchAll(/hf_\w{8,}/g)].map(([secret]) => ({
+          secret,
+          shown: `hf_…${secret.slice(-4)}`,
+          what: 'read token of ada',
+          works: true
+        })),
+      rights: () => []
+    });
+    const seen: SimRequest[] = [];
+    const gone = handle('x1.endpoints.huggingface.cloud', (request) => {
+      seen.push(request);
+      return Promise.resolve({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: '[{"label":"POSITIVE","score":0.98}]'
+      });
+    });
+    provide('net', net);
+    const projectId = await site();
+    const chatId = chatForProject(projectId)!;
+    answers.push(
+      '<do action="call-address" method="POST" url="https://x1.endpoints.huggingface.cloud/" key="hf_…wxyz">{"inputs":"Good"}</do><do action="call-address" url="https://example.com/"/>',
+      '<do action="set-value" name="HF_TOKEN" value="hf_…wxyz"/><do action="set-value" name="NEXT_PUBLIC_T" value="hf_…wxyz"/><do action="set-value" name="B" value="hf_…nope"/>',
+      'Done.'
+    );
+    await ask(chatId, 'ask my model, token hf_abcdefghwxyz');
+    expect(seen[0]).toMatchObject({ method: 'POST', body: '{"inputs":"Good"}' });
+    expect(seen[0].headers.authorization).toBe('Bearer hf_abcdefghwxyz');
+    expect(questions[0]).toContain('hf_…wxyz: read token of ada');
+    expect(questions[1]).toContain('"score":0.98');
+    expect(questions[1]).toContain('Nothing answers at example.com');
+    expect(web.get().projects[projectId].env).toEqual({ HF_TOKEN: 'hf_abcdefghwxyz' });
+    close();
+    gone();
   });
 
   it('asks with a button when the switch is off, and does it when it is turned on', async () => {

@@ -107,6 +107,7 @@ async function check(productId: Id, at: number, waited: number): Promise<{ retry
   try {
     verdict = await brain.json({
       task: 'amazon.review',
+      uninformed: true,
       lane: 'react',
       system: SYSTEM,
       schema: Verdict,

@@ -752,7 +752,6 @@ export function contractChanged(pursuit: Pursuit, event: string, at: Ms): void {
       for (const { label, amountCents } of closingCosts(one, price))
         if (!pay({ source, amountCents, merchant: label, memo: one.address, category: 'taxes', at }).ok)
           owed += amountCents;
-    editPursuit(pursuit.id, (p) => void (p.stage = 'done'));
     takeOver({
       pursuit: pursuitById(pursuit.id) ?? pursuit,
       listing: one,
@@ -762,6 +761,8 @@ export function contractChanged(pursuit: Pursuit, event: string, at: Ms): void {
       owedCents: owed,
       at
     });
+    // Only when the building is really there.
+    editPursuit(pursuit.id, (p) => void (p.stage = 'done'));
     record({
       text: `${currentCompany()?.name ?? playerName()} ${one.deal === 'sale' ? `bought ${fullAddress(one)} for ${money(one, price)}` : `rented ${fullAddress(one)} for ${money(one, price)}`}.`,
       who: [brokerOf(one).id],
