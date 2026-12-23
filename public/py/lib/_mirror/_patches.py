@@ -1,6 +1,7 @@
 """The parts of the standard library that need an operating system, connected to the simulated machine."""
 import asyncio
 import builtins
+import contextlib
 import errno
 import getpass
 import importlib
@@ -124,8 +125,24 @@ def _os_open(path, flags, mode=0o777, *, dir_fd=None):
 # ----------------------------------------------------------------------------------------------------- threads
 
 _threads = []
+#: Threads whose server goes on answering while the rest of the program runs.
+_staying = []
 #: Watchers that loop until the program ends: tqdm's and the one that redraws rich's live displays.
 _ENDLESS = {'TMonitor', '_RefreshThread'}
+
+
+@contextlib.contextmanager
+def without_loop():
+    """An event loop belongs to the thread that runs it. Another thread sees none and may start its own."""
+    loop = asyncio._get_running_loop()
+    task = asyncio.tasks._swap_current_task(loop, None) if loop else None
+    asyncio._set_running_loop(None)
+    try:
+        yield
+    finally:
+        asyncio._set_running_loop(loop)
+        if loop:
+            asyncio.tasks._swap_current_task(loop, task)
 
 
 def _start(self):
@@ -148,9 +165,11 @@ def _start(self):
     threading.current_thread = threading.currentThread = lambda: self
     stays = False
     try:
-        self.run()
+        with without_loop():
+            self.run()
     except _sockets.StaysUp:
         stays = True
+        _staying.append(self)
     except SystemExit:
         pass
     except KeyboardInterrupt:
@@ -160,8 +179,14 @@ def _start(self):
     finally:
         threading.current_thread = threading.currentThread = current
         if not stays:
-            threading._active.pop(self._ident, None)
-            self._mirror_done = True
+            thread_ended(self)
+
+
+def thread_ended(thread):
+    threading._active.pop(thread._ident, None)
+    thread._mirror_done = True
+    if thread in _staying:
+        _staying.remove(thread)
 
 
 def _is_alive(self):
@@ -173,6 +198,9 @@ def _is_alive(self):
 def _join(self, timeout=None):
     if not self._started.is_set():
         raise RuntimeError('cannot join thread before it is started')
+    end = None if timeout is None else time.monotonic() + timeout
+    while self in _staying and (end is None or time.monotonic() < end):
+        _mirror.nap(0.03)
 
 
 def _timer_start(self):
@@ -204,6 +232,17 @@ def join_threads():
             _threads.remove(timer)
         else:
             timer.join()
+    while any(not thread.daemon for thread in _staying):
+        _mirror.nap(0.1)
+
+
+def end_threads(kept):
+    """The program is over: what it left running goes with it. `kept` were there before it."""
+    _threads.clear()
+    for thread in list(_staying):
+        if thread not in kept:
+            _sockets.end_of(thread)
+            thread_ended(thread)
 
 
 def _submit(self, fn, /, *args, **kwargs):
@@ -213,7 +252,9 @@ def _submit(self, fn, /, *args, **kwargs):
     future = Future()
     future.set_running_or_notify_cancel()
     try:
-        future.set_result(fn(*args, **kwargs))
+        with without_loop():
+            result = fn(*args, **kwargs)
+        future.set_result(result)
     except KeyboardInterrupt:
         raise
     except BaseException as error:
@@ -227,10 +268,21 @@ def _submit(self, fn, /, *args, **kwargs):
 class _Selector:
     """Never ready: an event loop over it only sleeps until its next timer, during which JavaScript can run."""
 
-    def __init__(self):
+    def __init__(self, loop):
         self._map = {}
+        self.loop = loop
+        #: The servers of this loop that accept connections.
+        self.serves = set()
+        #: The loop is turned one step at a time, between everything else the program does.
+        self.steps = False
+        self.pause = 0
 
     def select(self, timeout=None):
+        if self.steps:
+            self.pause = 0.05 if timeout is None else timeout
+            return []
+        if timeout != 0 and self.serves and threading.current_thread() is not threading.main_thread() and _mirror.can_wait():
+            _sockets.keep_running(self.loop)
         _mirror.nap(0.05 if timeout is None else timeout)
         return []
 
@@ -244,8 +296,13 @@ class _Selector:
 class Loop(asyncio.base_events.BaseEventLoop):
     def __init__(self, selector=None):
         super().__init__()
-        self._selector = _Selector()
+        self._selector = _Selector(self)
+        self._main = None
         self._clock_resolution = 1e-3
+
+    def run_until_complete(self, future):
+        self._main = asyncio.ensure_future(future, loop=self)
+        return super().run_until_complete(self._main)
 
     def _process_events(self, events):
         pass
@@ -270,7 +327,16 @@ class Loop(asyncio.base_events.BaseEventLoop):
         return _sockets.getaddrinfo(host, port, **options)
 
     async def run_in_executor(self, executor, func, *args):
-        return func(*args)
+        with without_loop():
+            return func(*args)
+
+
+_close_runner = asyncio.Runner.close
+
+
+def _runner_close(self):
+    if not (self._loop and self._loop._selector.steps):
+        _close_runner(self)
 
 
 class Policy(asyncio.events._BaseDefaultEventLoopPolicy):
@@ -364,6 +430,7 @@ def install():
     _mirror._browser_loop = asyncio.get_event_loop()
     asyncio.events._event_loop_policy = Policy()
     asyncio.events._set_running_loop(None)
+    asyncio.Runner.close = _runner_close
     asyncio.new_event_loop = asyncio.events.new_event_loop = Loop
     # Servers like uvicorn ask for this one by name.
     asyncio.SelectorEventLoop = asyncio.unix_events.SelectorEventLoop = Loop

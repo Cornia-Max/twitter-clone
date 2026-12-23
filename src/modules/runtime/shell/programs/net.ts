@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { basename } from '@/kernel/vfs';
+import { mirror } from '@/mirror';
 import { reason, SIGNALS } from '../host/errors';
 import {
   failureCode,
@@ -820,6 +821,61 @@ export const nslookup: Program = async (p) => {
             : `${a.name}\t${a.type.toLowerCase() === 'txt' ? 'text' : 'nameserver'} = ${a.data}`
     );
   p.line();
+};
+
+/** Who registered a name, from the public register, or from this world for names that were bought here. */
+export const whois: Program = async (p) => {
+  const [input] = options(p, 'h:p:T:i:g:t:v:q:HIabBcCdDFGKlLmMnrRsS', {}, { status: 1 }).rest;
+  if (!input) throw new Fatal('Usage: whois [OPTION]... OBJECT...', 1, false);
+  const wanted = input.toLowerCase().replace(/\.$/, '');
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(wanted) || isAddress(wanted)) {
+    p.line(`No whois server is known for this kind of object.`);
+    return 1;
+  }
+  const own = tryService('web')
+    ?.domains()
+    .find((d) => !d.releasedAt && d.name === wanted);
+  const found = own
+    ? {
+        registered: true,
+        registrar: own.registrar,
+        createdAt: own.registeredAt,
+        expiresAt: own.expiresAt,
+        nameservers: own.nameservers
+      }
+    : await p.race(mirror.domain(wanted).catch(() => null));
+  if (!found) {
+    p.err('Timeout.\n');
+    return 2;
+  }
+  const here = !found.registered && !!tryService('net')?.isUp(wanted);
+  const servers = found.nameservers?.length
+    ? found.nameservers
+    : ((await p.race(lookupDns(wanted, 'NS')))?.answers.map((a) => a.data) ?? []);
+  if (!found.registered && !here) {
+    p.line(
+      /\.(com|net)$/.test(wanted) ? `No match for domain "${wanted.toUpperCase()}".` : 'Domain not found.'
+    );
+    return;
+  }
+  const time = (at: number): string => new Date(at).toISOString().replace(/\.\d+/, '');
+  const rows: [string, string | undefined][] = [
+    ['Domain Name', wanted.toUpperCase()],
+    ['Registrar', found.registrar],
+    ['Creation Date', found.createdAt ? time(found.createdAt) : undefined],
+    ['Registry Expiry Date', found.expiresAt ? time(found.expiresAt) : undefined],
+    [
+      'Domain Status',
+      own?.locked ? 'clientTransferProhibited https://icann.org/epp#clientTransferProhibited' : undefined
+    ],
+    [
+      'Registrant Organization',
+      own?.privacy ? 'Privacy service provided by Withheld for Privacy ehf' : undefined
+    ],
+    ...servers.map((s): [string, string] => ['Name Server', s.replace(/\.$/, '').toUpperCase()])
+  ];
+  for (const [label, value] of rows) if (value) p.line(`   ${label}: ${value}`);
+  p.line(`>>> Last update of whois database: ${time(clock.now())} <<<`);
 };
 export const hostCommand: Program = async (p) => {
   const name = p.args.filter((a) => !a.startsWith('-')).at(-1);

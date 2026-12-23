@@ -39,7 +39,7 @@ declare module '@/kernel/scheduler' {
 const LAWYER = `You are the lawyer of one side of a deal ("they") and put into writing what they and the player agreed. You work for them, not for the player.
 First decide agreed: true when the conversation shows that both sides want this and the essentials (who does what, for how much, by when) are settled, when they wrote down concrete terms they want to propose, or when an existing contract is to be changed. Otherwise false, and message is the mail in which they ask for exactly what is still open.
 Write down what was agreed, never more generous than that. Where nothing was said, choose what suits your client, as every lawyer does: later payment, shorter notice for them, higher damages for the player than for them. Slip in one or two clauses a careful reader would object to, realistic ones and never hidden outside the text. Nothing absurd, nothing illegal.
-text is the contract as plain Markdown: a "# Title", the parties, then numbered "## 1. ..." sections in short sentences of real contract English. 250 to 600 words. Cover purpose, what each side does in general terms, money, term and termination, confidentiality if any, liability, governing law (Delaware or where they sit). For duties, deadlines and amounts refer to "Schedule A": the exact list of obligations is attached to your text automatically from the fields you fill in, and prevails. Do not write that schedule yourself, no signature lines, no placeholders in brackets, no dates in the past.
+text is the contract as plain Markdown: a "# Title", the parties, then numbered "## 1. ..." sections in short sentences of real contract English. 250 to 600 words. Cover purpose, what each side does in general terms, money, term and termination, confidentiality if any, liability, governing law (Delaware or where they sit). For duties, deadlines and amounts refer to "Schedule A": the exact list of obligations is attached to your text automatically from the fields you fill in, and prevails. Do not write that schedule yourself, no signature lines, no placeholders in brackets, no dates in the past. The document, the duties and the message call the other side by the name in <player>, never "the player", and never he or she.
 obligations: each side's concrete duties, as few as the deal needs. Only kinds the facts list as possible for that side. Everything somebody has to do must be an obligation; a promise that fits no kind does not belong into this contract. Money paid in instalments or monthly is one payment duty with repeat and times. What is only owed after the other side delivered uses afterDuty. GPUs to compute on, a cluster, a discount on GPU hours are compute, never hardware or other: with the exact GPU, the number of them, the price per hour and the days that were agreed.
 message is the short note that goes with the document, in their own voice, plain text, no greeting line, 1 to 3 sentences.`;
 
@@ -163,6 +163,15 @@ const lyingThere = (actorId: Id): Id | undefined =>
       deal.status === 'offered'
   )?.id;
 
+/** "The player" is a word of the briefing. On paper everybody has a name. */
+function named<T>(value: T, name: string): T {
+  if (typeof value === 'string') return value.replace(/\b[Tt]he player\b/g, name) as T;
+  if (Array.isArray(value)) return value.map((item) => named(item, name)) as T;
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, named(item, name)])) as T;
+  return value;
+}
+
 /** Drafts and sends. Null when they came back with a question instead, or the deal cannot be done in this world. */
 export async function draftContract(ordered: DraftOrder, at: Ms = clock.now()): Promise<Agreement | null> {
   const order = {
@@ -174,15 +183,14 @@ export async function draftContract(ordered: DraftOrder, at: Ms = clock.now()): 
   const actor = getActor(order.actorId);
   if (!actor?.simulatable || !playerEmail()) return null;
   const means = meansOf(actor, order.companyId);
-  let draft = await write(actor, order, means, []);
+  const compose = async (problems: string[]): Promise<z.infer<typeof Draft>> =>
+    named(await write(actor, order, means, problems), partyName(order.companyId));
+  let draft = await compose([]);
   let read = readTerms(draft, means);
   // A whole contract with a note that goes with it, but marked as not agreed: the note would arrive without the paper.
   const undecided = !draft.agreed && draft.obligations.length > 0 && draft.text.length > 600;
   if (undecided || (draft.agreed && read.problems.length)) {
-    draft = await write(
-      actor,
-      order,
-      means,
+    draft = await compose(
       undecided
         ? [
             `- You wrote a complete contract and set agreed to false, so it would never be sent, only this message: "${draft.message}". Set agreed to true when the contract is to be signed. Keep it false only when something is still open, and then message asks for that and mentions no document.`
@@ -208,7 +216,9 @@ export async function draftContract(ordered: DraftOrder, at: Ms = clock.now()): 
       });
     return null;
   }
-  const previous = order.previousId ? getAgreement(order.previousId) : undefined;
+  // Another contract may have gone out while this one was being written.
+  const before = order.previousId ?? lyingThere(actor.id);
+  const previous = before ? getAgreement(before) : undefined;
   return offerAgreement({
     ...terms,
     title: draft.title.trim() || 'Agreement',

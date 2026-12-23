@@ -1,6 +1,8 @@
 import { stopWaiting } from '../waiting';
 import { widgetScript } from '../widgets';
+import { arcPrize } from './arc-prize';
 import { artificialAnalysis } from './artificial-analysis';
+import { epoch, fillEpoch } from './epoch';
 import { fillLiveBench, liveBench } from './livebench';
 import { sweBench } from './swe-bench';
 import { terminalBench } from './terminal-bench';
@@ -14,12 +16,15 @@ type Adapter = (document: Document, url: URL) => string;
 
 const ADAPTERS: Record<string, Adapter> = {
   'artificialanalysis.ai': artificialAnalysis,
+  'arcprize.org': arcPrize,
+  'epoch.ai': epoch,
   'swebench.com': sweBench,
   'livebench.ai': liveBench,
   'tbench.ai': terminalBench
 };
 /** A page that arrives empty and fetches what it shows: the same public files are fetched here and put into it. */
 const FILLED: Record<string, (html: string, url: string) => Promise<string | undefined>> = {
+  'epoch.ai': fillEpoch,
   'livebench.ai': fillLiveBench
 };
 const siteOf = (url: string): string => new URL(url).hostname.replace(/^www\./, '');

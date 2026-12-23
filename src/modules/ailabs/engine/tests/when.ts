@@ -19,8 +19,13 @@ export function dueAt(model: LabModel, site: SiteId): Ms | null {
   const fame = labEntry(model.labId)?.fame ?? 0;
   const known = fame >= KNOWN;
   const after = (from: Ms, to: Ms): Ms => model.releasedAt + Math.round(dice.float(from, to));
+  // It runs only some of the big ones, when somebody there finds the time.
+  if (site === 'arc') return known && dice.chance(0.6) ? after(2 * DAY, 9 * DAY) : null;
+  // Whoever makes it has to hand it in, and only some do.
+  if (site === 'swe') return dice.chance(known ? 0.5 : 0.2) ? after(1 * DAY, 5 * DAY) : null;
   // Small labs are left out in some cases, never always.
   if (!known && !dice.chance(0.55 + fame)) return null;
   if (site === 'aa') return known ? after(4 * HOUR, 20 * HOUR) : after(1 * DAY, 6 * DAY);
+  if (site === 'epoch') return known ? after(2 * DAY, 7 * DAY) : after(4 * DAY, 14 * DAY);
   return known ? after(20 * HOUR, 28 * HOUR) : after(3 * DAY, 8 * DAY);
 }

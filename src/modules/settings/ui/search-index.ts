@@ -26,6 +26,12 @@ const ITEMS: Item[] = [
   item('/time', 'Skip ahead', 'Speed & time', 'fast forward time travel tomorrow week month jump later'),
   item('/time', 'How fast time runs', 'Speed & time', 'clock speed faster slower forward'),
   item('/time', 'Instant replies', 'Speed & time', 'fast quick answers speed up at once delay minute'),
+  item(
+    '/story',
+    'Story',
+    'Settings',
+    'true fact secret happened roleplay scenario world lore proof log leak'
+  ),
   item('/helper', 'Writing help', 'Settings', 'ai assistant reply suggestions help me write answer'),
   item('/helper', 'Answer for me', 'Writing help', 'automatic auto reply assistant'),
   item('/autopilot', 'Autopilot', 'Settings', 'deputy bot automatic company decisions stop dealer relax'),

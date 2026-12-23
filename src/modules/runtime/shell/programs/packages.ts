@@ -171,7 +171,7 @@ export const pip: Program = async (p) => {
   const [verb, ...names] = rest;
   const venv = await venvOf(p);
   if (venv) p.env.VIRTUAL_ENV = venv;
-  const installed = host.pipPackages();
+  const installed = host.pipPackages(venv);
   const site = p.env.VIRTUAL_ENV
     ? `${p.env.VIRTUAL_ENV}/lib/python3.14/site-packages`
     : host.kind === 'phone'
@@ -280,10 +280,7 @@ export const pip: Program = async (p) => {
         );
       await p.sleep(Math.min(20_000, 200 + fresh.reduce((s, c) => s + c.file.size, 0) / 60_000));
       for (const c of replaced) await forget(p, site, bin, c.name, installed[normalizeDist(c.name)]);
-      host.update((r) => {
-        for (const c of fresh) r.pip[normalizeDist(c.name)] = c.version;
-        for (const l of local) r.pip[normalizeDist(l.name)] = l.version;
-      });
+      host.setPip(Object.fromEntries([...fresh, ...local].map((c) => [c.name, c.version])), venv);
       for (const c of fresh) await record(p, site, bin, c);
       await linkCommands(p, venv);
       const problems = await broken(p, site);
@@ -326,7 +323,7 @@ export const pip: Program = async (p) => {
           const answer = await p.ask('Proceed (Y/n)? ');
           if (answer === null || (answer.trim() && !/^y/i.test(answer.trim()))) continue;
         }
-        host.update((r) => void (r.pip[key] = ''));
+        host.setPip({ [key]: '' }, venv);
         await forget(p, site, bin, name, version);
         p.line(`  Successfully uninstalled ${name}-${version}`);
       }
@@ -409,15 +406,14 @@ export const pip: Program = async (p) => {
 /** The virtual environment a command belongs to: the active one, or the one it was called from by path. */
 export async function venvOf(p: Proc): Promise<string | null> {
   const [name] = p.argv;
-  if (name.includes('/')) {
-    const root = p.path(name).replace(/\/bin\/[^/]+$/, '');
-    if (await p.fs.exists(`${root}/pyvenv.cfg`)) return root;
-  }
+  const found = name.includes('/') ? name : await p.shell.which(name, p.env.PATH);
+  const root = found && p.path(found).replace(/\/bin\/[^/]+$/, '');
+  if (root && (await p.fs.exists(`${root}/pyvenv.cfg`))) return root;
   return p.env.VIRTUAL_ENV || null;
 }
 /** Commands of the installed distributions appear in and disappear from bin/ of the environment. */
 async function linkCommands(p: Proc, root: string | null): Promise<void> {
-  if (!root || !(await p.fs.exists(`${root}/pyvenv.cfg`))) return;
+  if (!root || p.host.venv(root) || !(await p.fs.exists(`${root}/pyvenv.cfg`))) return;
   for (const [command, dist] of Object.entries(PIP_COMMANDS)) {
     const at = `${root}/bin/${command}`;
     const there = await p.fs.stat(at, { follow: false }).catch(() => null);
@@ -427,22 +423,33 @@ async function linkCommands(p: Proc, root: string | null): Promise<void> {
   }
 }
 
-/** Files of a virtual environment, as venv and uv create them. */
-export async function createVenv(p: Proc, dir: string): Promise<void> {
+/** Files of a virtual environment, as venv and uv create them. It starts empty, except for pip where that comes along. */
+export async function createVenv(
+  p: Proc,
+  dir: string,
+  { pip = true, clear = false, system = false }: { pip?: boolean; clear?: boolean; system?: boolean } = {}
+): Promise<void> {
   const root = p.path(dir);
+  const { pip: version } = p.host.pipPackages();
+  if (clear && (await p.fs.exists(`${root}/pyvenv.cfg`))) await p.fs.rm(root);
+  if (!(await p.fs.exists(`${root}/pyvenv.cfg`)))
+    p.host.update((r) => {
+      const { [root]: _, ...others } = r.venvs ?? {};
+      r.venvs = system ? others : { ...others, [root]: pip && version ? { pip: version } : {} };
+    });
   const name = root.split('/').pop();
   await p.fs.mkdir(`${root}/bin`, { parents: true });
   await p.fs.mkdir(`${root}/lib/python3.14/site-packages`, { parents: true });
   await p.fs.write(
     `${root}/pyvenv.cfg`,
-    `home = /usr/bin\ninclude-system-site-packages = false\nversion = 3.14.2\nexecutable = /usr/bin/python3.14\ncommand = /usr/bin/python3 -m venv ${root}\n`
+    `home = /usr/bin\ninclude-system-site-packages = ${system}\nversion = 3.14.2\nexecutable = /usr/bin/python3.14\ncommand = /usr/bin/python3 -m venv ${root}\n`
   );
   await p.fs.save(
     `${root}/bin/activate`,
     `# This file must be used with "source bin/activate" *from bash*\n# You cannot run it directly\n\ndeactivate () {\n    if [ -n "\${_OLD_VIRTUAL_PATH:-}" ] ; then\n        PATH="\${_OLD_VIRTUAL_PATH:-}"\n        export PATH\n        unset _OLD_VIRTUAL_PATH\n    fi\n    if [ -n "\${_OLD_VIRTUAL_PS1:-}" ] ; then\n        PS1="\${_OLD_VIRTUAL_PS1:-}"\n        export PS1\n        unset _OLD_VIRTUAL_PS1\n    fi\n    unset VIRTUAL_ENV\n    unset VIRTUAL_ENV_PROMPT\n    if [ ! "\${1:-}" = "nondestructive" ] ; then\n        unset -f deactivate\n    fi\n}\n\ndeactivate nondestructive\n\nexport VIRTUAL_ENV='${root}'\n\n_OLD_VIRTUAL_PATH="$PATH"\nPATH="$VIRTUAL_ENV/bin:$PATH"\nexport PATH\n\nif [ -z "\${VIRTUAL_ENV_DISABLE_PROMPT:-}" ] ; then\n    _OLD_VIRTUAL_PS1="\${PS1:-}"\n    PS1="(${name}) \${PS1:-}"\n    export PS1\nfi\n`
   );
   const bin = p.host.kind === 'phone' ? '/data/data/com.termux/files/usr/bin' : '/usr/bin';
-  for (const tool of ['python', 'python3', 'pip', 'pip3'])
+  for (const tool of ['python', 'python3', ...(pip ? ['pip', 'pip3'] : [])])
     if (!(await p.fs.exists(`${root}/bin/${tool}`)))
       await p.fs.symlink(`${bin}/${tool.startsWith('python') ? 'python3' : 'pip3'}`, `${root}/bin/${tool}`);
   await linkCommands(p, root);
@@ -454,7 +461,14 @@ export const uv: Program = async (p) => {
   const [verb, sub] = p.args;
   const dim = (text: string): string => (p.stderr.isTty ? `\x1b[2m${text}\x1b[0m` : text);
   const green = (text: string): string => (p.stderr.isTty ? `\x1b[32m${text}\x1b[39m` : text);
+  const cyan = (text: string): string => (p.stderr.isTty ? `\x1b[36m${text}\x1b[39m` : text);
   const version = p.host.record.packages.uv ?? p.host.pipPackages().uv ?? '0.9.18';
+  /** The environment uv works on without being told: the active one, or the one of this directory. */
+  const inUse = async (): Promise<string> =>
+    p.env.VIRTUAL_ENV ??
+    (!p.args.includes('--system') && (await p.fs.exists(p.path('.venv/pyvenv.cfg')))
+      ? p.path('.venv')
+      : '/usr');
   const install = async (args: string[]): Promise<number> => {
     const files = args.flatMap((a, i) =>
       a === '-r' || a === '--requirement'
@@ -496,7 +510,7 @@ export const uv: Program = async (p) => {
     const began = performance.now();
     const root = p.env.VIRTUAL_ENV ?? '/usr/local';
     const site = `${root}/lib/python3.14/${p.env.VIRTUAL_ENV ? 'site' : 'dist'}-packages`;
-    const before = p.host.pipPackages();
+    const before = p.host.pipPackages(p.env.VIRTUAL_ENV);
     const all = await resolve(p, site, reqs, {
       upgrade: args.includes('-U') || args.includes('--upgrade')
     });
@@ -521,12 +535,27 @@ export const uv: Program = async (p) => {
       const old = before[normalizeDist(c.name)];
       if (old) await forget(p, site, `${root}/bin`, c.name, old);
     }
-    p.host.update((r) => {
-      for (const c of [...fresh, ...local]) r.pip[normalizeDist(c.name)] = c.version;
-    });
+    p.host.setPip(
+      Object.fromEntries([...fresh, ...local].map((c) => [c.name, c.version])),
+      p.env.VIRTUAL_ENV
+    );
     for (const c of fresh) await record(p, site, `${root}/bin`, c);
     await linkCommands(p, p.env.VIRTUAL_ENV ?? null);
     return 0;
+  };
+  const announceVenv = (dir: string): void =>
+    void p.err(
+      `Using CPython 3.14.2 interpreter at: ${cyan('/usr/bin/python3')}\nCreating virtual environment at: ${cyan(dir)}\n`
+    );
+  /** The environment of the project in this directory, made when it is first needed. */
+  const projectVenv = async (): Promise<string> => {
+    const root = p.path('.venv');
+    if (!(await p.fs.exists(`${root}/pyvenv.cfg`))) {
+      announceVenv('.venv');
+      await createVenv(p, '.venv', { pip: false });
+    }
+    p.env.VIRTUAL_ENV = root;
+    return root;
   };
   const project = async (): Promise<string> =>
     p.fs.readText(p.path('pyproject.toml')).catch(() => {
@@ -545,11 +574,11 @@ export const uv: Program = async (p) => {
       if (sub === 'install') return install(p.args.slice(2));
       if (sub === 'list' || sub === 'freeze' || sub === 'show' || sub === 'check')
         return p.exec(['pip', ...p.args.slice(1).filter((a) => a !== '--system')], {
-          env: { ...p.env, VIRTUAL_ENV: p.env.VIRTUAL_ENV ?? '/usr' }
+          env: { ...p.env, VIRTUAL_ENV: await inUse() }
         });
       if (sub === 'uninstall')
         return p.exec(['pip', 'uninstall', '-y', ...p.args.slice(2).filter((a) => a !== '--system')], {
-          env: { ...p.env, VIRTUAL_ENV: p.env.VIRTUAL_ENV ?? '/usr' }
+          env: { ...p.env, VIRTUAL_ENV: await inUse() }
         });
       throw new Fatal(
         `error: unrecognized subcommand '${sub ?? ''}'\n\nUsage: uv pip [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.`,
@@ -560,10 +589,12 @@ export const uv: Program = async (p) => {
       const dir =
         p.args.slice(1).find((a, i, l) => !a.startsWith('-') && !/^(-p|--python)$/.test(l[i - 1] ?? '')) ??
         '.venv';
-      p.err(
-        `Using CPython 3.14.2 interpreter at: \x1b[36m/usr/bin/python3\x1b[39m\nCreating virtual environment at: \x1b[36m${dir}\x1b[39m\n`
-      );
-      await createVenv(p, dir);
+      announceVenv(dir);
+      await createVenv(p, dir, {
+        pip: p.args.includes('--seed'),
+        clear: p.args.includes('--clear'),
+        system: p.args.includes('--system-site-packages')
+      });
       p.err(`Activate with: ${green(`source ${dir}/bin/activate`)}\n`);
       return 0;
     }
@@ -588,16 +619,15 @@ export const uv: Program = async (p) => {
         );
       if (!(await p.fs.exists(`${dir}/README.md`))) await p.fs.write(`${dir}/README.md`, '');
       await p.fs.write(`${dir}/.python-version`, '3.14\n');
-      p.err(
-        `Initialized project \`\x1b[36m${name}\x1b[39m\`${sub ? ` at \`\x1b[36m${dir}\x1b[39m\`` : ''}\n`
-      );
+      p.err(`Initialized project \`${cyan(name)}\`${sub ? ` at \`${cyan(dir)}\`` : ''}\n`);
       return 0;
     }
     case 'add': {
       const text = await project();
       const names = p.args.slice(1).filter((a) => !a.startsWith('-'));
-      const status = await install(['--system', ...names]);
-      const versions = p.host.pipPackages();
+      const root = await projectVenv();
+      const status = await install(names);
+      const versions = p.host.pipPackages(root);
       const known = [
         ...(/dependencies\s*=\s*\[([\s\S]*?)\]/.exec(text)?.[1] ?? '').matchAll(/"([^"]+)"/g)
       ].map((m) => m[1]);
@@ -627,8 +657,8 @@ export const uv: Program = async (p) => {
     }
     case 'sync':
       await project();
-      await createVenv(p, '.venv');
-      return install(['--system', '.']);
+      await projectVenv();
+      return install(['.']);
     case 'run': {
       const words = p.args.slice(1).filter((a, i, l) => !(a.startsWith('--with') || l[i - 1] === '--with'));
       if (!words.length)
@@ -637,7 +667,17 @@ export const uv: Program = async (p) => {
           2,
           false
         );
-      return p.exec(words[0].endsWith('.py') ? ['python3', ...words] : words);
+      const inProject = await p.fs.exists(p.path('pyproject.toml'));
+      if (inProject && !(await p.fs.exists(p.path('.venv/pyvenv.cfg')))) {
+        await projectVenv();
+        const status = await install(['.']);
+        if (status) return status;
+      }
+      const root = (await p.fs.exists(p.path('.venv/pyvenv.cfg'))) ? p.path('.venv') : null;
+      return p.exec(
+        words[0].endsWith('.py') ? ['python3', ...words] : words,
+        root ? { env: { ...p.env, VIRTUAL_ENV: root, PATH: `${root}/bin:${p.env.PATH}` } } : {}
+      );
     }
     case 'tool':
       if (sub === 'install') return install(['--system', ...p.args.slice(2)]);
@@ -668,6 +708,10 @@ export const uvx: Program = async (p) => {
 };
 
 /* --------------------------------------------------------- conda --------------------------------------------------- */
+
+/** What conda calls a package, in pip's words. */
+const pipName = (name: string): string =>
+  name.replace(/^pytorch\b/, 'torch').replace(/^([\w.-]+)=(?!=)/, '$1==');
 
 export const conda: Program = async (p) => {
   const [verb, ...args] = p.args;
@@ -701,6 +745,14 @@ export const conda: Program = async (p) => {
       )
         throw new Fatal('\nCondaSystemExit: Exiting.\n', 1, false);
       await createVenv(p, `${base}/envs/${named}`);
+      const wanted = packages.filter((n) => !/^(python|pip)\b/.test(n)).map(pipName);
+      if (wanted.length) {
+        const root = p.path(`${base}/envs/${named}`);
+        const status = await p.exec([`${root}/bin/pip`, 'install', '-q', ...wanted], {
+          env: { ...p.env, VIRTUAL_ENV: root }
+        });
+        if (status) return status;
+      }
       return p.line(
         `\nPreparing transaction: done\nVerifying transaction: done\nExecuting transaction: done\n#\n# To activate this environment, use\n#\n#     $ conda activate ${named}\n#\n# To deactivate an active environment, use\n#\n#     $ conda deactivate\n`
       );
@@ -727,19 +779,14 @@ export const conda: Program = async (p) => {
       );
     }
     case 'install':
-      return p.exec(
-        [
-          'pip',
-          'install',
-          ...packages.map((n) => n.replace(/^pytorch$/, 'torch').replace(/^([\w.-]+)=(?!=)/, '$1=='))
-        ],
-        { env: { ...p.env, CONDA_PREFIX: p.env.CONDA_PREFIX ?? base } }
-      );
+      return p.exec(['pip', 'install', ...packages.map(pipName)], {
+        env: { ...p.env, CONDA_PREFIX: p.env.CONDA_PREFIX ?? base }
+      });
     case 'list':
       p.line(
         `# packages in environment at ${p.env.CONDA_PREFIX ?? base}:\n#\n# Name                    Version                   Build  Channel`
       );
-      for (const [name, version] of Object.entries(p.host.pipPackages()).sort())
+      for (const [name, version] of Object.entries(p.host.pipPackages(p.env.CONDA_PREFIX)).sort())
         p.line(`${name.padEnd(25)} ${version.padEnd(25)} pypi_0    pypi`);
       return 0;
     case undefined:

@@ -8,9 +8,10 @@ import { Media } from '@/ui/media';
 import { parseVfsUrl } from '@/ui/media-url';
 import { getActor } from '@/world/actors';
 import { findOrg, orgActor } from '@/world/orgs';
-import { draw, look, shown } from '@/world/pictures';
+import { draw, foundBy, look, shown } from '@/world/pictures';
 import { setUp } from '@/world/pictures/easel';
 import { dataUrlOf, load } from '@/world/pictures/files';
+import { sheetOf } from '@/world/pictures/film';
 import { softness } from '@/world/pictures/prints';
 import { secrets } from '@/world/settings';
 import type { Actor } from '@/contracts/actors';
@@ -102,6 +103,15 @@ const soft = async (urls: string[]): Promise<(number | null)[]> =>
     })
   );
 
+/** For scripts: the sheet Claude gets to see, and what it makes of it. */
+async function tell(item: MediaItem, words?: string, key?: string): Promise<unknown> {
+  if (key) secrets.set((s) => void (s.anthropicKey = key));
+  if (words) foundBy(item, words);
+  const sheet = (await sheetOf(item)) ?? (await load(item));
+  await look([item], 'live');
+  return { sheet: sheet?.dataUrl, shown: shown(item) };
+}
+
 /** Development: what Claude sees in a picture, and what it draws for whom. */
 function Studio(): React.JSX.Element {
   const [handle, setHandle] = useState('AnthropicAI');
@@ -112,7 +122,10 @@ function Studio(): React.JSX.Element {
   const [result, setResult] = useState<MediaItem | null>();
   const [sight, setSight] = useState('');
   const problem = brainState.use((s) => s.problem);
-  useEffect(() => void Object.assign(window, { __studio: deliver, __paint: paint, __soft: soft }), []);
+  useEffect(
+    () => void Object.assign(window, { __studio: deliver, __paint: paint, __soft: soft, __look: tell }),
+    []
+  );
 
   const run = async (): Promise<void> => {
     setResult(undefined);

@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { getActor, rememberActor } from '@/world/actors';
 import { money, openAccount } from '@/world/money';
+import { findOrg, orgActor } from '@/world/orgs';
+import { stories } from '@/world/story/state';
+import { talkedOf } from '@/world/story/talk';
 import * as brainApi from '@/brain';
 import { mirror } from '@/mirror';
 import { accountById, accountOfActor, checkHandle, kindOfProfile, me, saveProfile } from './accounts';
-import { phraseOf, tell } from './ambient';
+import { ambient, phraseOf, tell } from './ambient';
 import { impactOf, luckOf, promotedWave } from './impact';
 import { addWave, finalMetrics, metricsAt, noMetrics, settleWaves, viewsBetween } from './metrics';
 import { appealCase, casesAgainst, fileReport, postingBlock } from './moderation';
@@ -26,6 +29,7 @@ import { asThreads } from './selectors';
 import { enliven } from './threads';
 import type { Id } from '@/contracts/common';
 import type { XNotification } from '@/contracts/social';
+import type { Story } from '@/world/story/state';
 import type { Candidate } from './ranking';
 import type { ModerationCase, Wave } from './types';
 
@@ -604,6 +608,96 @@ describe('living network', () => {
     tell({ ...story, key: 'b', phrase: 'Nova 5' });
     await pass(3 * MINUTE);
     expect(written).toHaveBeenCalledTimes(1);
+  });
+
+  it('has fans among those who talk about a name everybody knows, and nobody who asks for proof', async () => {
+    const anthropic = orgActor(findOrg('anthropic.com')!);
+    const asked: { task: string; prompt: string }[] = [];
+    world.answer = (request) => {
+      asked.push(request);
+      const by = handlesIn(request.prompt).filter((handle) => handle !== 'AnthropicAI');
+      const said = (who: string) => ({
+        by: who,
+        kind: 'post',
+        target: 0,
+        text: `about Anthropic, says ${who}`,
+        appeal: 3
+      });
+      if (request.task === 'x.ambient') return { posts: [] };
+      return request.task === 'x.story'
+        ? { posts: [said(by[0]), said(by[1]), said('AnthropicAI')] }
+        : verdict();
+    };
+    tell({
+      key: 'opus',
+      title: 'Anthropic releases Claude Opus 5.7',
+      facts: 'Available now.',
+      importance: 0.6,
+      about: 'rival',
+      phrase: 'Claude Opus 5.7',
+      actorId: anthropic.id,
+      announce: true
+    });
+    await pass(2 * MINUTE, 6);
+    const story = asked.find(({ task }) => task === 'x.story')!.prompt;
+    expect(story).toMatch(/<standing>[^]*takes for granted: what it makes[^]*is this event good news/);
+    expect(story.match(/; FAN of Anthropic, /g)!.length).toBeGreaterThan(3);
+    expect(story).toMatch(/At least \d+ of them are by FANS/);
+    const about = Object.values(posts.get().byId).filter(({ text }) => text.startsWith('about Anthropic'));
+    const first = about.toSorted((a, b) => a.createdAt - b.createdAt)[0];
+    expect(accountById(first.authorId)?.handle).toBe('AnthropicAI');
+
+    // An hour later it is one subject among many.
+    clock.advance(HOUR);
+    life.set((s) => void (s.lastAmbientAt = clock.now() - HOUR));
+    await ambient(clock.now());
+    const quiet = asked.find(({ task }) => task === 'x.ambient')!.prompt;
+    expect(quiet).toMatch(/<known>\nAnthropic: everybody takes for granted/);
+    expect(quiet).toMatch(/; FAN of Anthropic(?!,)/);
+    expect(quiet).toMatch(/At most \d of them (is|are) about Anthropic/);
+  });
+
+  it('brings up by itself what the player made true, for as long as it goes on', async () => {
+    const story: Story = {
+      id: 'story_1',
+      at: clock.now(),
+      title: 'The government has its own Claude',
+      words: [],
+      since: clock.now() - 200 * DAY,
+      sinceText: '2026',
+      known: 'everybody',
+      picked: [],
+      facts: [
+        { id: 'a', text: 'The government uses its own version of Claude every day.', of: '' },
+        { id: 'b', text: 'The contract runs for three years.', of: 'Anthropic' }
+      ],
+      parties: [],
+      calls: ['claude', 'government'],
+      size: 0.6,
+      accuses: false,
+      grave: false,
+      proof: [],
+      came: [],
+      headlineIds: []
+    };
+    stories.set((s) => void (s.items = [story]));
+    const prompts: string[] = [];
+    world.answer = ({ prompt }) => (prompts.push(prompt), { posts: [] });
+    const round = async (): Promise<string> => {
+      life.set((s) => void (s.lastAmbientAt = clock.now() - HOUR));
+      await ambient(clock.now());
+      return prompts.at(-1)!;
+    };
+    expect(talkedOf(clock.now(), () => true)).toHaveLength(1);
+    const said = await Promise.resolve().then(async () => {
+      const all: string[] = [];
+      for (let i = 0; i < 6; i++) all.push(await round());
+      return all.filter((prompt) => /still talk about it: The government uses its own version/.test(prompt));
+    });
+    expect(said.length).toBeGreaterThan(2);
+    expect(said.join()).not.toMatch(/still talk about it:[^\n]*three years/);
+    stories.set((s) => void (s.items[0].endedAt = clock.now()));
+    expect(talkedOf(clock.now(), () => true)).toEqual([]);
   });
 
   it('forgets untouched ambient posts first', () => {

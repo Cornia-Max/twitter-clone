@@ -11,6 +11,7 @@ import { worldBrief } from '@/world/brief';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
 import { orgActor, orgOf, orgsIn } from '@/world/orgs';
+import { inWords, look, shown } from '@/world/pictures';
 import { playerName } from '@/world/player';
 import { profileFor } from './folk';
 import { followersGrow } from './network';
@@ -117,12 +118,18 @@ export function publish(input: {
     reactedBy: []
   };
   posts.set((s) => void s.items.unshift(post));
-  record({
-    text: `${playerName()} posted on LinkedIn${as === ME ? '' : ` for ${authorName(as)}`}: "${oneLine(post.text).slice(0, 220)}"`,
-    public: true,
-    weight: 0.1,
-    mine: true
-  });
+  const write = (): void =>
+    void record({
+      text: `${playerName()} posted on LinkedIn${as === ME ? '' : ` for ${authorName(as)}`}: "${oneLine(inWords(post.text, post.media)).slice(0, 260)}"`,
+      public: true,
+      weight: 0.1,
+      mine: true
+    });
+  if (post.media?.length)
+    void look(post.media)
+      .catch(() => undefined)
+      .then(write);
+  else write();
   if (readers(as).length)
     schedule(
       'people.comments',
@@ -149,6 +156,11 @@ const COMMENTS = `You decide who of the player's LinkedIn contacts reacts to a p
 appeal: how much this post makes such people react, 0 (nobody cares) to 1 (they tell others about it).
 reactions: those who only press a button.`;
 
+const saidIn = ({ text, media = [] }: Post): string =>
+  [text, ...media.map((item) => `[${item.kind}${shown(item) ? `: ${shown(item)}` : ''}]`)]
+    .filter(Boolean)
+    .join('\n');
+
 async function comment(post: Post, wave: number, at: Ms): Promise<void> {
   const r = rng(`${post.id}:${wave}`);
   const crowd = readers(post.authorId);
@@ -156,6 +168,7 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
   const chosen = r.sample(crowd, Math.min(6, crowd.length));
   if (!chosen.length) return;
   const refs = chosen.map((_, i) => `r${i + 1}`) as [string, ...string[]];
+  if (post.media?.length) await look(post.media);
   const { appeal, comments, reactions } = await brain.json({
     task: 'people.comments',
     lane: 'react',
@@ -166,7 +179,7 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
         (a, i) =>
           `<${refs[i]}>${a.name}, ${memberOf(a.id)?.headline ?? profileFor(a).headline}. Voice: ${a.voice}. Feels about ${playerName()}: ${a.relation.sentiment}${team.has(a.id) ? '. Works for them' : ''}</${refs[i]}>`
       ),
-      `<post by="${authorName(post.authorId)}">\n${quoted(post.text)}${post.media?.length ? '\n[with a picture]' : ''}\n</post>`,
+      `<post by="${authorName(post.authorId)}">\n${quoted(saidIn(post))}\n</post>`,
       post.comments.length > 0 &&
         `<comments_so_far>\n${post.comments
           .slice(-6)
@@ -278,11 +291,12 @@ const ANSWER = `Somebody on LinkedIn reads a comment addressed to them and decid
 async function answer(post: Post, comment: Comment, at: Ms): Promise<void> {
   const actor = addressee(post, comment);
   if (!actor) return;
+  if (post.media?.length) await look(post.media);
   const { text, feeling } = await brain.json({
     task: 'people.answer',
     lane: 'react',
     system: ANSWER,
-    prompt: `${worldBrief({ news: 0 })}\n<you>\n${actorCard(actor)}\n</you>\n<post by="${authorName(post.authorId)}">\n${quoted(post.text)}\n</post>\n<comments>\n${post.comments
+    prompt: `${worldBrief({ news: 0 })}\n<you>\n${actorCard(actor)}\n</you>\n<post by="${authorName(post.authorId)}">\n${quoted(saidIn(post))}\n</post>\n<comments>\n${post.comments
       .slice(-8)
       .map((c) => `${authorName(c.authorId)}: ${oneLine(c.text)}`)
       .join('\n')}\n</comments>\nThe last word of ${playerName()} is addressed to you.`,

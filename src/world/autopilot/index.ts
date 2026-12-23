@@ -38,7 +38,7 @@ export {
   teach,
   turn
 } from './stop';
-export { talkMatter } from './talks';
+export { coversTalk, talkMatter } from './talks';
 export type * from './types';
 
 /** Its own people know who decides at the moment, and come to the player when they want them. */

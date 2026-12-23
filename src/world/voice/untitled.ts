@@ -25,8 +25,8 @@ export function untitled(text: string, theirs = ''): string {
         // Spoken to directly it is the first name, spoken of it is the whole.
         (_, at: number) => (SPOKEN_TO.test(text.slice(0, at)) ? first : `${first} ${last}`)
       )
-      // "Yes, sir." and "Sir, the payment …"
-      .replace(/(?:,\s*|\s+)(?:sir|madam|ma'am|ma’am)(?=\s*[,.?!;]|\s*$)/gi, '')
+      // "Yes, sir." and "Sir, the payment …", but not "Dear Sir or Madam", which leaves it open.
+      .replace(/(?<!\bor)(?:,\s*|\s+)(?:sir|madam|ma'am|ma’am)(?=\s*[,.?!;]|\s*$)/gi, '')
       .replace(
         /(^|[.!?]\s+)(?:Sir|Madam|Ma'am|Ma’am),\s*(\p{L})/gu,
         (_, before: string, next: string) => before + next.toUpperCase()

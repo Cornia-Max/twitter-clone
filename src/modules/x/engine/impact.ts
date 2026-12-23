@@ -12,6 +12,31 @@ export interface Judgement {
   controversy: number;
   usefulness: number;
   spam: number;
+  /** How many really laugh. */
+  funny?: number;
+  /** How hard it hits somebody. */
+  sharp?: number;
+  /** How much it turns against whoever wrote it: forced, or on the wrong day. */
+  backfires?: number;
+}
+
+/**
+ * A joke that lands carries a post further than being right does, and people show it around. One that is embarrassing
+ * gets around as well, but with their own comment above it instead of a like.
+ */
+function withTone(j: Judgement): Judgement & { laugh: number; sour: number } {
+  const [laugh, cut, against] = [j.funny, j.sharp, j.backfires].map((value) => clamp(value ?? 0, 0, 1));
+  // Somebody always frowns. That is not yet a joke that went wrong.
+  const sour = clamp((against - 0.15) / 0.85, 0, 1);
+  const lands = laugh * (1 - sour);
+  return {
+    ...j,
+    quality: clamp(j.quality + 0.25 * lands - 0.3 * sour, 0, 1),
+    hook: clamp(Math.max(j.hook, 0.9 * lands) + 0.1 * cut + 0.15 * sour, 0, 1),
+    controversy: clamp(j.controversy + 0.15 * cut + 0.35 * sour, 0, 1),
+    laugh: lands,
+    sour
+  };
 }
 
 export interface Standing {
@@ -62,7 +87,8 @@ export function impactOf(input: {
   stage?: Stage;
   luck?: number;
 }): Impact {
-  const { judgement: j, standing, stage, seed, at } = input;
+  const { standing, stage, seed, at } = input;
+  const j = withTone(input.judgement);
   const r = rng(`impact:${seed}`);
   const luck = input.luck ?? luckOf(seed);
   const honest = (1 - clamp(j.spam, 0, 1)) ** 2;
@@ -85,20 +111,28 @@ export function impactOf(input: {
 
   const friendly = views < 600 ? 0.012 * honest : 0;
   const likeRate = (0.003 + 0.045 * j.quality ** 1.3 * (1 - 0.4 * j.controversy)) * honest + friendly;
-  const likes = poisson(views * likeRate, r);
+  const likes = poisson(views * likeRate * (1 + 0.5 * j.laugh) * (1 - 0.6 * j.sour), r);
   const follows = poisson(
-    views * 0.0007 * j.quality ** 1.5 * honest * (standing.verified ? 1.2 : 1) * (stage ? 0.5 : 1),
+    views *
+      0.0007 *
+      j.quality ** 1.5 *
+      honest *
+      (standing.verified ? 1.2 : 1) *
+      (stage ? 0.5 : 1) *
+      (1 + 2.5 * j.laugh) *
+      (1 - 0.8 * j.sour),
     r
   );
-  const annoyance = 0.0002 + 0.006 * j.spam + 0.003 * j.controversy * (1 - j.quality);
+  const annoyance =
+    0.0002 * (1 - 0.7 * j.laugh) + 0.006 * j.spam + 0.003 * j.controversy * (1 - j.quality) + 0.004 * j.sour;
   return {
     ...noMetrics(),
     at,
     tau: HOUR * (stage ? 1.6 : 1.8 + Math.log10(views + 1) * 0.7) * r.float(0.7, 1.3),
     views,
     likes,
-    reposts: poisson(likes * (0.05 + 0.16 * j.hook), r),
-    quotes: poisson(likes * (0.005 + 0.06 * j.controversy), r),
+    reposts: poisson(likes * (0.05 + 0.16 * j.hook) * (1 + 0.8 * j.laugh), r),
+    quotes: poisson(likes * (0.005 + 0.06 * j.controversy + 0.03 * j.laugh) + views * 0.0015 * j.sour, r),
     bookmarks: poisson(likes * (0.03 + 0.3 * j.usefulness), r),
     replies: poisson(views * (0.0004 + 0.004 * j.controversy + 0.0012 * j.hook) * honest, r),
     follows,

@@ -15,7 +15,7 @@ import { planBurst } from './burst';
 import { dmWith, othersIn, relationTo, setRelation, sharedServers, takesDms } from './dms';
 import { clyde, showTyping } from './messages';
 import { actorOf, employeeOf, isAround, keepActor, onShift, presenceOf, userOf } from './people';
-import { playerHandle } from './prompt';
+import { playerHandle, seeFiles } from './prompt';
 import { account, channelOf, guilds, me, messagesIn, myId, serverOf, setMe } from './state';
 import { dropUnsaid, emojiOnly, enqueue, talkSoon } from './talk';
 import type { PayRoom } from '@/world/pay';
@@ -94,6 +94,7 @@ async function answerDm(channelId: Id, happened?: string): Promise<void> {
   const channel = channelOf(channelId);
   if (!channel) return;
   const [actorId] = othersIn(channel);
+  await seeFiles(channelId);
   const transcript = dmTranscript(channelId);
   const last = messagesIn(channelId).findLast(({ authorId }) => authorId === myId());
   if (!last && !happened) return;

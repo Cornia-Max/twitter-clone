@@ -160,6 +160,8 @@ async function appoint(companyId: Id, at: Ms): Promise<void> {
   if (!actor || !activeSeat(companyId) || getSeat(companyId)!.board.length) return;
   const known = await factsAbout(actor, 'react');
   const { facts } = known;
+  // Read after the seat was taken, the file about the company names the new one already.
+  const former = facts.head?.name.trim() === playerName() ? null : facts.head;
   const real = [...facts.people, ...(facts.head ? [facts.head.name] : [])];
   const answer = await brain.json({
     task: 'seat.appoint',
@@ -169,7 +171,7 @@ async function appoint(companyId: Id, at: Ms): Promise<void> {
     maxTokens: 4000,
     prompt: [
       worldBrief({ news: 3 }),
-      `<organisation>\n${actor.name}${actor.website ? ` (${hostOf(actor.website)})` : ''}: ${facts.description}\nSector: ${facts.sector}. Offices: ${facts.offices.join('; ') || 'unknown'}. Investors: ${facts.investors.join(', ') || 'unknown'}.\n${facts.numbers.map((n) => `${n.of}: ${n.value}`).join(', ')} (money in US dollars a month)\nAt the top until today: ${facts.head ? `${facts.head.name}, ${facts.head.title}` : 'unknown'}\n</organisation>`,
+      `<organisation>\n${actor.name}${actor.website ? ` (${hostOf(actor.website)})` : ''}: ${facts.description}\nSector: ${facts.sector}. Offices: ${facts.offices.join('; ') || 'unknown'}. Investors: ${facts.investors.join(', ') || 'unknown'}.\n${facts.numbers.map((n) => `${n.of}: ${n.value}`).join(', ')} (money in US dollars a month)\nAt the top until today: ${former ? `${former.name}, ${former.title}` : 'unknown'}\n</organisation>`,
       `<real_people_never_to_be_used>\n${real.join(', ') || 'none known'}\n</real_people_never_to_be_used>`,
       `The new one at the top, from today: ${playerName()}. This world has known them so far as the person in the brief.`
     ].join('\n'),
@@ -196,7 +198,7 @@ async function appoint(companyId: Id, at: Ms): Promise<void> {
   const grant = clamp(answer.sharePercent, 0, 8) / 100;
   editSeat(companyId, (s) => {
     Object.assign(s, { title, board, salaryCents, grant, goals: answer.goals.slice(0, 4) });
-    if (facts.head) s.predecessor = { ...facts.head };
+    if (former) s.predecessor = { ...former };
     s.minutes.unshift({ at, kind: 'appointment', text: answer.reason.trim() });
   });
   const holding = holdingOf(companyId);
@@ -223,7 +225,7 @@ async function appoint(companyId: Id, at: Ms): Promise<void> {
   });
   publishHeadline({
     title: `${actor.name} names ${playerName()} as its new ${title}`,
-    facts: `${answer.reason.trim()} ${playerName()} took over as ${title} of ${actor.name} today${facts.head ? `, following ${facts.head.name}` : ''}. The board gave no details of the contract.`,
+    facts: `${answer.reason.trim()} ${playerName()} took over as ${title} of ${actor.name} today${former ? `, following ${former.name}` : ''}. The board gave no details of the contract.`,
     kind: 'hire',
     about: 'player',
     actorId: companyId,

@@ -12,7 +12,7 @@ import { usd } from '@/world/money';
 import { inTalks } from '@/world/partners';
 import { getPlayer } from '@/world/player';
 import { hurried } from '@/world/pace';
-import { look, shown } from '@/world/pictures';
+import { inWords, look, shown } from '@/world/pictures';
 import { guestsFor } from './choose';
 import { promiseAmends } from './gifts';
 import { listenerOf } from './list';
@@ -305,7 +305,7 @@ function play(
     noteAbout(
       guest.actor.id,
       speaks
-        ? `The player wrote on X: "${oneLine(post.text).slice(0, 110)}". ${move.does === 'quote' ? 'Shared it' : 'Answered'} with "${oneLine(text).slice(0, 110)}".${kept ? ` ${kept}` : ''}`
+        ? `The player wrote on X: "${oneLine(inWords(post.text, post.media)).slice(0, 150)}". ${move.does === 'quote' ? 'Shared it' : 'Answered'} with "${oneLine(text).slice(0, 110)}".${kept ? ` ${kept}` : ''}`
         : kept || null,
       clamp(move.feeling, -5, 5),
       move.does === 'follow' ? 8 : 4,

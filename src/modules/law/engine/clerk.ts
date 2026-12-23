@@ -6,7 +6,7 @@ import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { getActor } from '@/world/actors';
 import { deliverEmail, handleMailTo, mail } from '@/world/comms';
 import { enter, isAuthority, meet, openDeadlines, opponentOf } from './docket';
-import { nudge, objection, senderOf, submit } from './filing';
+import { nudge, objection, senderOf, submit, tellOpponent } from './filing';
 import { readPaper } from './minds';
 import { allCases, courtOf, law } from './state';
 import type { Email } from '@/contracts/comms';
@@ -65,11 +65,17 @@ async function read(mailId: Id, courtId: string, at: Ms): Promise<void> {
     });
   const due = file ? openDeadlines(file, file.playerIs) : [];
   if (file && isAuthority(file)) {
-    const type = due.some(({ kind }) => kind === 'documents')
-      ? 'documents'
-      : file.judgment
-        ? 'appeal'
-        : 'letter';
+    const asked = due.filter(({ kind }) => kind === 'documents');
+    const expected = asked.length ? 'documents' : file.judgment ? 'appeal' : null;
+    // Who asks for more time or whether a lawyer is needed has neither answered the questions nor appealed.
+    const sorted =
+      expected &&
+      (await readPaper(
+        file,
+        { subject: email.subject, text },
+        asked.map((d) => ({ ref: d.id, what: `${d.kind}: ${d.what}` }))
+      ));
+    const type = expected && sorted && !['question', 'motion'].includes(sorted.type) ? expected : 'letter';
     const done = submit(file.id, file.playerIs, {
       type,
       title:
@@ -84,6 +90,7 @@ async function read(mailId: Id, courtId: string, at: Ms): Promise<void> {
     });
     if (!done.ok) respond(done.message);
     else if (type === 'letter') nudge(file.id, at, 'The player has written to you.');
+    else if (sorted) respond(sorted.reply);
     return;
   }
   const answer = await readPaper(
@@ -104,20 +111,31 @@ async function read(mailId: Id, courtId: string, at: Ms): Promise<void> {
   if (courtOf(file).system !== 'ecf') respond(answer.reply);
 }
 
-/** Every court somebody has a case at reads what is sent to its registry. */
+const toRegistry = (email: Email, courtId: string): void =>
+  void schedule('law.registry', { mailId: email.id, courtId }, { in: rng(email.id).float(1.5, 9) * HOUR });
+
+/**
+ * Every court somebody has a case at reads what is sent to its registry. An office with an open file on the player takes
+ * everything they write to it into that file: two desks would ask for different things until different days.
+ */
 const boxes = new Map<string, () => void>();
 function listen(): void {
+  const wanted = new Map<string, string>();
   for (const court of Object.values(law.get().courts))
-    if (court.registry && !boxes.has(court.registry))
+    if (court.registry) wanted.set(court.registry.toLowerCase(), court.id);
+  for (const file of allCases())
+    if (isAuthority(file) && file.stage !== 'closed')
+      wanted.set(courtOf(file).registry.toLowerCase().split('@')[1], file.courtId);
+  for (const [address, stop] of boxes)
+    if (!wanted.has(address)) {
+      stop();
+      boxes.delete(address);
+    }
+  for (const [address, courtId] of wanted)
+    if (!boxes.has(address))
       boxes.set(
-        court.registry,
-        handleMailTo(court.registry, (email) => {
-          schedule(
-            'law.registry',
-            { mailId: email.id, courtId: court.id },
-            { in: rng(email.id).float(1.5, 9) * HOUR }
-          );
-        })
+        address,
+        handleMailTo(address, (email) => toRegistry(email, courtId))
       );
 }
 
@@ -125,12 +143,11 @@ function listen(): void {
 function correspondence(email: Email): void {
   const to = email.to.map((address) => address.email.toLowerCase());
   for (const file of allCases()) {
-    if (file.stage === 'closed') continue;
+    if (file.stage === 'closed' || isAuthority(file)) continue;
     const sender = senderOf(file);
     const theirs = getActor(opponentOf(file).actorId ?? '')?.handles.email?.toLowerCase();
     const toCompany =
       !!theirs &&
-      !isAuthority(file) &&
       to.some((address) => address === theirs || address.endsWith(`@${theirs.split('@').at(-1)}`)) &&
       [file.docket, file.title].some((name) => !!name && `${email.subject}\n${email.text}`.includes(name));
     const direct = !!sender && to.includes(sender.from.email.toLowerCase());
@@ -147,6 +164,7 @@ function correspondence(email: Email): void {
       },
       null
     );
+    tellOpponent(file, `"${withoutQuote(email.text)}"`, email.at, email.id);
     if (file.stage === 'demand') meet(file.id, { kind: 'demand', side: file.playerIs }, email.at);
     // Their answer comes in the conversation; whether they go on is decided when the date they set has come.
     if (file.stage === 'demand' && file.playerIs === 'defendant')
@@ -180,11 +198,16 @@ export function startClerk(): Unsubscribe[] {
           courtId
         );
         const email = mail.get().items.find(({ id }) => id === mailId);
-        const answer = file && openDeadlines(file, file.playerIs).find(({ kind }) => kind === 'answer');
+        const answer =
+          file &&
+          openDeadlines(file, file.playerIs).find(
+            ({ kind }) => kind === 'answer' || (kind === 'documents' && isAuthority(file))
+          );
         if (file && email && answer && answer.dueAt - clock.now() < 2 * DAY) {
+          const documents = answer.kind === 'documents';
           submit(file.id, file.playerIs, {
-            type: 'answer',
-            title: 'Answer',
+            type: documents ? 'documents' : 'answer',
+            title: documents ? 'Reply to request for information' : 'Answer',
             text: withoutQuote(email.text),
             at: task.at
           });

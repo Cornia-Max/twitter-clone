@@ -8,6 +8,7 @@ import { startReleaseTalk } from './release-talk';
 import { startCollaborators } from './collaborators';
 import { startGrants } from './grants';
 import { startGitHubHands } from './hands';
+import { startIssuer } from './issuer';
 import { githubService } from './service';
 import { myRepos } from './repos';
 import { stop } from './growth';
@@ -29,6 +30,7 @@ export function startGitHub(): Unsubscribe[] {
     ...startGrants(),
     ...startCollaborators(),
     ...startGitHubHands(),
+    ...startIssuer(),
     // The repositories of a suspended account cannot be found by anybody.
     bus.on('account.restricted', (account) => {
       if (account.service !== SERVICE || account.restriction?.kind === 'limited') return;

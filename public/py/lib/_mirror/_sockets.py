@@ -11,6 +11,7 @@ import itertools
 from json import dumps, loads  # Its own: a program may replace what is in the module.
 import socket as _socket_module
 import ssl
+import sys
 import threading
 from http import HTTPStatus
 
@@ -541,7 +542,10 @@ class Transport(asyncio.Transport):
             self.write(part)
 
     def can_write_eof(self):
-        return False
+        return True
+
+    def write_eof(self):
+        """The answer to what was sent comes all the same, as from a server that waits for the end of the request."""
 
     def pump(self):
         if not self._scheduled:
@@ -593,7 +597,9 @@ class Server(asyncio.AbstractServer):
         self._loop = loop
         self.sockets = (sock,)
         self._factory = factory
+        self._servers = getattr(getattr(loop, '_selector', None), 'serves', set())
         self._serving = True
+        self._servers.add(self)
         self._task = loop.create_task(self._accept())
 
     async def _accept(self):
@@ -610,6 +616,7 @@ class Server(asyncio.AbstractServer):
     def close(self):
         if self._serving:
             self._serving = False
+            self._servers.discard(self)
             self.sockets[0].close()
             self.sockets = ()
 
@@ -658,21 +665,106 @@ async def _attend(server, port):
         server.service_actions()
 
 
+#: What ends the server of a thread, by the thread.
+_ends = {}
+
+
+def end_of(thread):
+    end = _ends.pop(thread, None)
+    if end:
+        end()
+
+
+def _on_browser_loop(function, *args):
+    loop = asyncio._get_running_loop()
+    asyncio._set_running_loop(_mirror._browser_loop)
+    try:
+        return function(*args)
+    finally:
+        asyncio._set_running_loop(loop)
+
+
+def _ended(thread):
+    from _mirror import _patches
+    _ends.pop(thread, None)
+    _patches.thread_ended(thread)
+
+
+def keep_running(loop):
+    """
+    An event loop in a thread that has a server and nothing to do at the moment: the thread is left, and the loop is
+    turned from here on whenever the program waits for something, until what it was started for is done.
+    """
+    thread, main, selector = threading.current_thread(), loop._main, loop._selector
+    selector.steps = True
+
+    def step():
+        if thread not in _ends or loop.is_closed():
+            return
+        outer, outer_thread = asyncio._get_running_loop(), threading.current_thread
+        asyncio._set_running_loop(loop)
+        task = asyncio.tasks._swap_current_task(loop, None)
+        threading.current_thread = threading.currentThread = lambda: thread
+        loop._thread_id = threading.get_ident()
+        try:
+            loop._run_once()
+        finally:
+            loop._thread_id = None
+            threading.current_thread = threading.currentThread = outer_thread
+            asyncio.tasks._swap_current_task(loop, task)
+            asyncio._set_running_loop(outer)
+        if not (main.done() if main else loop._stopping):
+            _on_browser_loop(_mirror._browser_loop.call_later, min(selector.pause, 0.05), step)
+            return
+        _ended(thread)
+        if main and not main.cancelled() and main.exception():
+            error = main.exception()
+            threading.excepthook(threading.ExceptHookArgs([type(error), error, error.__traceback__, thread]))
+        selector.steps = False
+        end()
+
+    def end():
+        """What still waits in this loop stops without a word, as in a process that is gone."""
+        import logging
+        for server in list(selector.serves):
+            server.close()
+        loop.call_soon = loop.call_at = lambda *_, **__: asyncio.Handle(lambda: None, (), loop)
+        errors, sys.stderr = sys.stderr, io.StringIO()
+        disabled = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        try:
+            for task in asyncio.all_tasks(loop):
+                task._log_destroy_pending = False
+                try:
+                    task.get_coro().close()
+                except BaseException:
+                    pass
+        finally:
+            sys.stderr = errors
+            logging.disable(disabled)
+        loop.close()
+    _ends[thread] = end
+    _on_browser_loop(_mirror._browser_loop.call_later, 0, step)
+    raise StaysUp
+
+
 def _stay_up(server):
     port = server.socket._name[1]
+    thread = threading.current_thread()
     _background[port] = server
 
     def shutdown():
         _background.pop(port, None)
         server.__dict__.pop('shutdown', None)
         server._BaseServer__is_shut_down.set()
+        _ended(thread)
+
+    def end():
+        shutdown()
+        server.socket.close()
     server.shutdown = shutdown
-    loop = asyncio._get_running_loop()
-    asyncio._set_running_loop(_mirror._browser_loop)
-    try:
-        _mirror._browser_loop.create_task(_attend(server, port))
-    finally:
-        asyncio._set_running_loop(loop)
+    _ends[thread] = end
+    _on_browser_loop(lambda: _mirror._browser_loop.create_task(_attend(server, port)))
     raise StaysUp
 
 

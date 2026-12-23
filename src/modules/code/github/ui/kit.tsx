@@ -268,7 +268,7 @@ export function Flash({
         className
       )}
     >
-      {icon && <Icon name={icon} className='text-(--tone)' />}
+      {icon && <Icon name={icon} className='mt-0.5 self-start text-(--tone)' />}
       <div className='min-w-0 flex-1 basis-48'>{children}</div>
       {action}
     </div>

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { openSheet, toast } from '@/os/api';
+import { openApp, openSheet, toast } from '@/os/api';
 import { timeAgo } from '@/ui/format';
 import { answerForMe, goOn, helper, sentFor, stopAnswering } from '@/world/helper';
-import { Chip, FADED, Mark, PHONE, SOFT } from './kit';
-import type { Standing, Talk } from '@/world/helper';
+import { Chip, FADED, Mark, PHONE, Problem, SOFT } from './kit';
+import { useAsleep } from './use-helper';
+import type { Deputy, Standing, Talk } from '@/world/helper';
 
 const RULES = [
   'Answer questions about dates and details.',
@@ -50,6 +51,7 @@ function AutoSheet({ talk, close }: { talk: Talk; close: () => void }): React.JS
   const [rule, setRule] = useState(known?.rule || helper.get().all.rule);
   const all = helper.use((s) => s.sent);
   const sent = sentFor(talk.app, talk.ref, all).slice(0, 5);
+  const asleep = useAsleep();
   return (
     <div className={cn('px-5 pt-1 pb-6', PHONE)}>
       <h2 className='flex items-center gap-2 pb-1 text-[20px] font-medium'>
@@ -63,6 +65,11 @@ function AutoSheet({ talk, close }: { talk: Talk; close: () => void }): React.JS
         odd stays with you. Say what it may do.
       </p>
       <RuleField rule={rule} setRule={setRule} />
+      {asleep && (
+        <div className='pt-4'>
+          <Problem text={asleep} again={() => undefined} leave={close} />
+        </div>
+      )}
       {!!sent.length && (
         <div className={cn('mt-4 space-y-3 rounded-2xl p-4 text-[14px] leading-5', SOFT)}>
           {sent.map((one) => (
@@ -86,7 +93,9 @@ function AutoSheet({ talk, close }: { talk: Talk; close: () => void }): React.JS
         </button>
         <button
           type='button'
-          className='h-12 flex-1 rounded-full bg-(--ai) text-[15px] font-medium text-(--ai-on)'
+          // Without Claude nobody would be answered: it must not look as if it were on.
+          disabled={!!asleep && !known?.on}
+          className='h-12 flex-1 rounded-full bg-(--ai) text-[15px] font-medium text-(--ai-on) disabled:opacity-40'
           onClick={() => {
             answerForMe(talk, rule);
             toast(`Answering ${talk.with} for you`);
@@ -107,18 +116,21 @@ export const openAuto = (talk: Talk): void =>
 export function AutoLine({ talk, standing }: { talk: Talk; standing: Standing }): React.JSX.Element {
   const all = helper.use((s) => s.sent);
   const count = sentFor(talk.app, talk.ref, all).length;
+  const asleep = useAsleep();
   return (
     <div className={cn('flex items-center gap-2 rounded-xl py-1 pr-1.5 pl-3 text-[14px] leading-5', SOFT)}>
       <button type='button' className='min-w-0 flex-1 py-1.5 text-left' onClick={() => openAuto(talk)}>
         <span className='block font-medium'>
           {standing.waits
             ? 'This one is yours'
-            : count
-              ? `Answered ${count} ${count === 1 ? 'time' : 'times'} for you`
-              : 'Answering for you'}
+            : asleep
+              ? 'Not answering right now'
+              : count
+                ? `Answered ${count} ${count === 1 ? 'time' : 'times'} for you`
+                : 'Answering for you'}
         </span>
-        <span className={cn('block', standing.waits ? '' : 'truncate', FADED)}>
-          {standing.waits ?? (standing.rule || 'Only what is routine')}
+        <span className={cn('block', standing.waits || asleep ? '' : 'truncate', FADED)}>
+          {standing.waits ?? asleep ?? (standing.rule || 'Only what is routine')}
         </span>
       </button>
       {standing.waits && (
@@ -132,3 +144,16 @@ export function AutoLine({ talk, standing }: { talk: Talk; standing: Standing })
     </div>
   );
 }
+
+/** The autopilot decides for the whole company, so there is no second switch here, only the way to it. */
+export const DeputyLine = ({ deputy }: { deputy: Deputy }): React.JSX.Element => (
+  <div className={cn('flex items-center gap-2 rounded-xl py-1 pr-1.5 pl-3 text-[14px] leading-5', SOFT)}>
+    <p className='min-w-0 flex-1 py-1.5'>
+      <span className='block font-medium'>Autopilot answers here</span>
+      <span className={cn('block', FADED)}>It decides for {deputy.name} until you turn it off.</span>
+    </p>
+    <Chip className='h-8!' onClick={() => openApp(deputy.app, deputy.path)}>
+      Open
+    </Chip>
+  </div>
+);

@@ -26,8 +26,15 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-const inWords = (file: LegalCase, amountCents: Cents, terms: string): string =>
-  `${amountCents ? `${file.defendant.name} pays ${usd(amountCents)} to ${file.plaintiff.name}` : 'No payment'}${terms ? `. ${terms}` : ''}`;
+/** "in six monthly instalments, the first ..." goes on with the sentence; everything else is a sentence of its own. */
+const inWords = (file: LegalCase, amountCents: Cents, terms: string): string => {
+  const money = amountCents
+    ? `${file.defendant.name} pays ${usd(amountCents)} to ${file.plaintiff.name}`
+    : 'No payment';
+  return terms
+    ? `${money}${/^in\b/i.test(terms) ? ` ${terms[0].toLowerCase()}${terms.slice(1)}` : `. ${terms}`}`
+    : money;
+};
 
 export const openOffer = (file: LegalCase, by?: Side): SettlementOffer | undefined =>
   file.offers.findLast((o) => o.status === 'open' && (!by || o.by === by));
@@ -84,6 +91,22 @@ export function refuseOffer(caseId: Id, offerId: Id, at: Ms = clock.now()): void
     nudge(caseId, at, `The player refused your offer: ${inWords(file, offer.amountCents, offer.terms)}`);
 }
 
+const MONTH = 30 * DAY;
+const COUNT = 'two|three|four|five|six|seven|eight|nine|ten|eleven|twelve'.split('|');
+/** "in six monthly instalments of $1,500": the number of them, 1 when it is paid at once. */
+export function partsIn(terms: string): number {
+  const [, said] =
+    new RegExp(
+      `\\b(\\d{1,2}|${COUNT.join('|')})\\s+(?:equal\\s+|monthly\\s+)*(?:instal?lments?|parts|payments)\\b`,
+      'i'
+    ).exec(terms) ?? [];
+  const parts = said ? Number(said) || COUNT.indexOf(said.toLowerCase()) + 2 : 1;
+  return parts >= 2 && parts <= 36 ? parts : 1;
+}
+
+const IN_PARTS =
+  /^(?:paid\s+)?(?:in\s+)?\w+\s+(?:equal\s+|monthly\s+)*instal?lments?\b[^,;.]*(?:,\d{3}[^,;.]*)*[,;.\s]*/i;
+
 /**
  * The settlement agreement goes out for signature; the case ends when the player signs. An offer of the other side
  * comes with it, so that signing is all it takes; an offer of the player gets it when the other side says yes.
@@ -100,6 +123,15 @@ export function acceptOffer(caseId: Id, offerId: Id, at: Ms = clock.now()): Agre
   const playerPays = file.playerIs === 'defendant';
   const sender = senderOf(file);
   const deal = inWords(file, offer.amountCents, offer.terms);
+  const parts = offer.amountCents ? partsIn(offer.terms) : 1;
+  // How it is paid stands in the first clause already.
+  const rest = parts > 1 ? offer.terms.replace(IN_PARTS, '') : offer.terms;
+  const terms = rest && `${rest[0].toUpperCase()}${rest.slice(1)}`;
+  const partCents = Math.ceil(offer.amountCents / parts / 100) * 100;
+  const when =
+    parts > 1
+      ? `in ${parts} monthly instalments of ${usd(partCents)}, the first within 14 days of the last signature,`
+      : 'within 14 days of the last signature,';
   const agreement = offerAgreement({
     kind: 'settlement',
     title: `Settlement agreement: ${file.title}`,
@@ -114,28 +146,31 @@ export function acceptOffer(caseId: Id, offerId: Id, at: Ms = clock.now()): Agre
 
 This agreement is between **${file.plaintiff.name}** and **${file.defendant.name}** and concerns ${file.docket ? `the case ${file.title}, ${file.docket}, before the ${file.court}` : `the claim "${file.cause}"`}.
 
-1. ${offer.amountCents ? `${file.defendant.name} pays ${file.plaintiff.name} **${usd(offer.amountCents)}** within 14 days of the last signature, in full and final settlement of all claims arising from this matter.` : 'Neither side pays the other.'}
-${offer.terms ? `2. ${offer.terms}\n3.` : '2.'} ${file.filedAt ? `Within three days of the last signature the parties file a notice that the case is dismissed with prejudice. ` : ''}Each side bears its own costs and lawyers.
-${offer.terms ? '4.' : '3.'} Each side releases the other from every claim arising from the facts of this matter. Nobody admits anything.
-${offer.terms ? '5.' : '4.'} If the payment is not made in time, the whole amount is due at once and can be claimed in court.`,
+1. ${offer.amountCents ? `${file.defendant.name} pays ${file.plaintiff.name} **${usd(offer.amountCents)}** ${when} in full and final settlement of all claims arising from this matter.` : 'Neither side pays the other.'}
+${terms ? `2. ${terms}\n3.` : '2.'} ${file.filedAt ? `Within three days of the last signature the parties file a notice that the case is dismissed with prejudice. ` : ''}Each side bears its own costs and lawyers.
+${terms ? '4.' : '3.'} Each side releases the other from every claim arising from the facts of this matter. Nobody admits anything.
+${terms ? '5.' : '4.'} If ${parts > 1 ? 'an instalment' : 'the payment'} is not made in time, the whole amount${parts > 1 ? ' still open' : ''} is due at once and can be claimed in court.`,
     obligations: [
       ...(offer.amountCents
         ? [
             {
               by: playerPays ? ('player' as const) : ('counterparty' as const),
-              text: `Pay the settlement of ${usd(offer.amountCents)}`,
+              text:
+                parts > 1
+                  ? `Pay ${usd(partCents)}, one of ${parts} instalments of the settlement of ${usd(offer.amountCents)}`
+                  : `Pay the settlement of ${usd(offer.amountCents)}`,
               dueInMs: 14 * DAY,
-              check: { kind: 'payment' as const, amountCents: offer.amountCents }
+              ...(parts > 1 && { everyMs: MONTH, times: parts }),
+              check: { kind: 'payment' as const, amountCents: partCents }
             }
           ]
         : []),
-      ...(offer.terms
+      ...(terms
         ? [
-            {
-              by: playerPays ? ('player' as const) : ('counterparty' as const),
-              text: offer.terms,
-              dueInMs: 14 * DAY
-            }
+            playerPays
+              ? // Kept as long as it runs: whether something breaks it is seen when it happens, not on a date.
+                { by: 'player' as const, text: terms, check: { kind: 'exclusivity' as const, what: terms } }
+              : { by: 'counterparty' as const, text: terms, dueInMs: 14 * DAY }
           ]
         : [])
     ],
@@ -215,6 +250,11 @@ function performTheirs(agreementId: Id, at: Ms): void {
     } else
       meetObligation(agreementId, duty.id, `${agreement.counterpartyName} confirmed: ${duty.text}`, { at });
   }
+  const next = getAgreement(agreementId)?.obligations.find(
+    ({ by, status, everyMs }) => by === 'counterparty' && status === 'open' && everyMs
+  );
+  if (next?.everyMs)
+    schedule('law.pay', { agreementId }, { at: at + next.everyMs, key: `law:pay:${agreementId}` });
 }
 
 export function startSettlements(): Unsubscribe[] {

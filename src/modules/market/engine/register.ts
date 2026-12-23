@@ -64,12 +64,16 @@ export const companyIdOf = (ticker: string): Id => {
 /** A listed company outside of the directory gets a mind of its own as soon as somebody deals with it. */
 export function listedActor(companyId: Id, name?: string): Actor | undefined {
   const known = getActor(companyId);
-  if (known || !companyId.startsWith(STOCK)) return known;
+  if (!companyId.startsWith(STOCK)) return known;
   const ticker = companyId.slice(STOCK.length);
+  const called = shortName(name ?? book.get().quotes[ticker]?.name ?? ticker);
+  // Met by its ticker alone, before anybody had looked up what it is called.
+  if (known)
+    return known.name === ticker && called !== ticker ? rememberActor({ ...known, name: called }) : known;
   return rememberActor({
     id: companyId,
     kind: 'org',
-    name: shortName(name ?? book.get().quotes[ticker]?.name ?? ticker),
+    name: called,
     real: true,
     simulatable: true,
     handles: {},

@@ -18,6 +18,7 @@ import { moverLine, officeLine, planOffice, readsAsOffice } from '@/world/office
 import { playerName } from '@/world/player';
 import { inventedSite, versionsOf } from '@/world/sites';
 import { activeSeat, forTheBoard } from '@/world/seats';
+import { insideMark } from '@/world/story/door';
 import { affect, book, cashOf, changeHeads, levelsNow, numbersLine } from './books';
 import { leaves } from './opening';
 import { tell } from './tell';
@@ -111,7 +112,8 @@ export function personLine(p: Person): string {
       `${nameOf(p.id)}, ${p.title}, ${p.department}, here since ${new Date(p.since).getFullYear()}`,
       p.salaryCents > 0 && `${usd(p.salaryCents, { compact: true })} a year`,
       p.managerId && `reports to ${nameOf(p.managerId)}`,
-      p.stance && `about the boss: ${p.stance}`
+      p.stance && `about the boss: ${p.stance}`,
+      insideMark(getActor(p.id))
     ]
       .filter(Boolean)
       .join('; ')

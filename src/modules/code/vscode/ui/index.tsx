@@ -110,7 +110,9 @@ export default function VSCode({ path, surface, navigate }: SurfaceProps): React
   // Links of other apps: a repository to clone, a disk or a machine to open.
   const followed = useRef('');
   useEffect(() => {
-    const query = path.split('?')[1];
+    // vscode.dev/github/<owner>/<repo>, as people type it.
+    const repo = /^\/github\/([\w.-]+\/[\w.-]+)/.exec(path)?.[1];
+    const query = repo ? `clone=${repo}` : path.split('?')[1];
     if (!query || followed.current === path) return;
     followed.current = path;
     void follow(new URLSearchParams(query)).then((file) => file && openFile(file));
@@ -120,7 +122,7 @@ export default function VSCode({ path, surface, navigate }: SurfaceProps): React
     const { folder: current, settings } = code.get();
     if (
       !current &&
-      !path.includes('?') &&
+      !/\?|^\/github\//.test(path) &&
       { ...DEFAULTS, ...settings }.welcome &&
       !layoutOf().groups.some(({ tabs }) => tabs.length)
     )

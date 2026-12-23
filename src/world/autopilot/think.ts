@@ -14,6 +14,7 @@ import { recall } from '@/world/journal';
 import { cashflow, money, usd } from '@/world/money';
 import { factsOf } from '@/world/papers/facts';
 import { playerName } from '@/world/player';
+import { playerKnows } from '@/world/story/door';
 import { KINDS } from './limits';
 import { factsFrom } from './registry';
 import { AREAS, autopilot, usedToday } from './state';
@@ -218,7 +219,8 @@ export function insideOf(pilot: Pilot): string {
         since: clock.now() - 60 * DAY,
         everything: true
       })
-    )
+    ),
+    playerKnows(`${pilot.name} ${pilot.aim} ${tryService('hq')?.facts(pilot.companyId) ?? ''}`)
   ]
     .filter(Boolean)
     .join('\n');

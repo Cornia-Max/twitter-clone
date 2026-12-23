@@ -5,7 +5,7 @@ import { actorCard, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
-import { isPublic, openDeadlines, opponentOf, theirSide } from './docket';
+import { isAuthority, isPublic, openDeadlines, opponentOf, theirSide } from './docket';
 import { homeOf } from './cast';
 import { courtTitle } from './courts';
 import { touchedBy } from './orders';
@@ -64,8 +64,9 @@ export function recordOf(file: LegalCase, options: { for?: Side | 'judge'; room?
   return [
     `Case: ${file.title}${file.docket ? `, ${file.docket}` : ''}, ${courtTitle(court)}, ${court.country}; stage: ${file.stage}`,
     `Claimant: ${file.plaintiff.name}${file.plaintiff.counsel ? ` (counsel ${file.plaintiff.counsel.lawyer}, ${file.plaintiff.counsel.firm})` : ' (without a lawyer)'}. Defendant: ${file.defendant.name}${file.defendant.counsel ? ` (counsel ${file.defendant.counsel.lawyer}, ${file.defendant.counsel.firm})` : ' (without a lawyer)'}.`,
-    `Cause: ${file.cause}. Demanded: ${usd(file.demandCents)}${file.relief ? `; also: ${file.relief}` : ''}`,
-    `What happened, as the claim describes it: ${file.facts}`,
+    isAuthority(file)
+      ? `Subject: ${file.cause}. The law allows a fine of up to ${usd(file.demandCents)}.\nWhat led to the file: ${file.facts}`
+      : `Cause: ${file.cause}. Demanded: ${usd(file.demandCents)}${file.relief ? `; also: ${file.relief}` : ''}\nWhat happened, as the claim describes it: ${file.facts}`,
     missed.length > 0 &&
       `Deadlines missed: ${missed.map((d) => `${SIDES[d.side]}: ${d.what} (${day(d.dueAt)})`).join('; ')}`,
     open.length > 0 &&
@@ -117,7 +118,8 @@ const PARTY = `You are one side of a legal dispute with the player, together wit
 - Big companies have time and lawyers: they delay, ask for documents, file motions, rarely apologise, never admit. Private people get tired, angry or scared. Authorities follow their procedure and want compliance more than money.
 - Usually one move, often none. Do not repeat a move that is still pending, and do not offer again when your last offer is unanswered.
 - text of a paper: the finished paper in Markdown, 80 to 180 words, facts from the file only, no caption and no signature.
-- letter: what you write to the player directly about it, or null. Only when you would really write; short, in your lawyer's voice.`;
+- letter: what you write to the player directly about it, or null. Only when you would really write; short.
+- The file is complete. What stands in it has arrived and is known to you, whatever anybody remembers as still missing.`;
 
 export interface Turn {
   moves: { id: string; amount?: number; text?: string }[];
@@ -136,6 +138,7 @@ export async function takeTurn(
     (d) => `${SIDES[d.side]}: ${d.what} by ${day(d.dueAt)} (${Math.ceil((d.dueAt - at) / DAY)} days)`
   );
   const offers = file.offers.filter(({ status }) => status === 'open');
+  const counsel = file[theirSide(file)].counsel;
   const { moves: chosen, letter } = await brain.json({
     task: 'law.turn',
     lane: 'react',
@@ -149,6 +152,7 @@ export async function takeTurn(
       offers.length > 0 &&
         `On the table: ${offers.map((o) => `${usd(o.amountCents)} offered by the ${SIDES[o.by]} (${o.terms})`).join('; ')}`,
       `Today: ${day(at)}. ${why}`,
+      counsel && `A letter is written and signed by ${counsel.lawyer}, ${counsel.firm}.`,
       `<moves>\n${moves.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</moves>`
     ]
       .filter(Boolean)
@@ -347,7 +351,7 @@ export async function readPaper(
   return brain.json({
     task: 'law.registry',
     lane: 'react',
-    system: `You are the clerk at a court registry and sort what comes in. The mail is from a party without experience: take what they obviously mean. You give no legal advice, ever.
+    system: `You are the clerk at ${file && isAuthority(file) ? `the ${file.plaintiff.name}, which has a file on the sender,` : 'a court registry'} and sort what comes in. The mail is from a party without experience: take what they obviously mean. You give no legal advice, ever.
 type: answer (they respond to the claim) | motion (they ask the judge for something: more time, dismissal, another date, a stay, setting a default aside) | response (they answer a motion of the other side) | documents (they hand over requested documents) | evidence | appeal | dismissal (they withdraw their own claim) | question (anything else)
 title: what goes on the docket, as such papers are called there, under 10 words
 ref: the paper it answers, from the list, or null

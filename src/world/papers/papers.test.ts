@@ -277,9 +277,31 @@ it('doubts strangers, never the address of the organisation itself', async () =>
   expect(await read('m4', 'Anthropic Billing', 'billing@anthropic-pay.com')).toContain('not an address');
 });
 
+it('warns only of what really stands in the mail', async () => {
+  const read = async (
+    id: string,
+    sign: string | null,
+    warning = 'This looks odd.'
+  ): Promise<string | undefined> => {
+    claude.answers = { 'papers.read': { ...answer, warning, sign } };
+    return (await readRequest({ ...message, id }))?.warning;
+  };
+  expect(
+    await read('w0', message.text.slice(0, 20), 'They threaten with a court, get a lawyer.')
+  ).toBeUndefined();
+  expect(await read('w1', null)).toBeUndefined();
+  expect(await read('w2', 'send gift cards')).toBeUndefined();
+  expect(await read('w3', message.text.slice(0, 20))).toBe('This looks odd.');
+});
+
 it('takes a list of papers for a request, whatever was ticked', async () => {
   claude.answers = { 'papers.read': { ...answer, asks: false } };
   expect((await readRequest({ ...message, id: 'm5' }))?.none).toBeUndefined();
   claude.answers = { 'papers.read': { ...answer, asks: false, needs: [] } };
   expect((await readRequest({ ...message, id: 'm6' }))?.none).toBe(true);
+});
+
+it('lets nobody send the tax form back because it is not the printed one', async () => {
+  const tax = asSent(await makePaper('co', { kind: 'tax' }));
+  expect(await checkFiles([tax])).toContain('The tax office accepts it as the form itself');
 });

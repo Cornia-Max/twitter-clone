@@ -15,7 +15,7 @@ const SYSTEM = `You populate a simulated world with ordinary invented people. Fo
 - occupation: what fills their days, concretely: which work, where, for whom. People without work, in school, retired, ill or in between are people too. Few have anything to do with technology.
 - interests: three to five, each specific enough to argue about: a club, a band, a tool, a game, a cause, a grudge.
 - voice: how exactly they write online: length, spelling, punctuation, habits, languages they mix in, what they never do. No two alike.
-- bio: the line in their profile as they wrote it, or empty.
+- bio: what they typed into the profile field about themselves, in their own voice: a fragment, a job, a joke, a line of a song, a few emojis. Never somebody else's description of them ("Runs a bakery and loves ..."). Many leave it empty.
 - picture: what their profile picture shows: themselves (man or woman), something else, or none.
 The people of one answer have nothing in common with each other, unless <met> says where they were all met. Then each has a reason of their own to be there, and most of their work and interests explain it; in everything else they are as different as before.`;
 

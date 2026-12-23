@@ -2,6 +2,7 @@ import { zipSync } from 'fflate';
 import { clock } from '@/kernel/clock';
 import { basename, dirname, normalizePath, vfs } from '@/kernel/vfs';
 import { filesFromDrop, importToPhone, pickFiles } from '@/ui/file-picker';
+import { safeRelative } from '@/ui/phone-files';
 import { box, notice } from './ask';
 import { nameProblem, trouble } from './folders';
 import { code } from './state';
@@ -125,15 +126,23 @@ export async function upload(folder: Folder, dir: string, directory = false): Pr
     directory,
     title: directory ? 'Upload a folder or a .zip' : 'Upload'
   });
-  await place(folder, dir, picked);
+  await place(
+    folder,
+    dir,
+    picked.map(({ volume, path, relativePath }) => {
+      // A folder arrives with its name.
+      const root = directory ? basename(path.slice(0, -relativePath.length - 1)) : '';
+      return { name: `${root}/${relativePath}`, read: () => vfs.read(volume, path) };
+    })
+  );
 }
 async function place(
   folder: Folder,
   dir: string,
-  picked: { volume: string; path: string; relativePath: string }[]
+  files: { name: string; read: () => Promise<Uint8Array> }[]
 ): Promise<void> {
-  if (!picked.length) return;
-  const targets = picked.map((file) => ({ file, to: normalizePath(`${dir}/${file.relativePath}`) }));
+  if (!files.length) return;
+  const targets = files.map(({ name, read }) => ({ read, to: normalizePath(`${dir}/${name}`) }));
   const clash = [];
   for (const { to } of targets) if (await vfs.exists(folder.volume, to)) clash.push(basename(to));
   if (clash.length) {
@@ -146,22 +155,24 @@ async function place(
     if (!button) return;
   }
   try {
-    for (const { file, to } of targets) await vfs.copy(file.volume, file.path, folder.volume, to);
+    for (const { read, to } of targets) await vfs.write(folder.volume, to, await read());
     if (targets.length === 1) openFile(targets[0].to);
     setOpen(dir, true);
   } catch (error) {
     say(error);
   }
 }
-/** Files dragged in from outside the browser. */
+/** Files and folders dragged in from outside the browser. */
 export async function dropped(folder: Folder, dir: string, data: DataTransfer): Promise<void> {
   const sources = await filesFromDrop(data);
-  const { files } = await importToPhone(sources);
-  const names = new Map(sources.map(({ file, relativePath }) => [file.name, relativePath]));
+  if (!reachable(folder)) return;
   await place(
     folder,
     dir,
-    files.map((file) => ({ ...file, relativePath: names.get(file.name) ?? file.relativePath }))
+    sources.map(({ file, relativePath }) => ({
+      name: safeRelative(relativePath),
+      read: async () => new Uint8Array(await file.arrayBuffer())
+    }))
   );
 }
 

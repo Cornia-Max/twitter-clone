@@ -122,6 +122,8 @@ export interface HostRecord {
   /** Packages added with apt/pkg, and tools that arrive through npm, pip or an installer script. */
   packages: Record<string, string>;
   pip: Record<string, string>;
+  /** What is installed in each virtual environment, by its directory. Those made before this was kept share `pip`. */
+  venvs?: Record<string, Record<string, string>>;
   daemons: Daemon[];
   mux: SavedMux[];
   /** Commands that have been running for a while. They end with the page, and the next login says so. */

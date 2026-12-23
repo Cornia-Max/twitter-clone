@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { clock } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
+import { mirror } from '@/mirror';
 import { endLogs, noteLogs } from '../host/cut-off';
 import { getHost } from '../host/host';
 import { tickServers } from '../host/schedule';
@@ -202,6 +203,28 @@ describe('packages', () => {
     expect(await $('dpkg -s ripgrep | head -2; dpkg -l ripgrep | tail -1 | cut -c1-11')).toBe(
       'Package: ripgrep\nStatus: install ok installed\nii  ripgrep\n'
     );
+  });
+  it('brings the commands of a package under its old name too', async () => {
+    const { $ } = server();
+    await $('sudo apt-get install -y dnsutils >/dev/null');
+    expect(await $('command -v dig nslookup')).toBe('/usr/bin/dig\n/usr/bin/nslookup\n');
+  });
+  it('whois answers from the public register', async () => {
+    const createdAt = Date.UTC(2020, 0, 2);
+    const facts = { registrar: 'Gandi SAS', createdAt, nameservers: ['ns1.gandi.net'] };
+    const register = vi
+      .spyOn(mirror, 'domain')
+      .mockImplementation((name) =>
+        Promise.resolve(
+          name === 'taken.org' ? { name, registered: true, ...facts } : { name, registered: false }
+        )
+      );
+    const { $ } = server();
+    await $('sudo apt-get install -y whois >/dev/null');
+    expect(await $('whois taken.org | head -4')).toBe(
+      '   Domain Name: TAKEN.ORG\n   Registrar: Gandi SAS\n   Creation Date: 2020-01-02T00:00:00Z\n   Name Server: NS1.GANDI.NET\n'
+    );
+    register.mockRestore();
   });
   it('says what a compiler cannot do here', async () => {
     const { $ } = server();

@@ -63,6 +63,24 @@ function operative(file: LegalCase, decision: Decision, payBy: Ms): string {
   return points.map((point, i) => `${i + 1}. ${point}`).join('\n');
 }
 
+/** What the loser is told with the decision. An office takes the appeal at the address it writes from. */
+function termsToldTo(file: LegalCase, payBy: Ms, appealBy: Ms | null): string {
+  const authority = file.track === 'authority';
+  return [
+    outstanding(file) > 0 &&
+      (authority
+        ? `The fine is due by ${longDay(payBy)}. After that date it can be collected from your accounts.`
+        : `Payment is due by ${longDay(payBy)}. After that date the judgment can be enforced against your accounts.`),
+    !appealBy
+      ? 'It cannot be appealed.'
+      : authority
+        ? `Whoever does not agree can send an appeal with its grounds to this address until ${longDay(appealBy)}.`
+        : `An appeal has to be filed by ${longDay(appealBy)}.`
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function enterJudgment(
   id: Id,
   decision: Decision,
@@ -163,7 +181,7 @@ export function enterJudgment(
     entry,
     at,
     loser === file.playerIs
-      ? `${outstanding(decided) ? `Payment is due by ${longDay(payBy)}. After that date the judgment can be enforced against your accounts. ` : ''}${appealDays ? `An appeal has to be filed by ${longDay(at + appealDays * DAY)}.` : 'It cannot be appealed.'}`
+      ? termsToldTo(decided, payBy, appealDays ? at + appealDays * DAY : null)
       : undefined
   );
   reportJudgment(decided, at);

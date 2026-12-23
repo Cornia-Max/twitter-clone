@@ -1,9 +1,11 @@
 import cn from 'clsx';
-import { Sparkles } from 'lucide-react';
+import { ShieldAlert, Sparkles, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
-import { companyFor, KINDS } from '@/world/papers';
-import { bracketsIn, gapsIn } from '@/world/helper';
+import { openApp } from '@/os/api';
+import { KINDS, lineOf } from '@/world/papers';
+import { bracketsIn, companyIn, gapsIn, helper } from '@/world/helper';
 import type { ButtonHTMLAttributes } from 'react';
+import type { Talk } from '@/world/helper';
 
 /** Everything is mixed from the text colour of the app around it, so it is at home in every theme. */
 export const SOFT = 'bg-[color-mix(in_srgb,currentColor_8%,transparent)]';
@@ -51,7 +53,57 @@ export function Thinking({ text }: { text: string }): React.JSX.Element {
   );
 }
 
-/** One field for each gap: whatever is typed goes into the text. */
+/** Red only for somebody who cheats. What has weight for another reason is said quietly. */
+export function Warning({ text, alarm }: { text: string; alarm?: boolean }): React.JSX.Element {
+  const Sign = alarm ? ShieldAlert : TriangleAlert;
+  return (
+    <p
+      role={alarm ? 'alert' : 'note'}
+      className={cn(
+        'flex items-start gap-2 rounded-xl px-3 py-2 text-[14px] leading-5',
+        alarm ? 'bg-[#b3261e]/12' : SOFT
+      )}
+    >
+      <Sign
+        size={17}
+        className={cn('mt-0.5 shrink-0', alarm ? 'text-[#d93025]' : 'opacity-70')}
+        aria-hidden
+      />
+      {text}
+    </p>
+  );
+}
+
+/** What went wrong, with the button that helps: another try, or the settings when trying cannot help. */
+export function Problem({
+  text,
+  again,
+  leave
+}: {
+  text: string;
+  again: () => void;
+  /** Closes the sheet it stands in, before the settings open. */
+  leave?: () => void;
+}): React.JSX.Element {
+  const settings = /Settings/.test(text);
+  return (
+    <p role='alert' className='flex items-center gap-2 text-[13.5px] leading-[18px]'>
+      <span className='min-w-0 flex-1'>{text}</span>
+      <Chip
+        className='h-9!'
+        onClick={() => {
+          if (!settings) return again();
+          leave?.();
+          openApp('settings', '/claude');
+        }}
+      >
+        {settings ? 'Open Settings' : 'Try again'}
+      </Chip>
+    </p>
+  );
+}
+
+/** One field for each gap: whatever is typed goes into the text. Where there is a guess, one tap is enough. */
 export function GapFields({
   text,
   all,
@@ -63,35 +115,41 @@ export function GapFields({
   write: (text: string) => void;
 }): React.JSX.Element | null {
   const [values, setValues] = useState<Record<string, string>>({});
+  const guesses = helper.use((s) => s.guesses) ?? {};
   const gaps = (all ? bracketsIn : gapsIn)(text);
   if (!gaps.length) return null;
+  const valueOf = (gap: string): string => values[gap] ?? guesses[gap] ?? '';
   const fill = (gap: string): void => {
-    const value = values[gap]?.trim();
+    const value = valueOf(gap).trim();
     if (value) write(text.replaceAll(gap, value));
   };
   return (
     <div className='space-y-2'>
       {gaps.map((gap) => {
         const name = gap.slice(1, -1);
+        const guessed = !!guesses[gap] && valueOf(gap) === guesses[gap];
         return (
           <form
             key={gap}
-            className='flex items-center gap-2'
+            className='flex flex-wrap items-center gap-x-2 gap-y-1'
             onSubmit={(event) => {
               event.preventDefault();
               event.stopPropagation();
               fill(gap);
             }}
           >
+            {guesses[gap] && (
+              <span className={cn('w-full text-[13px]', FADED)}>Only you know this: {name}</span>
+            )}
             <input
               aria-label={`Fill in: ${name}`}
               placeholder={`Fill in: ${name}`}
               className={cn(FIELD, 'border-dashed border-(--ai)!')}
-              value={values[gap] ?? ''}
+              value={valueOf(gap)}
               onChange={({ target }) => setValues((v) => ({ ...v, [gap]: target.value }))}
             />
-            <Chip type='submit' className='h-11!' disabled={!values[gap]?.trim()}>
-              Fill in
+            <Chip type='submit' className='h-11!' disabled={!valueOf(gap).trim()}>
+              {guessed ? 'Yes, that is so' : 'Fill in'}
             </Chip>
           </form>
         );
@@ -101,12 +159,12 @@ export function GapFields({
 }
 
 /** The papers by the names they have in the company's folder. */
-export function paperNames(ids: string[]): string {
-  const company = companyFor('');
+export function paperNames(ids: string[], talk?: Talk): string {
+  const company = talk && companyIn(talk);
   return ids
     .flatMap((id) => {
       const kind = KINDS.find((one) => one.id === id);
-      return kind && company ? [kind.title(company)] : [];
+      return kind && company ? [lineOf(company, kind).paper?.title ?? kind.title(company)] : [];
     })
     .join(', ');
 }

@@ -18,8 +18,6 @@ const code: ModuleDef = {
       store: {
         developer: 'GitHub',
         category: 'Productivity',
-        rating: 4.8,
-        reviews: '92.4K',
         downloads: '10M+',
         sizeMb: 97,
         summary: 'Triage notifications, review, comment, and merge, right from your phone.',

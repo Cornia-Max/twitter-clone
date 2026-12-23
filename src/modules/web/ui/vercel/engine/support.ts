@@ -1,6 +1,6 @@
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { schedule } from '@/kernel/scheduler';
-import { currentAccount, restrictAccount } from '@/world/accounts';
+import { currentAccount, liftRestriction, restrictAccount } from '@/world/accounts';
 import { actorOfDomain } from '@/world/desks';
 import { deliverEmail, greeting } from '@/world/comms';
 import { money, usd } from '@/world/money';
@@ -10,6 +10,7 @@ import { refundAbility } from '../../shared/refunds';
 import { startHelp } from '../../shared/support';
 import { bringBack } from './offline';
 import { currentPlan, invoicesIn, proSubscription, teamUsage } from './plan';
+import { contentsOf, nothingFound } from './review';
 import { currentScope, SERVICE, vercel } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
@@ -31,13 +32,13 @@ function facts(): string {
       : subscription &&
         `Pro since ${new Date(subscription.startedAt).toDateString()}, status ${subscription.status}, next invoice ${new Date(subscription.nextAt).toDateString()}.`,
     scope.account.restriction &&
-      `The account is ${scope.account.restriction.kind} since ${new Date(scope.account.restriction.since).toDateString()}: ${scope.account.restriction.reason}`,
+      `The account is ${scope.account.restriction.kind} since ${new Date(scope.account.restriction.since).toDateString()}: ${scope.account.restriction.reason} That sentence is the whole report: it came without a number and names nothing else. The addresses only show that the account is suspended; what the projects hold stands below, read from their files.`,
     `Last 30 days: ${(used.transfer / 1e9).toFixed(2)} GB transfer, ${used.requests} edge requests, ${used.invocations} function invocations.`,
     ...Object.values(web.get().projects)
       .slice(0, 8)
       .map((p) => {
         const last = p.deployments[0];
-        return `Project ${p.name} (${p.framework}, ${p.defaultHost}${repos[p.id] ? `, git ${repos[p.id].fullName}` : ''}): ${p.deployments.length} deployments, last one ${last ? `${last.status}${last.error ? ` "${last.error}"` : ''}` : 'none'}, domains ${p.domains.map((d) => `${d.name} ${d.verified ? 'valid' : 'not configured'}`).join(', ') || 'none'}${offline[p.id] ? `, OFFLINE because of ${offline[p.id].cause}` : ''}.`;
+        return `Project ${p.name} (${p.framework}, ${p.defaultHost}${repos[p.id] ? `, git ${repos[p.id].fullName}` : ''}): ${p.deployments.length} deployments, last one ${last ? `${last.status}${last.error ? ` "${last.error}"` : ''}` : 'none'}, domains ${p.domains.map((d) => `${d.name} ${d.verified ? 'valid' : 'not configured'}`).join(', ') || 'none'}${offline[p.id] ? `, OFFLINE because of ${offline[p.id].cause}` : ''}.${contentsOf(p.id) ? ` Its live deployment: ${contentsOf(p.id)}.` : ''}`;
       }),
     ...invoicesIn(money.get().txns)
       .slice(0, 5)
@@ -54,7 +55,7 @@ const desk = (): Unsubscribe =>
       org: 'Vercel',
       service: SERVICE,
       addresses: ['support@vercel.com', 'vercel.com'],
-      role: 'customer support of Vercel. Precise engineers who look at the deployment and the domain configuration first, quote the exact error, and link to the documentation. Hobby users get help through the community and answers take a day or more; Pro users get answers within hours. Fees are not refundable by the terms, except for a first month right after an unwanted renewal or upgrade. A project that is down for a legal request comes back only through the legal team at dmca@vercel.com, by a reply to its notice: either the owner has published a version without the reported material and says so, or they send a counter-notice. For a suspended account they open the projects themselves: the reason in the record is all the report says, there is no reference to ask the customer for. When what it names is not there, or is gone, and the explanation holds, the account comes back; when it is there, they name the page and say what has to go first.',
+      role: 'customer support of Vercel. Precise engineers who look at the deployment and the domain configuration first, quote the exact error, and link to the documentation. Hobby users get help through the community and answers take a day or more; Pro users get answers within hours. Fees are not refundable by the terms, except for a first month right after an unwanted renewal or upgrade. A project that is down for a legal request comes back only through the legal team at dmca@vercel.com, by a reply to its notice: either the owner has published a version without the reported material and says so, or they send a counter-notice. A suspended account is judged by what its projects hold, which they look up themselves: when what the report names is not there, the account comes back at once; when it is there, it stays suspended and they name the file.',
       facts,
       abilities: () => {
         const list = [];
@@ -67,6 +68,16 @@ const desk = (): Unsubscribe =>
           rule: 'Fees are normally final. An exception is possible within 14 days for a renewal or upgrade nobody wanted, once per customer.'
         });
         if (refunds) list.push(refunds);
+        const account = currentAccount(SERVICE);
+        if (account?.restriction?.kind === 'suspended' && nothingFound())
+          list.push({
+            id: 'close_report',
+            what: 'close the report as unfounded and give the account back now. The files of every project were read: no form, no field for a password or a card. Where the suspension is about what a page does, that settles it here: no papers, no numbers, no review, no second mail before it. Not for a suspension over money or abuse.',
+            run: () => {
+              liftRestriction(account.id);
+              return "Vercel closed the report as unfounded; the player's account and all its projects are back online.";
+            }
+          });
         if (subscription?.trialUntil && subscription.trialUntil > now)
           list.push({
             id: 'extend_trial',

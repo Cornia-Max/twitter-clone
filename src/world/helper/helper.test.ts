@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, MINUTE } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
 import { BrainError } from '@/brain';
 import {
   advise,
+  answerEverybody,
   answerForMe,
   ceiling,
   change,
   helper,
   helpIn,
   keyOf,
+  letDeputies,
   standingOf,
   startHelper,
   stopAnswering,
@@ -17,6 +20,7 @@ import {
   take
 } from '.';
 import { atWork } from './state';
+import { theRightWay, warned } from './answers';
 import { whyNot } from './auto';
 import type { Line, Talk } from '.';
 
@@ -55,7 +59,8 @@ beforeEach(() => {
       lines = [...lines, { mine: true, text, at: clock.now() }];
       return send(ref, text);
     },
-    path: () => '/'
+    path: () => '/',
+    listen: () => () => undefined
   });
 });
 
@@ -81,6 +86,71 @@ describe('suggestions', () => {
     const { prompt } = json.mock.calls[0][0] as { prompt: string };
     expect(prompt.match(/<\/conversation>/g)).toHaveLength(1);
     expect(prompt).not.toContain('<money>');
+  });
+  it('writes again for a message that came while it was writing', async () => {
+    json.mockImplementationOnce(() => {
+      theirs('And one more thing: do you want doors?');
+      return Promise.resolve({ warning: null, theirs: null, answers: [one('Friday.')] });
+    });
+    json.mockResolvedValue({ warning: null, theirs: null, answers: [one('Friday, no doors.')] });
+    await suggest('messages', 'a');
+    const kept = helper.get().suggested['messages:a'];
+    expect(kept.stamp).toBe(`s${lines.length}`);
+    expect(kept.answers[0].text).toBe('Friday, no doors.');
+    expect(atWork.get().busy).toEqual({});
+  });
+  it('looks up whose a web address is instead of guessing', async () => {
+    provide('web', { projects: () => [], domains: () => [{ name: 'mine.com', expiresAt: 1.9e12 }] } as never);
+    json.mockResolvedValue({ warning: null, theirs: null, answers: [one('No.')] });
+    lines = [{ mine: false, text: 'I buy domains. $2,500 for other.com, $900 for mine.com?', at: 1 }];
+    await suggest('messages', 'a');
+    const { prompt } = json.mock.calls[0][0];
+    expect(prompt).toContain('mine.com is theirs');
+    expect(prompt).toContain('other.com is not among');
+  });
+  it('offers no yes to an hour that is over', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-22T23:30:00'));
+    const wrong = one('Yes, I will be there at 4 today.');
+    json.mockResolvedValueOnce({ warning: null, theirs: null, answers: [wrong, one('Not today.')] });
+    json.mockResolvedValueOnce({
+      warning: null,
+      theirs: null,
+      answers: [one('You were not there at 4 today.'), wrong, one('Not today.')]
+    });
+    const suggested = await suggest('messages', 'a');
+    vi.useRealTimers();
+    expect(json).toHaveBeenCalledTimes(2);
+    expect(json.mock.calls[1][0].prompt).toContain('is over');
+    expect(suggested?.answers.map(({ text }) => text)).toEqual([
+      'You were not there at 4 today.',
+      'Not today.'
+    ]);
+  });
+  it('makes a gap of what only the player knows, with the guess in it', async () => {
+    json.mockResolvedValue({
+      warning: null,
+      theirs: null,
+      answers: [
+        { ...one("I'm at home. Come by."), unknown: [{ words: "I'm at home", gap: 'where you are' }] }
+      ]
+    });
+    const suggested = await suggest('messages', 'a');
+    expect(suggested?.answers[0].text).toBe('[where you are]. Come by.');
+    expect(helper.get().guesses['[where you are]']).toBe("I'm at home");
+  });
+  it('warns only of what is really there', () => {
+    const about = (said: Parameters<typeof warned>[1]) => warned(talk(), said);
+    expect(about({ about: 'fraud', sign: '$4,000', text: 'Odd.' })).toEqual({ warning: 'Odd.', alarm: true });
+    expect(about({ about: 'fraud', sign: 'gift cards', text: 'Odd.' })).toEqual({});
+    expect(about({ about: 'legal', sign: 'by Friday', text: 'A contract.' })).toEqual({});
+  });
+  it('lets nobody greet themselves', () => {
+    expect(theRightWay('Hi Alex,\n\nFriday works.\n\nDana', 'Alex Rivera', 'Dana Whitfield')).toBe(
+      'Hi Dana,\n\nFriday works.\n\nAlex'
+    );
+    const fine = 'Hi Dana,\n\nFriday works.\n\nAlex';
+    expect(theRightWay(fine, 'Alex Rivera', 'Dana Whitfield')).toBe(fine);
   });
   it('says what is wrong and stays usable', async () => {
     json.mockRejectedValue(new BrainError('budget', 'x'));
@@ -120,10 +190,10 @@ describe('answer for me', () => {
     expect(ceiling('answer suppliers, up to 1,200')).toBe(1200);
     expect(ceiling('answer the 3 suppliers')).toBe(0);
   });
-  const fine = { kind: 'routine', mine: true, agreesToUsd: 0, why: null, warning: null };
+  const fine = { kind: 'routine', agreesToUsd: 0, why: null };
   it('keeps what is serious with the player', () => {
     const about = (text: string, said = {}) =>
-      whyNot(talk({ lines: [{ mine: false, text, at: 1 }] }), 'nothing above $500', {
+      whyNot(talk({ lines: [{ mine: false, text, at: 1 }] }), 'nothing above $500', 'Now: Tuesday.', {
         ...fine,
         text: 'Friday works.',
         ...said
@@ -135,6 +205,82 @@ describe('answer for me', () => {
     expect(about('When?', { text: 'On [date].' })).toContain(': date.');
     expect(about('Fine?', { agreesToUsd: 900 })).toContain('$900');
   });
+  it('says yes to nothing but routine that is really free', () => {
+    const about = (text: string, answer: string, known = '', claims: object[] = []) =>
+      whyNot(
+        talk({ lines: [{ mine: false, text, at: 1 }] }),
+        'dates and deliveries, nothing above $50',
+        known,
+        {
+          ...fine,
+          text: answer,
+          claims: claims as { words: string; source: string | null }[]
+        }
+      );
+    // Paid long ago: the sum in their mail commits nobody.
+    expect(
+      about(
+        'Your order over $18,400 is packed and paid. January 7 or 8, both free of charge?',
+        'January 7 works for us.'
+      )
+    ).toBeUndefined();
+    // What was only asked is no fact.
+    expect(about('is your unit still 14b? the label says 14b', 'Yes, the unit is 14b.')).toContain('14b');
+    expect(about('is your unit still 14b?', 'Yes, the unit is 14b.', 'Address: unit 14b')).toBeUndefined();
+    const claim = (source: string | null) => [{ words: 'I am back on Monday', source }];
+    expect(
+      about('When are you back?', 'I am back on Monday.', 'Back on Monday, Dec 28', claim('Back on Monday'))
+    ).toBeUndefined();
+    expect(about('When are you back?', 'I am back on Monday.', '', claim('Back on Monday'))).toContain(
+      'Only you know'
+    );
+    expect(about('When are you back?', 'I am back on Monday.', '', claim(null))).toContain('Only you know');
+  });
+  it('gives a reason that means something', () => {
+    const about = (said: object) =>
+      whyNot(talk({ lines: [{ mine: false, text: 'Hi', at: 1 }] }), '', '', {
+        ...fine,
+        text: 'No.',
+        ...said
+      });
+    expect(about({ kind: 'press' })).toContain('news');
+    expect(about({ kind: 'personal', why: 'Your mother asks how you are.' })).toContain('mother');
+    expect(about({ why: 'They want to know your shoe size.' })).toContain('shoe size');
+  });
+  it('is only there where somebody is heard, and steps back for the autopilot', () => {
+    helper.set((s) => void (s.all = { on: true, rule: '', since: 1 }));
+    expect(standingOf('messages', 'a')).toBeTruthy();
+    expect(standingOf('x', 'new')).toBeUndefined();
+    helpIn('discord', {
+      read: () => undefined,
+      send: () => undefined,
+      path: () => '/',
+      listen: () => () => undefined,
+      hears: (ref) => ref === 'dm'
+    });
+    expect(standingOf('discord', 'dm')).toBeTruthy();
+    expect(standingOf('discord', 'channel')).toBeUndefined();
+  });
+  it('keeps what was chosen for one conversation when everybody is turned off', () => {
+    answerForMe(talk({ ref: 'mine' }), 'dates');
+    answerEverybody(true, 'all');
+    answerEverybody(false, '');
+    expect(standingOf('messages', 'mine')?.rule).toBe('dates');
+  });
+  it('does not answer what the autopilot answers', async () => {
+    const stops = startHelper();
+    const stop = letDeputies({
+      answers: () => ({ name: 'Anthropic', app: 'company', path: '/' }),
+      changed: () => () => undefined
+    });
+    answerForMe(talk(), 'dates');
+    await new Promise((r) => setTimeout(r, 5));
+    runDueTasks(clock.now() + MINUTE);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(json).not.toHaveBeenCalled();
+    stop();
+    stops.forEach((end) => end());
+  });
   it('answers, and stops when it is turned off in the middle', async () => {
     const stops = startHelper();
     let finish: (value: unknown) => void = () => undefined;
@@ -145,7 +291,7 @@ describe('answer for me', () => {
     runDueTasks(clock.now() + MINUTE);
     await vi.waitFor(() => expect(json).toHaveBeenCalled());
     stopAnswering('messages', 'a');
-    finish({ ...fine, over: false, text: 'Friday works.', papers: [] });
+    finish({ ...fine, over: false, warning: null, claims: [], text: 'Friday works.', papers: [] });
     await new Promise((r) => setTimeout(r, 10));
     expect(send).not.toHaveBeenCalled();
     stops.forEach((stop) => stop());
@@ -174,12 +320,19 @@ describe('answer for me', () => {
     await pause();
     runDueTasks(clock.now() + MINUTE);
     await pause();
-    finish[0]({ ...fine, over: false, text: 'Friday works.', papers: [] });
+    finish[0]({ ...fine, over: false, warning: null, claims: [], text: 'Friday works.', papers: [] });
     await pause();
     expect(send).not.toHaveBeenCalled();
     runDueTasks(clock.now() + 10 * MINUTE);
     await vi.waitFor(() => expect(finish).toHaveLength(2));
-    finish[1]({ ...fine, over: false, text: 'Friday works, no doors.', papers: [] });
+    finish[1]({
+      ...fine,
+      over: false,
+      warning: null,
+      claims: [],
+      text: 'Friday works, no doors.',
+      papers: []
+    });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith('a', 'Friday works, no doors.'));
     stops.forEach((stop) => stop());
   });

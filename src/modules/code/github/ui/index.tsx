@@ -30,7 +30,7 @@ import type { SurfaceProps } from '@/contracts/module';
 
 /** Pages that ask for an account first. */
 const PRIVATE =
-  /^\/(new|settings|notifications|issues|pulls|repositories|me)(\/|$)|^\/[^/]+\/[^/]+\/(fork|new|edit|upload|delete|settings)(\/|$)/;
+  /^\/(new|settings|notifications|issues|pulls|repositories|me)(\/|$)|^\/[^/]+\/[^/]+\/(fork|new|edit|upload|delete|settings|security)(\/|$)/;
 
 const clean = (path: string): string =>
   (path.startsWith('/') ? path : `/${path}`).replace(/\/+(?=\?|$)/, '') || '/';

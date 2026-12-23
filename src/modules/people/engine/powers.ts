@@ -34,7 +34,7 @@ import {
 } from './state';
 import { recruiterPowers } from './recruiters';
 import { salePowers } from './sale';
-import { receive } from './threads';
+import { receive, threadOf } from './threads';
 import { clarify, workOf } from './tasks';
 import { parseDay } from './worktime';
 import { usd } from './words';
@@ -320,7 +320,12 @@ function investorPowers(actor: Actor): Power[] {
   const obstacle = investable();
   const running = openDeal(actor.id);
   const range = `${usd(investor.minCents, { compact: true })} to ${usd(investor.maxCents, { compact: true })}`;
-  const books = `What the data room of ${company()} shows: ${trueNumbers()}`;
+  // Nobody shows a stranger the books. They are open to those who are already in or in real talks.
+  const talked = (threadOf(actor.id)?.messages ?? []).filter(({ from }) => from !== 'actor').length;
+  const books =
+    talked > 1 || running || investor.status === 'invested'
+      ? `What the data room of ${company()} shows: ${trueNumbers()}`
+      : `They have not seen the books of ${company()}; ${playerName()} has not told them more than what they can read in public.`;
   const within = (amount: number | undefined): true | string =>
     amount && amount * 100 >= investor.minCents * 0.5 && amount * 100 <= investor.maxCents * 1.2
       ? true

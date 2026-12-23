@@ -11,6 +11,7 @@ import { Media } from '@/ui/media';
 import { Overlay } from '@/os/surface';
 import { SimulatedEmergency } from '@/ui/real-help';
 import { textHelp } from '@/world/emergency-numbers';
+import { makeItTrue } from '@/world/story/open';
 import { SimMark } from '@/ui/sim-mark';
 import { Popover } from '@/ui/popover';
 import { EmojiPicker } from '@/ui/emoji-picker';
@@ -547,6 +548,12 @@ export function Conversation({
                         `/new?body=${encodeURIComponent(menu.message.body)}${media[menu.message.id] ? `&media=${encodeURIComponent(media[menu.message.id].url)}` : ''}`
                       )
                   },
+                  menu.message.direction === 'out' &&
+                    !!menu.message.body && {
+                      label: 'Make it true',
+                      icon: <Icon name='check' size={20} />,
+                      onSelect: () => makeItTrue(menu.message.body)
+                    },
                   {
                     label: starred.includes(menu.message.id) ? 'Unstar' : 'Star',
                     icon: <Icon name='star' size={20} />,

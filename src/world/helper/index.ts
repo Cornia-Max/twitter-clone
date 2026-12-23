@@ -8,9 +8,22 @@ import type { Unsubscribe } from '@/contracts/common';
 
 export { advise, take } from './advice';
 export { change, mayGuess, suggest, TONES } from './answers';
-export { answerEverybody, answerForMe, ceiling, goOn, standingOf, stopAnswering } from './auto';
+export { answerEverybody, answerForMe, asleep, ceiling, goOn, standingOf, stopAnswering } from './auto';
 export { bracketsIn, gapsIn, openGap } from './check';
-export { atWork, helper, helpIn, keyOf, placeOf, readTalk, sentFor } from './state';
+export {
+  atWork,
+  deputyFor,
+  hearsIn,
+  helper,
+  helpIn,
+  keyOf,
+  letDeputies,
+  placeOf,
+  readTalk,
+  sentFor,
+  whenDeputiesChange
+} from './state';
+export { companyIn } from './facts';
 export { APP_ID, stepsOf } from './steps';
 export type * from './types';
 

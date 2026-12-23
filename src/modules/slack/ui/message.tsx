@@ -10,6 +10,7 @@ import { duration, plural, timeAgo, timeOfDay } from '@/ui/format';
 import { useLongPress } from '@/ui/gestures';
 import { Media } from '@/ui/media';
 import { usd } from '@/world/money';
+import { makeItTrue } from '@/world/story/open';
 import { decide } from '../engine/acts';
 import { plain, resolve } from '../engine/markup';
 import { change, markUnread, react, togglePin, toggleSaved } from '../engine/messages';
@@ -52,6 +53,9 @@ function useActions(message: Msg, onEdit: () => void): MenuEntry[] {
       label: 'Copy text',
       onSelect: () => void copyText(plain(message.text, ws))
     },
+    ...(mine && message.text
+      ? [{ label: 'Make it true', onSelect: () => makeItTrue(plain(message.text, ws)) }]
+      : []),
     {
       label: 'Copy link',
       onSelect: () =>

@@ -192,6 +192,10 @@ export interface SitesService {
     kind?: SitePage['kind'];
     heroUrl?: string;
     headlineId?: Id;
+    /** Marks set above the text. */
+    logos?: SiteImage[];
+    /** Where it belongs when it is no news: '/partners/'. It is then not shown among the news either. */
+    under?: string;
     /** When it went online, when that lies in the past. */
     at?: Ms;
   }): Promise<SitePage | null>;

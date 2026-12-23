@@ -1,6 +1,7 @@
 import { clock, DAY } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { agreements } from '@/world/agreements';
+import { inHomeTime } from '@/world/brief';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { headlines } from '@/world/headlines';
 import { money } from '@/world/money';
@@ -116,6 +117,48 @@ export function publicFacts(): string {
     .join('\n');
 }
 
+/** Who paid how much in which month, as the statements show it. */
+export function customersText(now: Ms = clock.now()): string {
+  const { accounts, txns } = money.get();
+  const months: string[] = [];
+  const paid = new Map<string, Map<string, Cents>>();
+  for (const t of txns) {
+    if (now - t.at > 100 * DAY) break;
+    if (t.status === 'declined' || t.amountCents <= 0 || accounts[t.accountId]?.owner !== 'business')
+      continue;
+    if (t.category !== 'sales' && t.category !== 'income') continue;
+    const month = inHomeTime(t.at, { month: 'long' });
+    if (!months.includes(month)) months.unshift(month);
+    const row = paid.get(t.merchant) ?? new Map<string, Cents>();
+    row.set(month, (row.get(month) ?? 0) + t.amountCents);
+    paid.set(t.merchant, row);
+  }
+  if (!paid.size) return '';
+  const rows = [...paid].sort(([, a], [, b]) => total(b) - total(a));
+  const payers = (month: string): number => rows.filter(([, row]) => row.has(month)).length;
+  // The month that is still running says nothing about who left.
+  const over = months.filter((month) => month !== inHomeTime(now, { month: 'long' }));
+  const lost = over
+    .slice(1)
+    .flatMap((month, i) =>
+      rows.filter(([, row]) => row.has(over[i]) && !row.has(month)).map(([name]) => name)
+    );
+  return [
+    `Customers who paid: ${months.map((month) => `${payers(month)} in ${month}`).join(', ')}.`,
+    `Each of them: ${rows
+      .slice(0, 16)
+      .map(([name, row]) => `${name} ${months.map((month) => usd(row.get(month) ?? 0)).join(' / ')}`)
+      .join('; ')}${rows.length > 16 ? `; ${rows.length - 16} more` : ''}.`,
+    over.length > 1 &&
+      (lost.length
+        ? `Paid one month and not the next: ${[...new Set(lost)].slice(0, 8).join(', ')}.`
+        : 'Everybody who paid once paid again the month after.')
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+const total = (row: Map<string, Cents>): Cents => [...row.values()].reduce((sum, cents) => sum + cents, 0);
+
 /** What the books really say. For investors in talks, staff and whoever else gets to see them. */
 export function trueNumbers(): string {
   const t = traction();
@@ -125,6 +168,7 @@ export function trueNumbers(): string {
   );
   return [
     `Cash ${usd(t.cashCents)}; paid by customers in the last 30 days ${usd(t.revenueCents)} (30 days before: ${usd(t.revenueBeforeCents)}); spent in 30 days ${usd(t.spentCents)}; burn ${usd(t.burnCents)} a month; runway ${runwayText(t.runwayMonths)}; ${plural(t.headcount, 'employee')}.`,
+    customersText(),
     company?.valuationCents && `Last valuation ${usd(company.valuationCents, { compact: true })}.`,
     debts.length > 0 &&
       `Open claims against them: ${debts.map((a) => `${a.counterpartyName} ${usd(a.claim!.amountCents)}`).join(', ')}.`

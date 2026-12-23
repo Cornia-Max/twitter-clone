@@ -191,7 +191,11 @@ async function turn(file: LegalCase, why: string, at: Ms): Promise<void> {
     if (done) record({ text: done, who: [actor.id], weight: move.weight ?? 0.4, at });
   }
   const after = caseOf(file.id);
-  if (after && note) writeToPlayer(after, note, at + 10 * 60_000);
+  // A request or an offer is a letter already; a second one beside it would only say the same.
+  const wrote = after?.entries
+    .slice(current.entries.length)
+    .some(({ by, number, kind }) => by === theirSide(file) && !number && ['notice', 'offer'].includes(kind));
+  if (after && note && !wrote) writeToPlayer(after, note, at + 10 * 60_000);
   // As long as it runs, they come back to it by themselves.
   if (after && after.stage !== 'closed' && !after.judgment && !planned(file.id, 'turn')) {
     const days = rng(`turn:${file.id}:${after.entries.length}`).float(9, 20);
@@ -317,7 +321,7 @@ async function decide(file: LegalCase, why: string | undefined, at: Ms): Promise
   }
   const decision = await judge(file, {
     question: authority
-      ? `You decide for the ${file.plaintiff.name}. claimant = a violation is established. amountUsd = the fine: proportionate to what was done, the size of the party, whether it cooperated; for a first minor matter often 0 with a warning. Never above ${usd(file.demandCents)}.`
+      ? `You are no court here but the ${file.plaintiff.name}, and write to the party its file is about: nobody has claimed anything, ${usd(file.demandCents)} is only the most the law allows, and the decision does not speak of claimants, defendants or claims. claimant = a violation is established. amountUsd = the fine: proportionate to what was done, the size of the party, whether it cooperated; for a first minor matter often 0 with a warning. Never above ${usd(file.demandCents)}.`
       : urgent
         ? 'Decide whether the injunction is granted. claimant = granted: say in orders exactly what must stop or be taken down, and leave the amount at 0 unless damage is already proven.'
         : `Decide the case finally.${why && why !== 'on the papers' ? ` Note: ${why.slice(0, 500)}` : ''}`,
@@ -339,7 +343,7 @@ async function appeal(file: LegalCase, entryId: Id | undefined, at: Ms): Promise
     at,
     by: 'court',
     kind: 'judgment',
-    title: `${court.appeal}: ${result === 'affirmed' ? 'judgment affirmed' : result === 'changed' ? 'judgment changed' : 'judgment reversed'}`,
+    title: `${court.appeal}: ${isAuthority(file) ? 'decision' : 'judgment'} ${result}`,
     text: reasons
   });
   const back =

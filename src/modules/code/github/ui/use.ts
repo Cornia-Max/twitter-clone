@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { changed } from '../engine/changes';
-import type { DependencyList } from 'react';
+import type { DependencyList, RefObject } from 'react';
 
 export interface Async<T> {
   data: T | undefined;
@@ -37,4 +37,14 @@ export function useAsync<T>(fn: () => Promise<T> | null, deps: DependencyList, r
   }, [...deps, turn, reset, here]);
   const reload = useCallback(() => setTurn((n) => n + 1), []);
   return { data: state.reset === reset ? state.data : undefined, loading: state.loading, reload };
+}
+
+/** A row that scrolls sideways shows the chosen entry when the page opens, also when it is the last one. */
+export function useChosenInView<T extends HTMLElement>(chosen: string): RefObject<T | null> {
+  const row = useRef<T>(null);
+  useEffect(() => {
+    const entry = row.current?.querySelector<HTMLElement>('[aria-current]');
+    if (entry && row.current) row.current.scrollLeft = entry.offsetLeft - 48;
+  }, [chosen]);
+  return row;
 }

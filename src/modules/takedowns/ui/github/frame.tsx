@@ -30,7 +30,7 @@ export function Frame({
     <div className='@container flex h-full flex-col overflow-x-hidden overflow-y-auto bg-white font-[-apple-system,"Segoe_UI","Noto_Sans",Helvetica,Arial,sans-serif] text-sm leading-[21px] text-[#1f2328] dark:bg-[#0d1117] dark:text-[#f0f6fc] dark:[color-scheme:dark]'>
       <header className={`shrink-0 border-b bg-[#f6f8fa] dark:bg-[#010409] ${LINE}`}>
         <div className='flex h-16 items-center gap-3 px-4'>
-          <Go to='/' navigate={navigate}>
+          <Go to='/' navigate={navigate} label='Homepage'>
             <BrandLogo brand='github' size={32} mono title='GitHub' />
           </Go>
           <div className='min-w-0 flex-1 truncate'>{crumb}</div>
@@ -55,10 +55,11 @@ export function Frame({
             <>
               <Go
                 to='/notifications'
+                label='Notifications'
                 navigate={navigate}
                 className={`grid size-8 place-items-center rounded-md border ${LINE}`}
               >
-                <Bell className={`size-4 ${MUTED}`} aria-label='Notifications' />
+                <Bell className={`size-4 ${MUTED}`} />
               </Go>
               <Go to={`/${me.username ?? ''}`} navigate={navigate}>
                 <Avatar name={me.displayName} src={me.avatarUrl} size={32} />

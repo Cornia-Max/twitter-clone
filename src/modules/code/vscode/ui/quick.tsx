@@ -67,7 +67,7 @@ function useLines(now: Asking, text: string, folder: Folder | null): Line[] {
   return useMemo((): Line[] => {
     if (now.kind === 'pick') {
       const wanted = text.trim().toLowerCase();
-      const typed = wanted ? now.typed?.(text) : null;
+      const typed = now.typed?.(text.trim());
       const matching = now.items.filter(
         (item) =>
           item.always || !wanted || `${item.label} ${item.description ?? ''}`.toLowerCase().includes(wanted)

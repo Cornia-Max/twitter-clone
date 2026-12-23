@@ -13,7 +13,7 @@ import { addCheckout, enter, given } from './deeds';
 import { startGrants } from './grants';
 import { lossAt } from './incidents';
 import { addIssuer } from './issuers';
-import { hear, look } from './look';
+import { hear, look, spotKeys } from './look';
 import { pageAt, servePages, takeDown, whenGiven } from './pages';
 import { hurry, startProwl } from './prowl';
 import { secure } from './secure';
@@ -117,6 +117,10 @@ export function startThreats(): () => void {
     bus.on('money.txn', onPayment),
     bus.on('x.posted', (post) => {
       hear(post);
+      again();
+    }),
+    bus.on('github.secret', ({ fullName, path, secret }) => {
+      spotKeys([{ secret, where: `${path} in the history of ${fullName} on GitHub` }]);
       again();
     }),
     bus.on('site.deployed', again),

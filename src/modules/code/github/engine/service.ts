@@ -1,7 +1,9 @@
 import { witnessed } from '@/world/hands';
+import { historyOf } from '../../git/history';
 import { gitStore } from '../../git/store';
-import { findRepo, fullNameOf } from './state';
+import { allRepos, findRepo, fullNameOf } from './state';
 import { commitFiles, onPushed } from './commits';
+import { heldBack, refusal } from './protection';
 import { myRepos, rightsIn } from './repos';
 import { verifyToken } from './tokens';
 import type { GitHubService } from '@/contracts/runtime';
@@ -44,6 +46,39 @@ export const githubService: GitHubService = {
     const repo = findRepo(fullName);
     const role = repo && rightsIn(repo, login);
     return role === 'admin' ? 'write' : (role ?? null);
+  },
+  refusesPush: async ({ fullName, branch, commits }) => {
+    const repo = findRepo(fullName);
+    const held = repo
+      ? await heldBack(
+          repo,
+          commits.map(({ sha }) => sha)
+        )
+      : [];
+    return repo && held.length ? refusal(fullNameOf(repo), branch, held) : null;
+  },
+  opens: (token) => {
+    const login = verifyToken(token)?.login.toLowerCase();
+    return login
+      ? allRepos()
+          .filter(({ owner, removal }) => owner.toLowerCase() === login && !removal)
+          .map(facts)
+      : [];
+  },
+  showsMail: async (email) => {
+    const wanted = email.toLowerCase();
+    for (const repo of myRepos().filter(({ private: closed, removal }) => !closed && !removal)) {
+      const store = gitStore(repo.volume);
+      const tip = await store.ref(`refs/heads/${repo.defaultBranch}`);
+      const commits = tip ? await historyOf(store, tip, { limit: 200 }) : [];
+      if (
+        commits.some(({ author, committer }) =>
+          [author, committer].some((p) => p.email.toLowerCase() === wanted)
+        )
+      )
+        return fullNameOf(repo);
+    }
+    return null;
   },
   pushed: ({ from, ...push }) => {
     const { fullName, branch, commits } = push;

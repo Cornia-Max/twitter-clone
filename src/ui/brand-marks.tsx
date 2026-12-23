@@ -61,6 +61,23 @@ export const MARKS: Record<string, Mark> = {
     )
   },
   /* What was said, with the line under it that somebody drew. */
+  /* An open notebook with its red margin. */
+  story: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <path d='M4.5 2.500H18a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H4.500Z' fill='#1F2A44' />
+        <path d='M7 2.500H18a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H7Z' fill='#EEF3FA' />
+        <path d='M9.500 2.500V21.500' stroke='#C8402F' strokeWidth={1.1} />
+        <path
+          d='M11.800 8h5.400M11.800 12h5.400M11.800 16h3.200'
+          stroke='#1F2A44'
+          strokeWidth={1.5}
+          strokeLinecap='round'
+        />
+      </>
+    )
+  },
   inpublic: {
     viewBox: '0 0 24 24',
     art: (

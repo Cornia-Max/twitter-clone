@@ -473,6 +473,28 @@ export function unpaidWages(): { cents: Cents; since?: Ms; people: number; arriv
   };
 }
 
+/** What somebody finds when they look at their own account. */
+export function payOf(employeeId: Id): string {
+  const mine = payroll.get().runs.flatMap((run) => {
+    const row = run.rows.find((r) => r.employeeId === employeeId);
+    return row ? [{ run, cents: usd(row.netCents), due: dayText(parseDay(run.payday)!) }] : [];
+  });
+  const open = mine.filter(({ run }) => run.owedSince);
+  const last = mine.findLast(({ run }) => run.status === 'paid' && run.paidAt);
+  return [
+    last &&
+      `The ${last.cents} due on ${last.due} is in their account since ${dayText(dayAt(last.run.paidAt!), { weekday: true })}, they have seen it there.`,
+    open.length > 0 &&
+      `Not in their account yet: ${open.map(({ run, cents, due }) => `the ${cents} due on ${due}${run.arrivesAt && !isUnpaid(run) ? `, which Gusto says arrives on ${dayText(dayAt(run.arrivesAt), { weekday: true })}` : ''}`).join('; ')}.`,
+    last && !open.length && 'Nothing is owed to them.'
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** What weighs on somebody whose pay did not come, until it does. */
+export const NOT_PAID = 'payday came and the pay did not';
+
 /** Days until they think about it again, as long as nothing has come. */
 const PATIENCE = [3, 4, 5, 7, 10, 14];
 
@@ -486,7 +508,7 @@ function unpaid(run: PayrollRun, round: number, at: Ms): void {
   const period = `${dayText(parseDay(run.from)!)} to ${dayText(parseDay(run.to)!)}`;
   if (round === 0) {
     for (const { e, r } of people) {
-      shock(e.id, -0.35, 30, 'payday came and the pay did not', at);
+      shock(e.id, -0.35, 30, NOT_PAID, at);
       noteAbout(e.actorId, `${company} did not pay my salary (${usd(r.netCents)}) on payday.`, -28);
     }
     record({

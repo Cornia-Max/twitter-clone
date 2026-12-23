@@ -95,7 +95,12 @@ export function openFolder(folder: Folder | null): void {
     s.side = 'explorer';
     s.sideOpen = true;
   });
-  live.set((s) => void (s.cursor = null));
+  const empty = !!folder && !code.get().layouts[folder.id].groups.some(({ tabs }) => tabs.length);
+  live.set((s) => {
+    s.cursor = null;
+    // On a phone the files lie behind a button; somebody who has just opened a folder wants to see them.
+    s.drawer = empty;
+  });
 }
 export const forgetFolder = (id: string): void =>
   code.set((s) => void (s.recent = s.recent.filter((one) => one.id !== id)));

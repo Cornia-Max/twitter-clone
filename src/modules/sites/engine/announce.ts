@@ -32,6 +32,8 @@ export interface PageOrder {
   logos?: SiteImage[];
   /** Where it goes, on a site whose articles are other people's: '/partners/'. It is then set plainly. */
   folder?: string;
+  /** The same for a page that is no news but looks like their articles. */
+  under?: string;
   headlineId?: Id;
   lane?: Lane;
   /** When it went online, for what happened during an absence. */
@@ -315,7 +317,9 @@ export async function announcePage(
       words = list;
     }
     const folder =
-      template && room ? folderFor(room, template.studio.url) : `https://${host}${order.folder ?? '/news/'}`;
+      template && room && !order.under
+        ? folderFor(room, template.studio.url)
+        : `https://${host}${order.folder ?? order.under ?? '/news/'}`;
     const slug = slugOf(words.slug) || slugOf(words.title) || 'announcement';
     let url = new URL(slug, folder).href;
     for (let n = 2; pageAt(url); n++) url = new URL(`${slug}-${n}`, folder).href;

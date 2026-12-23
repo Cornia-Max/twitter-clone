@@ -68,6 +68,13 @@ function ownName(name: string, id: string): string {
   return `${first} ${rng(`middle:${id}`).pick([...'ABCDEFGHJKLMNPRSTVW'])}. ${rest.at(-1)}`;
 }
 
+/** There are fewer photos than people: whoever is met now does not look like somebody met before, as long as it goes. */
+function ownFace(id: string, picture: Sketch['picture']): string {
+  const taken = new Set(Object.values(actors.get().byId).map(({ avatarUrl }) => avatarUrl));
+  const faces = Array.from({ length: 24 }, (_, n) => personaAvatar(n ? `${id}:${n}` : id, picture));
+  return faces.find((face) => !taken.has(face)) ?? faces[0];
+}
+
 /** Puts an invented person into the world, with a LinkedIn profile. */
 export function introduce(
   sketch: Sketch,
@@ -97,7 +104,7 @@ export function introduce(
     real: false,
     simulatable: true,
     handles: { email: email ?? mailFor(name, id), linkedin: slugOf(name, id) },
-    avatarUrl: personaAvatar(id, sketch.picture),
+    avatarUrl: ownFace(id, sketch.picture),
     headline,
     occupation: headline,
     bio: sketch.about && line(sketch.about, 500),

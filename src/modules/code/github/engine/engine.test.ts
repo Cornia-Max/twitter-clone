@@ -1,14 +1,17 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bus } from '@/kernel/bus';
 import { provide } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { accountsState, createAccount } from '@/world/accounts';
+import { masked } from '@/world/key-shapes';
 import { testShell } from '@/modules/runtime/shell/harness';
 import { gitStore, textOf } from '../../git/store';
 import { blame, historyOf, lastTouched } from '../../git/history';
 import { asPerson, me } from './account';
 import { branchTip, commitFiles, contributions, createBranch } from './commits';
 import { comparePull, mergeable, mergePull, openPull, proposeChange, revertPull } from './pulls';
-import { createRepo, deleteRepo, renameRepo } from './repos';
+import { heldAt, letThrough, setProtection, shielding } from './protection';
+import { createRepo, deleteRepo, renameRepo, setVisibility } from './repos';
 import { githubService } from './service';
 import { github, threads } from './state';
 import { openThread } from './threads';
@@ -107,6 +110,61 @@ describe('the website and the git command line share one repository', () => {
     });
     expect(late).toMatchObject({ ok: false });
     expect(await readFile(repo, '/a')).toBe('1\n');
+  });
+});
+
+describe('secrets in what is pushed', () => {
+  // Put together here, so that no scanner takes this file for a leak.
+  const key = (): string =>
+    ['hf', Array.from({ length: 34 }, (_, i) => 'QwErTyUiOpAsDfGh'[(i * 7 + n) % 16]).join('')].join('_');
+  const heard: string[] = [];
+  beforeAll(() => void bus.on('github.secret', ({ secret }) => void heard.push(secret)));
+
+  it('refuses the push, lets it through after an excuse, and opens an alert', async () => {
+    const repo = await make();
+    const secret = key();
+    const { $ } = testShell({ volume: `leak-${n}` });
+    await $('git config --global user.name Ada; git config --global user.email ada@example.com');
+    await $(`git clone -q https://github.com/ada/${repo.name}.git w`);
+    await $(`cd w && printf 'import os\nTOKEN = "${secret}"\n' > a.py && git add . && git commit -qm Train`);
+    const push = `git push https://${createToken({ owner: 'ada', note: 'x', scopes: ['repo'] })}@github.com/ada/${repo.name}.git main`;
+    const refused = await $(push);
+    expect(refused.err).toContain('GH013: Repository rule violations found for refs/heads/main.');
+    expect(refused.err).toContain('path: a.py:2');
+    expect(refused.err).toContain('(push declined due to repository rule violations)');
+    expect(refused.err).not.toContain(secret);
+    expect(await vfs.exists(repo.volume, '/a.py')).toBe(false);
+    const id = /unblock-secret\/(\S+)/.exec(refused.err)![1];
+    expect(heldAt(repo, id)?.shown).toBe(masked(secret));
+    letThrough(repo, id, 'later');
+    expect((await $(push)).err).toContain('main -> main');
+    await vi.waitFor(() => expect(heard).toContain(secret));
+    const [alert] = shielding.get().alerts[repo.volume];
+    expect(alert).toMatchObject({ num: 1, state: 'open', bypass: 'later', path: 'a.py', line: 2 });
+    expect(JSON.stringify(shielding.get())).not.toContain(secret);
+  });
+
+  it('asks on the website as well, and leaves private repositories alone until they go public', async () => {
+    const open = await make();
+    const files = (secret: string): { path: string; data: string }[] => [
+      { path: '.env', data: `K=${secret}\n` }
+    ];
+    const refused = await commitFiles(open.key, { branch: 'main', message: 'a', files: files(key()) });
+    expect(refused).toMatchObject({ ok: false, held: [{ path: '.env', line: 1 }] });
+    setProtection(open, { push: false });
+    expect(await commitFiles(open.key, { branch: 'main', message: 'a', files: files(key()) })).toMatchObject({
+      ok: true
+    });
+    const closed = await make({ private: true });
+    const secret = key();
+    expect(
+      await commitFiles(closed.key, { branch: 'main', message: 'a', files: files(secret) })
+    ).toMatchObject({ ok: true });
+    await commitFiles(closed.key, { branch: 'main', message: 'b', files: [{ path: '.env', data: null }] });
+    expect(heard).not.toContain(secret);
+    setVisibility(closed.key, false);
+    await vi.waitFor(() => expect(shielding.get().alerts[closed.volume]).toHaveLength(1));
+    expect(heard).toContain(secret);
   });
 });
 
@@ -265,6 +323,7 @@ describe('repositories', () => {
   it('revokes its own token when it is committed in public', async () => {
     const repo = await make();
     const token = createToken({ owner: 'ada', note: 'oops', scopes: ['repo'] });
+    setProtection(repo, { push: false });
     await commitFiles(repo.key, {
       branch: 'main',
       message: 'x',

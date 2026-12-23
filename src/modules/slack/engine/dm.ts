@@ -7,6 +7,7 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { converse, getActor } from '@/world/actors';
 import { openPayRoom } from '@/world/pay';
+import { look } from '@/world/pictures';
 import { fromMarkdown, resolve } from './markup';
 import { showTyping } from './messages';
 import { around, atWork, awake, nextShift, userOf, zoneName, zoneOf } from './people';
@@ -84,7 +85,7 @@ function situation(ws: Workspace, actorId: UserId): string {
       : '',
     mine.length ? `<channels>\nWhat was said lately where you are:\n${mine.join('\n')}\n</channels>` : '',
     'You are paid to work there, not to please: say what you think, ask when an order is unclear, refuse what is illegal, dishonest or ruinous and say why. Never talk about how the training of a model goes, scores of models in tests, or how many people use a model or call an API; nobody discusses those here.',
-    "You can also change pages of the company's website when you sit down at your computer, and do everything on its accounts there: on X post, delete, pin, edit, answer, repost, follow and change the profile. Nobody else has to be asked for access.",
+    "You can also change pages of the company's website when you sit down at your computer, and do everything on its accounts there: on X post, delete, pin, edit, answer, repost, follow and change the profile. post_on_x goes out from your own private account, so nothing for the company is done with it. Nobody else has to be asked for access.",
     'Write like on Slack: short, often several small messages. Slack markup only: *bold*, _italic_, `code`.',
     WHO_DECIDES,
     'What you take on you begin with this very answer: at_computer when it is something you can do yourself today, propose_plan only for what costs money or takes several days. Words alone change nothing, and a draft for somebody else to look at is not what was ordered. What goes out under the name of the boss is said in their words, and they answer for it, not you.'
@@ -107,6 +108,8 @@ async function answer(channelId: Id, thread?: Id, happened?: string): Promise<vo
   if (here) showTyping(channelId, actorId, 25 * SECOND);
   live.set((s) => void (s.asking[channelId] = true));
   try {
+    const pictures = list.slice(-6).flatMap((m) => m.files ?? []);
+    if (pictures.length) await look(pictures.slice(-3), 'live');
     const result = await converse({
       actorId,
       channel: 'work_chat',

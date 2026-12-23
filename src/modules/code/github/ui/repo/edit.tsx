@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { clock } from '@/kernel/clock';
 import { bytes } from '@/ui/format';
 import { pickFiles } from '@/ui/file-picker';
@@ -9,13 +9,12 @@ import { loadFile, loadTree } from '../../data/source';
 import { commitFiles } from '../../engine/commits';
 import { commitReal } from '../../engine/real';
 import { isBinary, textOf } from '../../../git/store';
-import { findSecrets } from '../../engine/secrets';
 import { me } from '../../engine/account';
 import { diffTexts } from '../../../git/diff';
 import { cleanPath } from '../../../git/write';
 import { usePage } from '../context';
 import { Icon } from '../icon';
-import { Blank, Button, Dropdown, Flash, IconButton, inputClass, Loading, Segments } from '../kit';
+import { Blank, Button, Dropdown, IconButton, inputClass, Loading, Segments } from '../kit';
 import { NotFound } from '../not-found';
 import { useAsync } from '../use';
 import { BranchMenu } from './branch-menu';
@@ -25,7 +24,7 @@ import { DiffView } from './diff';
 import { RepoMarkdown } from './readme';
 import { useGitRef } from './ref';
 import type { FileInput } from '../../../git/write';
-import type { CommitChoice } from './commit-dialog';
+import type { CommitChoice, Refused } from './commit-dialog';
 import type { Refs } from './ref';
 
 const CodeEditor = lazy(() => import('@/ui/code-editor').then((m) => ({ default: m.CodeEditor })));
@@ -34,21 +33,22 @@ const CodeEditor = lazy(() => import('@/ui/code-editor').then((m) => ({ default:
 function useCommit(
   branch: string,
   expected: string | null
-): (files: FileInput[], choice: CommitChoice, to: string) => Promise<string | null> {
+): (files: FileInput[], choice: CommitChoice, to: string) => Promise<Refused | null> {
   const { repo, base, reload } = useRepo();
   const { navigate } = usePage();
   return async (files, { message, newBranch }, to) => {
     if (!repo.own) {
       const made = files.map(({ path, data }) => ({
         path,
-        text: data === null ? null : typeof data === 'string' ? data : isBinary(data) ? undefined : textOf(data)
+        text:
+          data === null ? null : typeof data === 'string' ? data : isBinary(data) ? undefined : textOf(data)
       }));
-      if (made.some(({ text }) => text === undefined)) return 'Only text files can be added here.';
+      if (made.some(({ text }) => text === undefined)) return { error: 'Only text files can be added here.' };
       const done = await commitReal(repo.fullName, {
         files: made as { path: string; text: string | null }[],
         message
       });
-      if (!done.ok) return done.error;
+      if (!done.ok) return done;
       reload();
       navigate(to, { replace: true });
       return null;
@@ -60,7 +60,7 @@ function useCommit(
       message,
       expected
     });
-    if (!done.ok) return done.error;
+    if (!done.ok) return done;
     reload();
     navigate(
       newBranch ? `${base}/compare/${encodeURIComponent(branch)}...${encodeURIComponent(newBranch)}` : to,
@@ -156,12 +156,10 @@ function Editor({
   );
   const [view, setView] = useState<'edit' | 'preview'>('edit');
   const [open, setOpen] = useState(false);
-  const [allowed, setAllowed] = useState(false);
   const commit = useCommit(target.ref, target.tip);
   const path = cleanPath([folder, name].filter(Boolean).join('/'));
   const changed = !before || text !== before.text || path !== before.path;
   const markdown = /\.(md|markdown|mdx)$/i.test(name);
-  const secrets = useMemo(() => (repo.private ? [] : findSecrets(text)), [text, repo.private]);
   const files: FileInput[] = [
     ...(before && before.path !== path ? [{ path: before.path, data: null }] : []),
     { path, data: text }
@@ -243,24 +241,6 @@ function Editor({
           Commit changes…
         </Button>
       </div>
-      {secrets.length > 0 && !allowed && (
-        <Flash
-          tone='warning'
-          icon='shield-lock'
-          className='mt-3'
-          action={
-            <Button size='sm' onClick={() => setAllowed(true)}>
-              I understand
-            </Button>
-          }
-        >
-          <b className='font-semibold'>
-            Secret scanning found {secrets.map(({ issuer }) => issuer).join(', ')} in this file.
-          </b>{' '}
-          The repository is public: anybody who sees a key can use it, and it stays in the history after it is
-          removed.
-        </Flash>
-      )}
       <div className='mt-4 flex min-h-96 flex-1 flex-col overflow-hidden rounded-md border border-(--c-line)'>
         <div className='flex h-11 shrink-0 items-center gap-2 border-b border-(--c-line) bg-(--c-muted) px-2'>
           <Segments

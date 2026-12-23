@@ -740,7 +740,25 @@ export async function onCourt(file: LegalCase, event: 'opened' | 'moved' | 'clos
     const result = file.outcome?.result;
     const playerWon = result === 'won' || (result === 'dismissed' && !claimantIsPlayer);
     const claimantWon = claimantIsPlayer ? playerWon : !playerWon && result !== 'settled';
-    if (claimantWon) {
+    // Whoever pays or promises something to end the case does not get the content back with it.
+    const uploaderIsSued = file.playerIs === (claimantIsPlayer ? 'plaintiff' : 'defendant');
+    const gaveIn =
+      result === 'settled' &&
+      uploaderIsSued &&
+      (!!file.outcome?.amountCents || !!file.outcome?.orders.length);
+    if (gaveIn) {
+      move(
+        item.id,
+        { stage: 'closed' },
+        { at, by: 'court', title: 'Settled', text: 'The content stays disabled.' }
+      );
+      write(
+        item,
+        'The content stays disabled',
+        `The parties have settled ${file.title}. The notice was not withdrawn, so ${item.material.url} stays disabled.`,
+        at
+      );
+    } else if (claimantWon) {
       move(
         item.id,
         { stage: 'closed' },

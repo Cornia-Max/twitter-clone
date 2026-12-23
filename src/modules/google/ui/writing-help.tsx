@@ -4,7 +4,7 @@ import { AnswerChips, HelperPanel, Mark } from '@/ui/helper';
 import { helper } from '@/world/helper';
 import { requests } from '@/world/papers/requests';
 import { draftFor } from '../engine/autofill';
-import { attachPapers } from '../engine/helper';
+import { attachedPapers, papersDue, setPapers } from '../engine/helper';
 import { createDraft, getMail, saveDraft } from '../engine/compose';
 import { cleanHtml, htmlToText, textToHtml } from '../engine/quote';
 import { HOVER, LINE, snack } from './shared';
@@ -27,9 +27,8 @@ const written = (text: string, html = ''): string => {
   return cleanHtml(`${textToHtml(text)}${signature && `<div><br></div>${signature}`}`);
 };
 
-const attachAll = async (draftId: Id, papers: string[]): Promise<void> => {
-  if (!papers.length) return;
-  const { problem } = await attachPapers(draftId, papers);
+const attachOnly = async (draftId: Id, papers: string[]): Promise<void> => {
+  const problem = await setPapers(draftId, papers);
   if (problem) snack(problem);
 };
 
@@ -50,6 +49,7 @@ export function WritingHelp({
 }): React.JSX.Element | null {
   const on = helper.use((s) => s.on);
   const [open, setOpen] = useState(() => wanted === draft.id);
+  const due = papersDue.use((s) => s.byDraft[draft.id]);
   useEffect(() => {
     if (wanted === draft.id) wanted = undefined;
   }, [draft.id]);
@@ -84,9 +84,10 @@ export function WritingHelp({
         tone={BLUE}
         focus
         text={parts(draft.html ?? '').text}
+        papers={due ?? attachedPapers(draft)}
         write={(text, papers) => {
           replace((html) => written(text, html));
-          void attachAll(draft.id, papers);
+          void attachOnly(draft.id, papers);
         }}
         onClose={() => setOpen(false)}
       />
@@ -126,7 +127,7 @@ export function ReplyChips({
       write={(text, papers) => {
         const id = reply(text);
         if (!id) return;
-        void attachAll(id, papers);
+        void attachOnly(id, papers);
         open(id);
       }}
       onWish={() => {

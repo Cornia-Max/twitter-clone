@@ -1,238 +1,58 @@
 import { clock } from '@/kernel/clock';
 import { basename, dirname } from '@/kernel/vfs';
-import { Fatal, options } from '../host/proc';
-import { strftime } from '../lang/printf';
+import { options } from '../host/proc';
 import { globToRegex } from '../lang/glob';
-import { editScript, splitLines, unified } from '../programs/diff';
-import { pager } from '../programs/less';
-import { isBinaryContent } from '../programs/util';
-import { mergeText } from './merge';
+import { editScript, splitLines } from '../programs/diff';
 import { bytesOf, hashObject, parseTree, textOf } from './objects';
 import { fetchHubPull, isHub } from './huggingface';
+import { combined } from './combined';
+import {
+  blockedText,
+  committer,
+  compare,
+  date,
+  editMessage,
+  fail,
+  given,
+  globalConfig,
+  globalPath,
+  identity,
+  indexTree,
+  inRepo,
+  letterLine,
+  letterOf,
+  madeBy,
+  matcher,
+  moment,
+  modeLines,
+  page,
+  paint,
+  patch,
+  plural,
+  readName,
+  setting,
+  short,
+  shown,
+  sides,
+  signature,
+  statistics,
+  statText,
+  subject,
+  threeWay,
+  withConflicts,
+  withMoves,
+  withoutNotes,
+  ZERO
+} from './common';
+import { drawGraph, inGraphOrder } from './graph';
+import { afterCommit, cherryPick, rebase, revert } from './sequence';
+import { foldUntracked, rebasing, status, statusNotes, tracking, trackingText } from './status';
+import { ABSENT, MORE } from './more';
 import { fetchRemote, listRemote, parseUrl, pushRemote } from './remote';
 import { parseConfig, printConfig, Repo } from './repo';
 import type { Proc, Program } from '../host/proc';
-import type { Commit, IndexEntry, Person, TreeEntry } from './objects';
-import type { Status } from './repo';
-
-type Command = (p: Proc, args: string[], repo: Repo) => Promise<number | void>;
-const fail = (message: string, status = 128): never => {
-  throw new Fatal(message, status, false);
-};
-const short = (sha: string): string => sha.slice(0, 7);
-const paint = (p: Proc, code: string, text: string): string =>
-  p.isTty ? `\x1b[${code}m${text}\x1b[m` : text;
-const subject = (message: string): string => message.split('\n')[0];
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/* ------------------------------------------------------ settings --------------------------------------------------- */
-
-const globalPath = (p: Proc): string => `${p.env.HOME || p.host.home}/.gitconfig`;
-/** Settings of this one command: git -c name=value */
-const given = (p: Proc): Record<string, string> =>
-  JSON.parse(p.env.GIT_CONFIG_PARAMETERS || '{}') as Record<string, string>;
-const globalConfig = async (p: Proc): Promise<ReturnType<typeof parseConfig>> =>
-  parseConfig(await p.fs.readText(globalPath(p)).catch(() => ''));
-async function setting(p: Proc, repo: Repo | null, name: string): Promise<string | undefined> {
-  const at = name.lastIndexOf('.');
-  const first = name.indexOf('.');
-  const section =
-    first === at
-      ? name.slice(0, at).toLowerCase()
-      : `${name.slice(0, first).toLowerCase()}${name.slice(first, at)}`;
-  const key = name.slice(at + 1).toLowerCase();
-  const mine = given(p)[`${section}.${key}`];
-  if (mine !== undefined) return mine;
-  return (await repo?.config())?.[section]?.[key] ?? (await globalConfig(p))[section]?.[key];
-}
-async function identity(p: Proc, repo: Repo, role: 'AUTHOR' | 'COMMITTER'): Promise<Person> {
-  const name = p.env[`GIT_${role}_NAME`] ?? (await setting(p, repo, 'user.name'));
-  const email = p.env[`GIT_${role}_EMAIL`] ?? (await setting(p, repo, 'user.email'));
-  if (!name || !email)
-    fail(
-      `${role === 'AUTHOR' ? 'Author' : 'Committer'} identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email "you@example.com"\n  git config --global user.name "Your Name"\n\nto set your account's default identity.\nOmit --global to set the identity only in this repository.\n\nfatal: unable to auto-detect email address (got '${p.host.user}@${p.host.name}.(none)')`
-    );
-  return {
-    name: name as string,
-    email: email as string,
-    at: Math.floor(clock.now() / 1000),
-    zone: strftime('%z', new Date(clock.now()), p.host.zone)
-  };
-}
-const signature = (who: Person): string => `${who.name} <${who.email}> ${who.at} ${who.zone}`;
-/** For the reflog, which must not stop anything when there is no identity. */
-const committer = (p: Proc, repo: Repo): Promise<string> =>
-  identity(p, repo, 'COMMITTER').then(
-    signature,
-    () => `${p.host.user} <${p.host.user}@${p.host.name}> ${Math.floor(clock.now() / 1000)} +0000`
-  );
-
-const date = (p: Proc, who: Person, format = 'default'): string => {
-  const at = new Date(who.at * 1000);
-  const ago = Math.max(0, clock.now() / 1000 - who.at);
-  if (format === 'relative') {
-    for (const [unit, size] of [
-      ['year', 31_536_000],
-      ['month', 2_592_000],
-      ['week', 604_800],
-      ['day', 86_400],
-      ['hour', 3600],
-      ['minute', 60]
-    ] as const)
-      if (ago >= size * (unit === 'minute' ? 1.5 : 1)) return `${plural(Math.floor(ago / size), unit)} ago`;
-    return `${plural(Math.floor(ago), 'second')} ago`;
-  }
-  const zone = /^[+-]0000$/.test(who.zone) ? { offsetMinutes: 0, name: 'UTC' } : p.host.zone;
-  if (format === 'iso') return strftime('%Y-%m-%d %H:%M:%S %z', at, zone);
-  if (format === 'short') return strftime('%Y-%m-%d', at, zone);
-  if (format === 'unix') return String(who.at);
-  return strftime('%a %b %-d %H:%M:%S %Y ', at, zone) + strftime('%z', at, zone);
-};
-
-/* -------------------------------------------------------- paths ---------------------------------------------------- */
-
-/** Path below the top of the repo, as the index names it. */
-function inRepo(p: Proc, repo: Repo, name: string): string {
-  const full = p.path(name).replace(/\/$/, '') || '/';
-  const root = repo.root === '/' ? '' : repo.root;
-  if (full === repo.root) return '';
-  if (!full.startsWith(`${root}/`)) fail(`fatal: ${name}: '${name}' is outside repository at '${repo.root}'`);
-  return full.slice(root.length + 1);
-}
-function matcher(p: Proc, repo: Repo, specs: string[]): (path: string) => boolean {
-  if (!specs.length) return () => true;
-  const tests = specs.map((spec) => {
-    const path = inRepo(p, repo, spec);
-    const glob = /[*?[]/.test(path) ? globToRegex(path) : null;
-    return (file: string): boolean =>
-      !path || file === path || file.startsWith(`${path}/`) || !!glob?.test(file);
-  });
-  return (file) => tests.some((t) => t(file));
-}
-/** Path as seen from the current directory. */
-function shown(p: Proc, repo: Repo, path: string): string {
-  const here =
-    p.cwd === repo.root || !p.cwd.startsWith(repo.root)
-      ? []
-      : p.cwd.slice(repo.root === '/' ? 1 : repo.root.length + 1).split('/');
-  const parts = path.split('/');
-  while (here.length && parts.length > 1 && here[0] === parts[0]) {
-    here.shift();
-    parts.shift();
-  }
-  return '../'.repeat(here.length) + parts.join('/');
-}
-const readName = async (p: Proc, repo: Repo, name: string): Promise<string> =>
-  (await repo.resolve(name)) ??
-  fail(
-    `fatal: ambiguous argument '${name}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'`
-  );
-
-/* ------------------------------------------------------- output ---------------------------------------------------- */
-
-/** Long output goes through the pager on a terminal, like git does. */
-async function page(p: Proc, text: string): Promise<void> {
-  if (p.isTty && p.tty && text.split('\n').length > p.tty.rows)
-    await pager(p, [{ name: '', text }], { quitIfShort: true });
-  else p.out(text);
-}
-
-interface Change {
-  path: string;
-  old: TreeEntry | null;
-  now: TreeEntry | null;
-  /** Content when it is not in the object store (work tree). */
-  data?: Uint8Array;
-}
-function compare(before: Map<string, TreeEntry>, after: Map<string, TreeEntry>): Change[] {
-  const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
-  return paths
-    .map((path) => ({ path, old: before.get(path) ?? null, now: after.get(path) ?? null }))
-    .filter((c) => c.old?.sha !== c.now?.sha || c.old?.mode !== c.now?.mode);
-}
-async function sides(repo: Repo, change: Change): Promise<[Uint8Array, Uint8Array]> {
-  const load = async (entry: TreeEntry | null): Promise<Uint8Array> =>
-    entry ? (await repo.objects.read(entry.sha)).data : new Uint8Array();
-  return [await load(change.old), change.data ?? (await load(change.now))];
-}
-async function patch(p: Proc, repo: Repo, changes: Change[], context = 3): Promise<string> {
-  let out = '';
-  const bold = (text: string): string => `${paint(p, '1', text)}\n`;
-  for (const change of changes) {
-    const { path, old, now } = change;
-    const [a, b] = await sides(repo, change);
-    out += bold(`diff --git a/${path} b/${path}`);
-    if (!old) out += bold(`new file mode ${now?.mode}`);
-    else if (!now) out += bold(`deleted file mode ${old.mode}`);
-    else if (old.mode !== now.mode) out += bold(`old mode ${old.mode}`) + bold(`new mode ${now.mode}`);
-    if (old?.sha === now?.sha) continue;
-    out += bold(
-      `index ${short(old?.sha ?? '0000000')}..${short(now?.sha ?? '0000000')}${old && now && old.mode === now.mode ? ` ${now.mode}` : ''}`
-    );
-    if (isBinaryContent(a) || isBinaryContent(b))
-      out += `Binary files ${old ? `a/${path}` : '/dev/null'} and ${now ? `b/${path}` : '/dev/null'} differ\n`;
-    else if (a.length || b.length)
-      out +=
-        bold(`--- ${old ? `a/${path}` : '/dev/null'}`) +
-        bold(`+++ ${now ? `b/${path}` : '/dev/null'}`) +
-        unified(textOf(a), textOf(b), context, p.isTty);
-  }
-  return out;
-}
-async function statistics(
-  repo: Repo,
-  changes: Change[]
-): Promise<{ path: string; plus: number; minus: number; binary: boolean; change: Change }[]> {
-  return Promise.all(
-    changes.map(async (change) => {
-      const [a, b] = await sides(repo, change);
-      if (isBinaryContent(a) || isBinaryContent(b))
-        return { path: change.path, plus: 0, minus: 0, binary: true, change };
-      const edits = editScript(splitLines(textOf(a)), splitLines(textOf(b)));
-      return {
-        path: change.path,
-        plus: edits.filter((e) => e.op === '+').length,
-        minus: edits.filter((e) => e.op === '-').length,
-        binary: false,
-        change
-      };
-    })
-  );
-}
-async function statText(
-  p: Proc,
-  repo: Repo,
-  changes: Change[],
-  only: 'all' | 'summary' = 'all'
-): Promise<string> {
-  const rows = await statistics(repo, changes);
-  if (!rows.length) return '';
-  const widest = Math.max(...rows.map((r) => r.plus + r.minus));
-  const digits = Math.max(...rows.map((r) => (r.binary ? 3 : String(r.plus + r.minus).length)));
-  const limit = Math.max(12, Math.min(80, p.cols) - digits - 14);
-  const longest = Math.min(limit, Math.max(...rows.map((r) => r.path.length)));
-  const room = Math.max(6, Math.min(80, p.cols) - longest - digits - 6);
-  const scale = widest > room ? room / widest : 1;
-  const lines = rows.map((r) => {
-    const name = r.path.length > longest ? `...${r.path.slice(-(longest - 3))}` : r.path.padEnd(longest);
-    if (r.binary) return ` ${name} | Bin`;
-    const bar = (n: number): number => (n ? Math.max(1, Math.round(n * scale)) : 0);
-    return ` ${name} | ${String(r.plus + r.minus).padStart(digits)} ${paint(p, '32', '+'.repeat(bar(r.plus)))}${paint(p, '31', '-'.repeat(bar(r.minus)))}`;
-  });
-  const [plus, minus] = [rows.reduce((n, r) => n + r.plus, 0), rows.reduce((n, r) => n + r.minus, 0)];
-  const total = ` ${rows.length} file${rows.length === 1 ? '' : 's'} changed${plus || !minus ? `, ${plus} insertion${plus === 1 ? '' : 's'}(+)` : ''}${minus || !plus ? `, ${minus} deletion${minus === 1 ? '' : 's'}(-)` : ''}`;
-  return `${only === 'all' ? `${lines.join('\n')}\n` : ''}${total}\n`;
-}
-const modeLines = (changes: Change[]): string =>
-  changes
-    .map((c) =>
-      !c.old
-        ? ` create mode ${c.now?.mode} ${c.path}\n`
-        : !c.now
-          ? ` delete mode ${c.old.mode} ${c.path}\n`
-          : ''
-    )
-    .join('');
+import type { Commit, IndexEntry, TreeEntry } from './objects';
+import type { Change, Command } from './common';
 
 async function decorations(repo: Repo): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
@@ -257,7 +77,7 @@ const decorate = (p: Proc, names: string[] | undefined): string => {
         );
   return `${paint(p, '33', ' (')}${names.map(color).join(paint(p, '33', ', '))}${paint(p, '33', ')')}`;
 };
-function pretty(p: Proc, commit: Commit, format: string, names?: string[]): string {
+function pretty(p: Proc, commit: Commit, format: string, names?: string[], dates?: string): string {
   const [first, ...rest] = commit.message.trimEnd().split('\n');
   const values: Record<string, string> = {
     H: commit.sha,
@@ -268,21 +88,23 @@ function pretty(p: Proc, commit: Commit, format: string, names?: string[]): stri
     p: commit.parents.map(short).join(' '),
     an: commit.author.name,
     ae: commit.author.email,
-    ad: date(p, commit.author),
+    ad: date(p, commit.author, dates),
     ar: date(p, commit.author, 'relative'),
     at: String(commit.author.at),
     ai: date(p, commit.author, 'iso'),
+    aI: date(p, commit.author, 'strict'),
+    cI: date(p, commit.committer, 'strict'),
     as: date(p, commit.author, 'short'),
     cn: commit.committer.name,
     ce: commit.committer.email,
-    cd: date(p, commit.committer),
+    cd: date(p, commit.committer, dates),
     cr: date(p, commit.committer, 'relative'),
     ct: String(commit.committer.at),
     ci: date(p, commit.committer, 'iso'),
     cs: date(p, commit.committer, 'short'),
     s: first,
-    b: rest.join('\n').trimStart(),
-    B: commit.message.trimEnd(),
+    b: rest.join('\n').trim() && `${rest.join('\n').trim()}\n`,
+    B: `${commit.message.trimEnd()}\n`,
     n: '\n',
     '%': '%',
     d: decorate(p, names),
@@ -299,7 +121,7 @@ function pretty(p: Proc, commit: Commit, format: string, names?: string[]): stri
     bold: '1'
   };
   return format.replace(
-    /%C\((?:auto|([^)]*))\)|%C(red|green|yellow|blue|reset)|%([ac][neadrtis]|[HhTtPpsbBnDd%])/g,
+    /%C\((?:auto|([^)]*))\)|%C(red|green|yellow|blue|reset)|%([ac][neadrtiIs]|[HhTtPpsbBnDd%])/g,
     (_, a?: string, b?: string, v?: string) =>
       v
         ? values[v]
@@ -396,6 +218,8 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
     await repo.configure((c) => void (c[`branch.${branch}`] = { remote, merge: `refs/heads/${branch}` }));
     await repo.log(`refs/heads/${branch}`, null, to, `clone: from ${clean}`, await committer(p, repo));
     await p.race(repo.switchTo(to, true));
+    if (opts.r && (await p.fs.exists(`${root}/.gitmodules`)))
+      await p.exec(['git', '-C', root, 'submodule', 'update', '--init', '--recursive']);
   } catch (error) {
     if (!existed) await p.fs.rm(root).catch(() => undefined);
     throw error;
@@ -448,7 +272,7 @@ const add: Command = async (p, args, repo) => {
   const conflicted = new Set(index.filter((e) => e.stage).map((e) => e.path));
   for (const [path, stat] of chosen) {
     const old = current.get(path);
-    if (old && old.size === stat.stored && old.mtime === stat.mtime) continue;
+    if (old && repo.untouched(old, stat)) continue;
     const next = await repo.entryFor(path, stat);
     if (stat.size > 100 * 2 ** 20)
       p.err(
@@ -468,164 +292,21 @@ const add: Command = async (p, args, repo) => {
     await repo.setIndex([...current.values(), ...index.filter((e) => e.stage && conflicted.has(e.path))]);
 };
 
-async function tracking(
-  repo: Repo,
-  branch: string | null
-): Promise<{ name: string; ref: string; sha: string | null; ahead: number; behind: number } | null> {
-  const config = branch ? (await repo.config())[`branch.${branch}`] : undefined;
-  if (!config?.remote || !config.merge) return null;
-  const name = `${config.remote}/${config.merge.replace('refs/heads/', '')}`;
-  const ref = `refs/remotes/${name}`;
-  const [sha, mine] = [await repo.ref(ref), await repo.ref(`refs/heads/${branch}`)];
-  if (!sha || !mine) return { name, ref, sha, ahead: 0, behind: 0 };
-  const [ours, theirs] = [await repo.ancestors(mine), await repo.ancestors(sha)];
-  return {
-    name,
-    ref,
-    sha,
-    ahead: [...ours].filter((s) => !theirs.has(s)).length,
-    behind: [...theirs].filter((s) => !ours.has(s)).length
-  };
-}
-async function trackingText(repo: Repo, branch: string | null): Promise<string> {
-  const up = await tracking(repo, branch);
-  if (!up) return '';
-  if (!up.sha)
-    return `Your branch is based on '${up.name}', but the upstream is gone.\n  (use "git branch --unset-upstream" to fixup)\n\n`;
-  if (up.ahead && up.behind)
-    return `Your branch and '${up.name}' have diverged,\nand have ${up.ahead} and ${up.behind} different commits each, respectively.\n  (use "git pull" if you want to integrate the remote branch with yours)\n\n`;
-  if (up.ahead)
-    return `Your branch is ahead of '${up.name}' by ${plural(up.ahead, 'commit')}.\n  (use "git push" to publish your local commits)\n\n`;
-  if (up.behind)
-    return `Your branch is behind '${up.name}' by ${plural(up.behind, 'commit')}, and can be fast-forwarded.\n  (use "git pull" to update your local branch)\n\n`;
-  return `Your branch is up to date with '${up.name}'.\n\n`;
-}
-/** Untracked files with whole new directories as one entry. */
-async function foldUntracked(repo: Repo, state: Status): Promise<string[]> {
-  const tracked = (await repo.index()).map((e) => e.path);
-  const out = new Set<string>();
-  for (const path of state.untracked) {
-    const parts = path.split('/');
-    let name = path;
-    for (let i = 1; i < parts.length; i++) {
-      const dir = `${parts.slice(0, i).join('/')}/`;
-      if (!tracked.some((t) => t.startsWith(dir))) {
-        name = dir;
-        break;
-      }
-    }
-    out.add(name);
-  }
-  return [...out].sort();
-}
-const WORDS = { A: 'new file:   ', M: 'modified:   ', D: 'deleted:    ', U: 'both modified:   ' };
-
-const status: Command = async (p, args, repo) => {
-  const { opts, rest } = options(
-    p,
-    'sbu:v',
-    { short: 's', branch: 'b', 'porcelain?': 'porcelain', ignored: 'ignored', long: 'long' },
-    { args, status: 129 }
-  );
-  const state = await repo.status();
-  const match = matcher(p, repo, rest);
-  const { branch, sha } = await repo.head();
-  const untracked = (await foldUntracked(repo, state)).filter(match);
-  if (opts.s || opts.porcelain) {
-    if (opts.b) {
-      const up = await tracking(repo, branch);
-      p.line(
-        `## ${sha ? '' : 'No commits yet on '}${branch ?? 'HEAD (no branch)'}${up ? `...${up.name}${up.ahead || up.behind ? ` [${[up.ahead && `ahead ${up.ahead}`, up.behind && `behind ${up.behind}`].filter(Boolean).join(', ')}]` : ''}` : ''}`
-      );
-    }
-    const name = (path: string): string => (opts.porcelain ? path : shown(p, repo, path));
-    for (const path of [...new Set([...state.staged.keys(), ...state.unstaged.keys(), ...state.conflicts])]
-      .filter(match)
-      .sort())
-      p.line(
-        state.conflicts.includes(path)
-          ? `${paint(p, '31', 'UU')} ${name(path)}`
-          : `${paint(p, '32', state.staged.get(path) ?? ' ')}${paint(p, '31', state.unstaged.get(path) ?? ' ')} ${name(path)}`
-      );
-    for (const path of untracked) p.line(`${paint(p, '31', '??')} ${name(path)}`);
-    return;
-  }
-  let out = branch ? `On branch ${branch}\n` : `${paint(p, '31', 'HEAD detached at ')}${short(sha ?? '')}\n`;
-  if (!sha) out += '\nNo commits yet\n\n';
-  else out += await trackingText(repo, branch);
-  const merging = await repo.ref('MERGE_HEAD');
-  if (merging)
-    out += state.conflicts.length
-      ? 'You have unmerged paths.\n  (fix conflicts and run "git commit")\n  (use "git merge --abort" to abort the merge)\n\n'
-      : 'All conflicts fixed but you are still merging.\n  (use "git commit" to conclude merge)\n\n';
-  const list = (entries: [string, keyof typeof WORDS][], color: string): string =>
-    entries
-      .filter(([path]) => match(path))
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([path, letter]) => `\t${paint(p, color, `${WORDS[letter]}${shown(p, repo, path)}`)}\n`)
-      .join('');
-  const staged = list([...state.staged], '32');
-  const unstaged = list([...state.unstaged], '31');
-  const conflicts = list(
-    state.conflicts.map((c) => [c, 'U']),
-    '31'
-  );
-  if (staged)
-    out += `Changes to be committed:\n  (use "${sha ? 'git restore --staged <file>..." to unstage' : 'git rm --cached <file>..." to unstage'})\n${staged}\n`;
-  if (conflicts) out += `Unmerged paths:\n  (use "git add <file>..." to mark resolution)\n${conflicts}\n`;
-  if (unstaged)
-    out += `Changes not staged for commit:\n  (use "git add${[...state.unstaged.values()].includes('D') ? '/rm' : ''} <file>..." to update what will be committed)\n  (use "git restore <file>..." to discard changes in working directory)\n${unstaged}\n`;
-  if (untracked.length)
-    out += `Untracked files:\n  (use "git add <file>..." to include in what will be committed)\n${untracked.map((path) => `\t${paint(p, '31', shown(p, repo, path))}\n`).join('')}\n`;
-  if (!staged && !merging)
-    out += unstaged
-      ? 'no changes added to commit (use "git add" and/or "git commit -a")\n'
-      : untracked.length
-        ? 'nothing added to commit but untracked files present (use "git add" to track)\n'
-        : sha
-          ? 'nothing to commit, working tree clean\n'
-          : 'nothing to commit (create/copy files and use "git add" to track)\n';
-  p.out(out);
-};
-
-const indexTree = (index: IndexEntry[]): Map<string, TreeEntry> =>
-  new Map(index.filter((e) => !e.stage).map((e) => [e.path, { mode: e.mode, sha: e.sha }]));
-
-/** Lets the player write a message in their editor. */
-async function editMessage(p: Proc, repo: Repo, initial: string, notes: string): Promise<string> {
-  const file = `${repo.dir}/COMMIT_EDITMSG`;
-  const editor =
-    p.env.GIT_EDITOR || (await setting(p, repo, 'core.editor')) || p.env.VISUAL || p.env.EDITOR || 'nano';
-  if (!p.tty)
-    fail(
-      `error: Terminal is dumb, but EDITOR unset\nPlease supply the message using either -m or -F option.`,
-      1
-    );
-  await repo.put(
-    'COMMIT_EDITMSG',
-    `${initial}\n${notes
-      .split('\n')
-      .map((l) => (l ? `# ${l}` : '#'))
-      .join('\n')}\n`
-  );
-  const code = await p.exec([...editor.split(/\s+/), file]);
-  if (code)
-    fail(
-      `error: There was a problem with the editor '${editor}'.\nPlease supply the message using either -m or -F option.`,
-      1
-    );
-  return ((await repo.text('COMMIT_EDITMSG')) ?? '')
-    .split('\n')
-    .filter((l) => !l.startsWith('#'))
-    .join('\n')
-    .trim();
-}
-
 const commit: Command = async (p, args, repo) => {
   const { opts, all, rest } = options(
     p,
-    'am:F:qvsnS',
+    'am:F:C:c:qvsnSoit:',
     {
+      only: 'o',
+      include: 'i',
+      'reuse-message:': 'C',
+      'reedit-message:': 'c',
+      'fixup:': 'fixup',
+      'squash:': 'squash',
+      'reset-author': 'reset',
+      'allow-empty-message': 'blank',
+      'gpg-sign?': 'S',
+      'no-gpg-sign': 'S',
       'message:': 'm',
       all: 'a',
       amend: 'amend',
@@ -644,10 +325,13 @@ const commit: Command = async (p, args, repo) => {
   if (rest.length) await add(p, rest, repo);
   const index = await repo.index();
   const conflicts = [...new Set(index.filter((e) => e.stage).map((e) => e.path))];
-  if (conflicts.length)
-    fail(
-      `error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.`
+  if (conflicts.length) {
+    p.err(
+      `error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n`
     );
+    p.line(conflicts.map((path) => `U\t${path}`).join('\n'));
+    return 128;
+  }
   const head = await repo.head();
   const old = opts.amend
     ? head.sha
@@ -655,16 +339,35 @@ const commit: Command = async (p, args, repo) => {
       : fail('fatal: You have nothing to amend.')
     : null;
   const merging = await repo.ref('MERGE_HEAD');
+  const picked = await repo.ref('CHERRY_PICK_HEAD');
+  /** A commit made by somebody else that is being put here. */
+  const theirs = picked ?? (await repo.ref('REBASE_HEAD'));
   const parent = old ? (old.parents[0] ?? null) : head.sha;
   const before = await repo.tree(parent);
   const after = indexTree(index);
-  const changes = compare(before, after);
+  if (rest.length && !opts.i && !merging) {
+    // Named files go in alone. What else has been staged stays staged.
+    const match = matcher(p, repo, rest);
+    for (const path of new Set([...before.keys(), ...after.keys()])) {
+      const old = before.get(path);
+      if (match(path)) continue;
+      if (old) after.set(path, old);
+      else after.delete(path);
+    }
+  }
+  const changes = await withMoves(repo, compare(before, after));
   if (!changes.length && !opts.empty && !merging && !old) {
     await status(p, [], repo);
     return 1;
   }
   const by = await identity(p, repo, 'COMMITTER');
-  const author = old ? old.author : await identity(p, repo, 'AUTHOR');
+  const model =
+    typeof (opts.C ?? opts.c) === 'string'
+      ? await repo.objects.commit(await readName(p, repo, (opts.C ?? opts.c) as string))
+      : null;
+  const other = model ?? old ?? (theirs ? await repo.objects.commit(theirs) : null);
+  const author = { ...(other && !opts.reset ? other.author : await identity(p, repo, 'AUTHOR')) };
+  if (typeof opts.date === 'string') Object.assign(author, moment(p, opts.date));
   if (typeof opts.author === 'string') {
     const [, name, email] =
       /^(.*?)\s*<(.*)>$/.exec(opts.author) ??
@@ -672,20 +375,23 @@ const commit: Command = async (p, args, repo) => {
     Object.assign(author, { name, email });
   }
   let message = all.m?.join('\n\n') ?? (typeof opts.F === 'string' ? await p.textOf(opts.F) : undefined);
+  if (opts.C && model) message = model.message.trimEnd();
+  for (const verb of ['fixup', 'squash'])
+    if (typeof opts[verb] === 'string') {
+      const { message: text } = await repo.objects.commit(await readName(p, repo, opts[verb] as string));
+      message = `${verb}! ${subject(text)}${message ? `\n\n${message}` : ''}`;
+    }
   if (message === undefined) {
-    const start = old?.message.trimEnd() ?? (merging ? ((await repo.text('MERGE_MSG')) ?? '').trim() : '');
-    const summary = changes.map((c) => `\t${WORDS[!c.old ? 'A' : !c.now ? 'D' : 'M']}${c.path}`).join('\n');
+    const prepared = old ? null : await repo.text('MERGE_MSG');
+    const start = (model ?? old)?.message.trimEnd() ?? prepared?.trim() ?? '';
     message =
-      opts.keep || (merging && !p.tty)
-        ? start
-        : await editMessage(
-            p,
-            repo,
-            start,
-            `Please enter the commit message for your changes. Lines starting\nwith '#' will be ignored, and an empty message aborts the commit.\n\nOn branch ${head.branch ?? short(head.sha ?? '')}\nChanges to be committed:\n${summary}\n`
-          );
+      opts.keep || (prepared && !p.tty && !p.env.GIT_EDITOR)
+        ? opts.keep
+          ? start
+          : withoutNotes(start)
+        : await editMessage(p, repo, start, await statusNotes(p, repo, old?.author));
   }
-  if (!message.trim()) fail('Aborting commit due to empty commit message.', 1);
+  if (!message.trim() && !opts.blank) fail('Aborting commit due to empty commit message.', 1);
   if (opts.s) message = `${message.trimEnd()}\n\nSigned-off-by: ${by.name} <${by.email}>`;
   const tree = await repo.objects.writeTree(after);
   const parents = old ? old.parents : [head.sha, merging].filter((s): s is string => !!s);
@@ -695,10 +401,12 @@ const commit: Command = async (p, args, repo) => {
     `commit${old ? ' (amend)' : !head.sha ? ' (initial)' : merging ? ' (merge)' : ''}: ${subject(message)}`,
     signature(by)
   );
-  for (const name of ['MERGE_HEAD', 'MERGE_MSG', 'ORIG_HEAD', 'CHERRY_PICK_HEAD']) await repo.remove(name);
+  await repo.remove('MERGE_HEAD');
+  await repo.remove('REBASE_HEAD');
+  await afterCommit(repo);
   if (opts.q) return;
   p.out(
-    `[${head.branch ?? 'detached HEAD'}${parents.length ? '' : ' (root-commit)'} ${short(sha)}] ${subject(message)}\n${old ? ` Date: ${date(p, author)}\n` : ''}${merging ? '' : (await statText(p, repo, changes, 'summary')) + modeLines(changes)}`
+    `[${head.branch ?? 'detached HEAD'}${parents.length ? '' : ' (root-commit)'} ${short(sha)}] ${subject(message)}\n${madeBy(p, { author, committer: by }, !!(other ?? opts.date))}${merging ? '' : (await statText(p, repo, changes, 'summary')) + modeLines(changes)}`
   );
 };
 
@@ -707,13 +415,14 @@ const log: Command = async (p, args, repo) => {
   const count = args.map((a) => (/^-\d+$/.test(a) ? `-n${a.slice(1)}` : a));
   const { opts, rest } = options(
     p,
-    'n:p',
+    'n:pS:G:is',
     {
       oneline: 'oneline',
       'max-count:': 'n',
       graph: 'graph',
       all: 'all',
       stat: 'stat',
+      summary: 'summary',
       patch: 'p',
       'pretty:': 'format',
       'format:': 'format',
@@ -721,6 +430,13 @@ const log: Command = async (p, args, repo) => {
       'no-decorate': 'plain',
       'author:': 'author',
       'grep:': 'grep',
+      'committer:': 'committer',
+      'until:': 'until',
+      'before:': 'until',
+      'regexp-ignore-case': 'i',
+      'no-patch': 's',
+      numstat: 'numstat',
+      'color?': 'color',
       'since:': 'since',
       'after:': 'since',
       reverse: 'reverse',
@@ -730,7 +446,13 @@ const log: Command = async (p, args, repo) => {
       'name-status': 'letters',
       shortstat: 'shortstat',
       'no-merges': 'nomerges',
-      follow: 'follow'
+      follow: 'follow',
+      cc: 'cc',
+      merges: 'merges',
+      'first-parent': 'first',
+      'no-pager': 'nopager',
+      'topo-order': 'topo',
+      'date-order': 'topo'
     },
     { args: split < 0 ? count : count.slice(0, split), status: 129 }
   );
@@ -742,6 +464,8 @@ const log: Command = async (p, args, repo) => {
     for (const prefix of ['refs/heads/', 'refs/remotes/', 'refs/tags/'])
       for (const { name } of await repo.refs(prefix))
         starts.push((await repo.resolve(prefix + name)) as string);
+  if (opts.all)
+    for (const name of ['refs/stash', 'HEAD']) starts.push(...[(await repo.resolve(name)) ?? []].flat());
   for (const name of rest) {
     const range = /^(.*?)\.\.\.?(.*)$/.exec(name);
     const sha = range ? null : await repo.resolve(name);
@@ -759,65 +483,157 @@ const log: Command = async (p, args, repo) => {
   const match = matcher(p, repo, specs);
   const limit = opts.n === undefined ? Infinity : Number(opts.n);
   const since = typeof opts.since === 'string' ? sinceTime(opts.since) : 0;
+  const until = typeof opts.until === 'string' ? sinceTime(opts.until) : Infinity;
+  /** With --follow: the name the file has at this point of its past. */
+  let followed = opts.follow && specs.length === 1 ? inRepo(p, repo, specs[0]) : null;
+  const seen = new Map<string, Change[]>();
   const names =
     opts.plain || (!p.isTty && !opts.decorate) ? new Map<string, string[]>() : await decorations(repo);
-  const changesOf = async (c: Commit): Promise<Change[]> =>
-    c.parents.length > 1
-      ? []
-      : compare(await repo.tree(c.parents[0] ?? null), await repo.objects.flatten(c.tree)).filter((x) =>
-          match(x.path)
+  const changesOf = async (c: Commit): Promise<Change[]> => {
+    const known = seen.get(c.sha);
+    if (known || c.parents.length > 1) return known ?? [];
+    const all = compare(await repo.tree(c.parents[0] ?? null), await repo.objects.flatten(c.tree));
+    const changes = followed
+      ? (await withMoves(repo, all)).filter((x) => x.path === followed)
+      : await withMoves(
+          repo,
+          all.filter((x) => match(x.path))
         );
+    if (followed) {
+      followed = changes[0]?.from ?? followed;
+      seen.set(c.sha, changes);
+    }
+    return changes;
+  };
+  /** -S: the text comes or goes. -G: a changed line matches. */
+  const picks = async (c: Commit): Promise<boolean> => {
+    for (const change of await changesOf(c)) {
+      const [a, b] = (await sides(repo, change)).map((data) => textOf(data));
+      if (typeof opts.S === 'string') {
+        if (a.split(opts.S).length !== b.split(opts.S).length) return true;
+      } else {
+        const line = new RegExp(opts.G as string, opts.i ? 'i' : '');
+        if (editScript(splitLines(a), splitLines(b)).some((e) => e.op !== ' ' && line.test(e.text)))
+          return true;
+      }
+    }
+    return false;
+  };
   let commits: Commit[] = [];
-  for (const c of await repo.history(starts, Infinity, stops)) {
-    if (commits.length >= limit) break;
-    if (since && c.author.at < since) continue;
-    if (opts.nomerges && c.parents.length > 1) continue;
+  const reached = await repo.history(starts, Infinity, stops);
+  const trunk = opts.first ? new Set<string>() : null;
+  if (trunk) {
+    const parents = new Map(reached.map((c) => [c.sha, c.parents[0]]));
+    for (let sha: string | undefined = starts[0]; sha && parents.has(sha); sha = parents.get(sha))
+      trunk.add(sha);
+  }
+  for (const c of reached) {
+    // The picture is put in its own order first, and cut to length after that.
+    if (commits.length >= limit && !opts.graph) break;
+    p.job.check();
+    if (c.committer.at < since || c.committer.at > until) continue;
+    if ((opts.nomerges && c.parents.length > 1) || (opts.merges && c.parents.length < 2)) continue;
+    if (trunk && !trunk.has(c.sha)) continue;
     if (
       typeof opts.author === 'string' &&
       !`${c.author.name} <${c.author.email}>`.toLowerCase().includes(opts.author.toLowerCase())
     )
       continue;
     if (typeof opts.grep === 'string' && !c.message.toLowerCase().includes(opts.grep.toLowerCase())) continue;
+    if (
+      typeof opts.committer === 'string' &&
+      !`${c.committer.name} <${c.committer.email}>`.toLowerCase().includes(opts.committer.toLowerCase())
+    )
+      continue;
     if (specs.length && !(await changesOf(c)).length) continue;
+    if ((opts.S !== undefined || opts.G !== undefined) && !(await picks(c))) continue;
     commits.push(c);
   }
+  const kept = new Set(commits.map((c) => c.sha));
+  const known = new Map(reached.map((c) => [c.sha, c]));
+  /** The parents a line can be drawn to. Commits that did not touch the files are stepped over. */
+  const visible = (c: Commit): string[] => {
+    const seen = new Set<string>();
+    const out = new Set<string>();
+    const open = [...c.parents].reverse();
+    for (let sha = open.pop(); sha; sha = open.pop()) {
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      if (kept.has(sha)) out.add(sha);
+      else if (specs.length) open.push(...[...(known.get(sha)?.parents ?? [])].reverse());
+    }
+    return [...out];
+  };
+  if (opts.graph) commits = inGraphOrder(commits).slice(0, limit);
   if (opts.reverse) commits = commits.reverse();
-  const rails = opts.graph ? graph(commits) : null;
+  const drawn: { sha: string; parents: string[]; text: string }[] = [];
   const custom = typeof opts.format === 'string' ? opts.format.replace(/^(t?format):/, '') : '';
-  const oneline = opts.oneline || custom === 'oneline';
+  const named = /^(short|medium|full|fuller)$/.test(custom);
+  /** The last word on the shape of the lines counts. */
+  const last = [...args].reverse().find((a) => /^--(oneline|format|pretty)\b/.test(a)) ?? '';
+  const oneline = custom === 'oneline' || last.startsWith('--oneline');
+  const dates = typeof opts.date === 'string' ? opts.date : undefined;
+  /** `--format=`: only what follows. */
+  const bare = opts.format === '';
+  const flat = bare || (!!custom && !named);
   let out = '';
-  for (const [i, c] of commits.entries()) {
+  for (const c of commits) {
     const label = names.get(c.sha);
     let text: string;
-    if (oneline) text = `${paint(p, '33', short(c.sha))}${decorate(p, label)} ${subject(c.message)}`;
-    else if (custom && !/^(short|medium|full|fuller)$/.test(custom)) text = pretty(p, c, custom, label);
+    if (bare) text = '';
+    else if (oneline) text = `${paint(p, '33', short(c.sha))}${decorate(p, label)} ${subject(c.message)}`;
+    else if (custom && !named && custom !== 'reference') text = pretty(p, c, custom, label, dates);
+    else if (custom === 'reference')
+      text = `${short(c.sha)} (${subject(c.message)}, ${date(p, c.author, 'short')})`;
     else {
+      const [by, on] = [c.author, c.committer].map((who) => `${who.name} <${who.email}>`);
+      const people =
+        custom === 'fuller'
+          ? `Author:     ${by}\nAuthorDate: ${date(p, c.author, dates)}\nCommit:     ${on}\nCommitDate: ${date(p, c.committer, dates)}\n`
+          : custom === 'full'
+            ? `Author: ${by}\nCommit: ${on}\n`
+            : custom === 'short'
+              ? `Author: ${by}\n`
+              : `Author: ${by}\nDate:   ${date(p, c.author, dates)}\n`;
       const merge = c.parents.length > 1 ? `Merge: ${c.parents.map(short).join(' ')}\n` : '';
-      text = `${paint(p, '33', `commit ${opts.abbrev ? short(c.sha) : c.sha}`)}${decorate(p, label)}\n${merge}Author: ${c.author.name} <${c.author.email}>\nDate:   ${date(p, c.author, typeof opts.date === 'string' ? opts.date : undefined)}\n\n${c.message
+      text = `${paint(p, '33', `commit ${opts.abbrev ? short(c.sha) : c.sha}`)}${decorate(p, label)}\n${merge}${people}\n${(custom ===
+      'short'
+        ? subject(c.message)
+        : c.message
+      )
         .trimEnd()
         .split('\n')
         .map((l) => `    ${l}`)
         .join('\n')}\n`;
     }
-    if (opts.stat || opts.shortstat || opts.p || opts.names || opts.letters) {
-      const changes = await changesOf(c);
-      const gap = oneline || custom ? '\n' : '\n\n';
-      if (changes.length)
-        text = `${text.replace(/\n$/, '')}${gap}${opts.names ? changes.map((x) => `${x.path}\n`).join('') : opts.letters ? changes.map((x) => `${!x.old ? 'A' : !x.now ? 'D' : 'M'}\t${x.path}\n`).join('') : opts.p ? await patch(p, repo, changes) : await statText(p, repo, changes, opts.shortstat ? 'summary' : 'all')}`;
+    let changes = '';
+    if (opts.cc && c.parents.length > 1) changes = await mergePatch(p, repo, c);
+    else if (
+      !opts.s &&
+      (opts.stat || opts.shortstat || opts.summary || opts.numstat || opts.p || opts.names || opts.letters)
+    ) {
+      const list = await changesOf(c);
+      const plain = opts.names
+        ? list.map((x) => `${x.path}\n`).join('')
+        : opts.letters
+          ? list.map(letterLine).join('')
+          : opts.numstat
+            ? (await statistics(repo, list)).map((x) => `${x.plus}\t${x.minus}\t${x.path}\n`).join('')
+            : '';
+      const stat =
+        opts.stat || opts.shortstat ? await statText(p, repo, list, opts.stat ? 'all' : 'summary') : '';
+      changes =
+        plain +
+        stat +
+        (opts.summary ? modeLines(list) : '') +
+        (opts.p && list.length ? (stat ? '\n' : '') + (await patch(p, repo, list)) : '');
     }
-    if (rails) {
-      const { lead, node, fork, rest: below } = rails[i];
-      const [head, ...body] = text.replace(/\n$/, '').split('\n');
-      const last = !oneline && !custom && i < commits.length - 1 ? [''] : [];
-      const lines = [...body, ...last].map((l, k) => colorRail(p, k || !fork ? below : fork) + l);
-      if (fork && !lines.length) lines.push(colorRail(p, fork));
-      text = [...lead.map((l) => colorRail(p, l)), colorRail(p, node) + head, ...lines]
-        .map((l) => l.trimEnd())
-        .join('\n');
-    }
-    out += `${text}\n`;
+    if (changes) text = `${text.replace(/\n$/, '')}${bare ? '' : oneline ? '\n' : '\n\n'}${changes}`;
+    if (opts.graph) drawn.push({ sha: c.sha, parents: visible(c), text });
+    out += changes && (oneline || flat) ? text : bare ? '' : `${text}\n`;
   }
-  await page(p, oneline || custom || rails ? out : out.replace(/\n$/, ''));
+  if (opts.graph) return page(p, drawGraph(drawn, { apart: !oneline && !flat, colored: p.isTty }));
+  await page(p, oneline || flat ? out : out.replace(/\n$/, ''));
 };
 const sinceTime = (text: string): number => {
   const match = /^(\d+)[ .]?(minute|hour|day|week|month|year)s?(?:[ .]ago)?$/.exec(text);
@@ -832,55 +648,14 @@ const sinceTime = (text: string): number => {
       ? clock.now() / 1000 - 86_400
       : (Date.parse(text) || 0) / 1000;
 };
-const colorRail = (p: Proc, rail: string): string =>
-  p.isTty ? rail.replace(/[|\\/]/g, (c) => `\x1b[31m${c}\x1b[m`) : rail;
-/** Lanes of `log --graph`: which column every commit is in, and the joins between lines. */
-function graph(commits: Commit[]): { lead: string[]; node: string; fork: string | null; rest: string }[] {
-  let lanes: string[] = [];
-  return commits.map((c) => {
-    const lead: string[] = [];
-    let at = lanes.indexOf(c.sha);
-    if (at < 0) at = lanes.push(c.sha) - 1;
-    // Lanes that meet in this commit close first.
-    for (let k = lanes.length - 1; k > at; k--)
-      if (lanes[k] === c.sha) {
-        lead.push(
-          lanes
-            .map((_, i) => (i < k ? '|' : i === k ? '/' : ' /'))
-            .join(' ')
-            .replace(/ \//, '/')
-        );
-        lanes.splice(k, 1);
-      }
-    const node = lanes.map((_, i) => (i === at ? '* ' : '| ')).join('') + (c.parents.length > 1 ? '  ' : '');
-    const [first, ...more] = c.parents;
-    if (first) lanes[at] = first;
-    else lanes = lanes.filter((_, i) => i !== at);
-    for (const parent of more) if (!lanes.includes(parent)) lanes.splice(at + 1, 0, parent);
-    const rest = lanes.map(() => '| ').join('');
-    return {
-      lead,
-      node,
-      fork: more.length
-        ? `${lanes
-            .slice(0, at + 1)
-            .map(() => '|')
-            .join(' ')}\\${lanes
-            .slice(at + 1)
-            .map((_, i) => (i ? ' \\' : ''))
-            .join('')}  `
-        : null,
-      rest
-    };
-  });
-}
-
 const show: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
     'qs',
     {
       stat: 'stat',
+      summary: 'summary',
+      'name-status': 'letters',
       'name-only': 'names',
       oneline: 'oneline',
       'no-patch': 's',
@@ -911,7 +686,20 @@ const show: Command = async (p, args, repo) => {
       p,
       [
         '-n1',
-        ...(opts.s || opts.q ? [] : [opts.stat ? '--stat' : opts.names ? '--name-only' : '-p']),
+        ...(opts.s || opts.q
+          ? []
+          : [
+              ...(opts.stat || opts.summary
+                ? []
+                : opts.names
+                  ? ['--name-only']
+                  : opts.letters
+                    ? ['--name-status']
+                    : ['-p']),
+              ...(opts.stat ? ['--stat'] : []),
+              ...(opts.summary ? ['--summary'] : []),
+              '--cc'
+            ]),
         ...(opts.oneline ? ['--oneline'] : []),
         ...(typeof opts.format === 'string' ? [`--format=${opts.format}`] : []),
         sha
@@ -920,6 +708,63 @@ const show: Command = async (p, args, repo) => {
     );
   }
 };
+
+/** A file with two histories: what stands there now against both sides. */
+const twoSided = (
+  p: Proc,
+  path: string,
+  shas: string[],
+  texts: string[],
+  now: { sha: string; text: string },
+  modes: string[]
+): string => {
+  const bold = (text: string): string => `${paint(p, '1', text)}\n`;
+  const body = combined(texts, now.text, p.isTty);
+  if (!body) return '';
+  return (
+    bold(`diff --cc ${path}`) +
+    bold(`index ${shas.map(short).join(',')}..${short(now.sha)}`) +
+    (new Set(modes).size > 1 ? bold(`mode ${modes.slice(0, -1).join(',')}..${modes.at(-1)}`) : '') +
+    bold(`--- a/${path}`) +
+    bold(`+++ b/${path}`) +
+    body
+  );
+};
+async function tornPatch(p: Proc, repo: Repo, index: IndexEntry[], path: string): Promise<string> {
+  const [ours, theirs] = [2, 3].map((stage) => index.find((e) => e.path === path && e.stage === stage));
+  const now = await repo.fs.read(repo.full(path)).catch(() => null);
+  if (!ours || !theirs || !now) return `* Unmerged path ${path}\n`;
+  const read = async (e: IndexEntry): Promise<string> => textOf((await repo.objects.read(e.sha)).data);
+  return twoSided(
+    p,
+    path,
+    [ours.sha, theirs.sha],
+    [await read(ours), await read(theirs)],
+    { sha: ZERO, text: textOf(now) },
+    [ours.mode, theirs.mode, ours.mode]
+  );
+}
+/** What a merge commit has that neither of its parents had. */
+async function mergePatch(p: Proc, repo: Repo, c: Commit): Promise<string> {
+  const now = await repo.objects.flatten(c.tree);
+  const before = await Promise.all(c.parents.map((sha) => repo.tree(sha)));
+  const read = async (sha: string | undefined): Promise<string> =>
+    sha ? textOf((await repo.objects.read(sha)).data) : '';
+  let out = '';
+  for (const [path, entry] of now) {
+    const old = before.map((tree) => tree.get(path));
+    if (old.some((o) => o?.sha === entry.sha)) continue;
+    out += twoSided(
+      p,
+      path,
+      old.map((o) => o?.sha ?? ZERO),
+      await Promise.all(old.map((o) => read(o?.sha))),
+      { sha: entry.sha, text: await read(entry.sha) },
+      [...old.map((o) => o?.mode ?? '000000'), entry.mode]
+    );
+  }
+  return out;
+}
 
 const diff: Command = async (p, args, repo) => {
   const split = args.indexOf('--');
@@ -937,7 +782,15 @@ const diff: Command = async (p, args, repo) => {
       'unified:': 'U',
       'exit-code': 'code',
       quiet: 'quiet',
-      'color?': 'color'
+      'color?': 'color',
+      'diff-filter:': 'filter',
+      check: 'check',
+      cc: 'cc',
+      base: 'base',
+      ours: 'ours',
+      theirs: 'theirs',
+      binary: 'binary',
+      'word-diff?': 'words'
     },
     { args: split < 0 ? args : args.slice(0, split), status: 129 }
   );
@@ -953,22 +806,29 @@ const diff: Command = async (p, args, repo) => {
       revisions.push(range[2] === '...' ? ((await repo.mergeBase(a, b)) ?? a) : a, b);
       continue;
     }
-    const sha = specs.length ? null : await repo.resolve(name);
+    const sha = split < 0 && specs.length ? null : await repo.resolve(name);
     if (sha) revisions.push(sha);
     else if (split >= 0 || (await p.fs.exists(p.path(name)))) specs.push(name);
     else await readName(p, repo, name);
   }
   const match = matcher(p, repo, specs);
   const index = await repo.index();
+  const side = opts.base ? 1 : opts.ours ? 2 : opts.theirs ? 3 : 0;
+  /** Files in conflict are shown against both sides, unless one of them is asked for. */
+  const torn = revisions.length
+    ? []
+    : [...new Set(index.filter((e) => e.stage).map((e) => e.path))].filter(match).sort();
   let changes: Change[];
   if (revisions.length > 1) changes = compare(await repo.tree(revisions[0]), await repo.tree(revisions[1]));
   else if (opts.staged)
     changes = compare(await repo.tree(revisions[0] ?? (await repo.head()).sha), indexTree(index));
   else {
     const before = revisions.length ? await repo.tree(revisions[0]) : indexTree(index);
+    if (side) for (const e of index) if (e.stage === side) before.set(e.path, { mode: e.mode, sha: e.sha });
     const { files } = await repo.workFiles(new Set(index.map((e) => e.path)));
     changes = [];
     for (const path of [...new Set([...before.keys(), ...index.map((e) => e.path)])].sort()) {
+      if (torn.includes(path) && !side) continue;
       const old = before.get(path) ?? null;
       const stat = files.get(path);
       if (!stat) {
@@ -976,24 +836,56 @@ const diff: Command = async (p, args, repo) => {
         continue;
       }
       const entry = index.find((e) => e.path === path && !e.stage);
-      if (entry && old?.sha === entry.sha && entry.size === stat.stored && entry.mtime === stat.mtime)
-        continue;
+      if (entry && old?.sha === entry.sha && old.mode === entry.mode && repo.untouched(entry, stat)) continue;
       const { data, mode } = await repo.contentOf(stat);
       const { sha } = await hashObject('blob', data);
       if (old?.sha !== sha || old.mode !== mode) changes.push({ path, old, now: { mode, sha }, data });
     }
   }
   changes = changes.filter((c) => match(c.path));
-  const code = (opts.code || opts.quiet) && changes.length ? 1 : 0;
+  if (revisions.length || opts.staged) changes = await withMoves(repo, changes);
+  const unmerged = side ? [] : torn;
+  let conflicts = unmerged;
+  if (typeof opts.filter === 'string') {
+    const wanted = opts.filter;
+    const takes = (letter: string): boolean =>
+      wanted === wanted.toLowerCase() ? !wanted.toUpperCase().includes(letter) : wanted.includes(letter);
+    changes = changes.filter((c) => takes(letterOf(c)[0]));
+    if (!takes('U')) conflicts = [];
+  }
+  const code = (opts.code || opts.quiet) && changes.length + conflicts.length ? 1 : 0;
   if (opts.quiet) return code;
-  if (opts.names) p.out(changes.map((c) => `${c.path}\n`).join(''));
+  if (opts.names)
+    p.out(
+      [...conflicts, ...changes.map((c) => c.path)]
+        .sort()
+        .map((path) => `${path}\n`)
+        .join('')
+    );
   else if (opts.letters)
-    p.out(changes.map((c) => `${!c.old ? 'A' : !c.now ? 'D' : 'M'}\t${c.path}\n`).join(''));
+    p.out(
+      [
+        ...conflicts.map((path) => `U\t${path}\n${typeof opts.filter === 'string' ? '' : `M\t${path}\n`}`),
+        ...changes.map(letterLine)
+      ].join('')
+    );
   else if (opts.numstat)
     p.out((await statistics(repo, changes)).map((s) => `${s.plus}\t${s.minus}\t${s.path}\n`).join(''));
   else if (opts.stat || opts.shortstat)
     p.out(await statText(p, repo, changes, opts.shortstat ? 'summary' : 'all'));
-  else await page(p, await patch(p, repo, changes, opts.U === undefined ? 3 : Number(opts.U)));
+  else {
+    const parts = new Map<string, string>();
+    for (const path of conflicts) parts.set(path, await tornPatch(p, repo, index, path));
+    const context = opts.U === undefined ? 3 : Number(opts.U);
+    for (const c of changes) parts.set(c.path, await patch(p, repo, [c], context));
+    await page(
+      p,
+      [...parts]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([, text]) => text)
+        .join('')
+    );
+  }
   return code;
 };
 
@@ -1003,7 +895,7 @@ const validBranch = (name: string): boolean =>
 const branch: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
-    'arvdDmMfu:lq',
+    'arvdDmMfu:lqct',
     {
       quiet: 'q',
       all: 'a',
@@ -1016,9 +908,27 @@ const branch: Command = async (p, args, repo) => {
       list: 'l',
       force: 'f',
       'format:': 'format',
-      verbose: 'v'
+      verbose: 'v',
+      copy: 'c',
+      'track?': 't',
+      'no-track': 'notrack',
+      'sort:': 'sort',
+      'merged?': 'merged',
+      'no-merged?': 'unmerged',
+      'contains?': 'contains',
+      'color?': 'color'
     },
-    { args, status: 129 }
+    {
+      // The commit after --merged and its like may stand apart.
+      args: args.flatMap((a, i) =>
+        /^--(no-merged|merged|contains)$/.test(args[i - 1] ?? '') && !a.startsWith('-')
+          ? []
+          : /^--(no-merged|merged|contains)$/.test(a)
+            ? [`${a}=${args[i + 1]?.startsWith('-') ? 'HEAD' : (args[i + 1] ?? 'HEAD')}`]
+            : [a]
+      ),
+      status: 129
+    }
   );
   if (opts.q) p = silent(p);
   const head = await repo.head();
@@ -1048,7 +958,7 @@ const branch: Command = async (p, args, repo) => {
         p.err(`error: cannot delete branch '${name}' used by worktree at '${repo.root}'\n`);
       else if (!opts.D && !opts.f && !(head.sha && (await repo.ancestors(head.sha)).has(sha)))
         p.err(
-          `error: the branch '${name}' is not fully merged.\nhint: If you are sure you want to delete it, run 'git branch -D ${name}'\n`
+          `error: the branch '${name}' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D ${name}'\n`
         );
       else {
         await repo.remove(ref);
@@ -1059,6 +969,12 @@ const branch: Command = async (p, args, repo) => {
       failed = 1;
     }
     return failed;
+  }
+  if (opts.c) {
+    const [from, to] = rest.length > 1 ? rest : [head.branch ?? 'HEAD', rest[0]];
+    if (!to || !validBranch(to)) return fail(`fatal: '${to ?? ''}' is not a valid branch name`);
+    if (await repo.ref(`refs/heads/${to}`)) fail(`fatal: a branch named '${to}' already exists`);
+    return repo.setRef(`refs/heads/${to}`, await readName(p, repo, from));
   }
   if (opts.m || opts.M) {
     const to = rest.at(-1);
@@ -1081,7 +997,8 @@ const branch: Command = async (p, args, repo) => {
       delete c[`branch.${from}`];
     });
   }
-  if (rest.length && !opts.l) {
+  const chosen = opts.merged ?? opts.unmerged ?? opts.contains;
+  if (rest.length && !opts.l && !chosen) {
     const [name, start = 'HEAD'] = rest;
     if (!validBranch(name)) fail(`fatal: '${name}' is not a valid branch name`);
     if (!opts.f && (await repo.ref(`refs/heads/${name}`)))
@@ -1095,12 +1012,15 @@ const branch: Command = async (p, args, repo) => {
       );
     return repo.setRef(`refs/heads/${name}`, sha);
   }
-  const rows: { name: string; text: string; sha: string; mark: string; color: string }[] = [];
+  let rows: { name: string; text: string; sha: string; mark: string; color: string }[] = [];
   if (!opts.r) {
+    const moving = await rebasing(repo);
     if (!head.branch && head.sha)
       rows.push({
         name: '',
-        text: `(HEAD detached at ${short(head.sha)})`,
+        text: moving
+          ? `(no branch, rebasing ${moving.branch ?? 'detached HEAD'})`
+          : `(HEAD detached at ${short(head.sha)})`,
         sha: head.sha,
         mark: '* ',
         color: '32'
@@ -1117,8 +1037,41 @@ const branch: Command = async (p, args, repo) => {
   if (opts.a || opts.r)
     for (const { name, sha } of await repo.refs('refs/remotes/'))
       rows.push({ name: '', text: `${opts.a ? 'remotes/' : ''}${name}`, sha, mark: '  ', color: '31' });
+  if (opts.l && rest.length) rows = rows.filter((r) => rest.some((glob) => globToRegex(glob).test(r.text)));
+  if (chosen) {
+    const sha = await readName(p, repo, typeof chosen === 'string' ? chosen : 'HEAD');
+    const reached = await repo.ancestors(sha);
+    const takes = await Promise.all(
+      rows.map(async (r) =>
+        opts.contains
+          ? (await repo.ancestors(r.sha)).has(sha)
+          : reached.has(r.sha) === (opts.merged !== undefined)
+      )
+    );
+    rows = rows.filter((_, i) => takes[i]);
+  }
+  if (typeof opts.sort === 'string' && /date/.test(opts.sort)) {
+    const at = new Map<string, number>();
+    for (const r of rows) at.set(r.sha, (await repo.objects.commit(r.sha)).committer.at);
+    const back = opts.sort.startsWith('-') ? -1 : 1;
+    rows.sort((a, b) => back * ((at.get(a.sha) ?? 0) - (at.get(b.sha) ?? 0)));
+  }
   const width = Math.max(0, ...rows.map((r) => r.text.length));
   for (const r of rows) {
+    if (typeof opts.format === 'string') {
+      p.line(
+        opts.format
+          .replace(/%\(refname:short\)/g, r.text.replace(/^remotes\//, ''))
+          .replace(
+            /%\(refname\)/g,
+            `refs/${r.color === '31' ? 'remotes' : 'heads'}/${r.text.replace(/^remotes\//, '')}`
+          )
+          .replace(/%\(objectname:short\)/g, short(r.sha))
+          .replace(/%\(objectname\)/g, r.sha)
+          .replace(/%\(HEAD\)/g, r.mark[0])
+      );
+      continue;
+    }
     const label = r.color
       ? paint(p, r.color, opts.v ? r.text.padEnd(width) : r.text)
       : opts.v
@@ -1144,18 +1097,6 @@ const branch: Command = async (p, args, repo) => {
   }
 };
 
-function blockedText(result: { blocked: string[]; untracked: string[] }, verb: 'checkout' | 'merge'): string {
-  const parts: string[] = [];
-  if (result.blocked.length)
-    parts.push(
-      `error: Your local changes to the following files would be overwritten by ${verb}:\n${result.blocked.map((f) => `\t${f}\n`).join('')}Please commit your changes or stash them before you ${verb === 'merge' ? 'merge' : 'switch branches'}.`
-    );
-  if (result.untracked.length)
-    parts.push(
-      `error: The following untracked working tree files would be overwritten by ${verb}:\n${result.untracked.map((f) => `\t${f}\n`).join('')}Please move or remove them before you ${verb === 'merge' ? 'merge' : 'switch branches'}.`
-    );
-  return `${parts.join('\n')}\nAborting`;
-}
 /** A clone of a real repository has its default branch only; another one comes the first time it is named. */
 async function seek(p: Proc, repo: Repo, branch: string): Promise<void> {
   const url = (await repo.config())['remote.origin']?.url;
@@ -1171,6 +1112,13 @@ async function switchBranch(
   input: { create?: boolean; reset?: boolean; start?: string; detach?: boolean; force?: boolean }
 ): Promise<void> {
   const head = await repo.head();
+  if (name === '-' && !input.create) {
+    const last = ((await repo.text('logs/HEAD')) ?? '')
+      .split('\n')
+      .reverse()
+      .find((l) => l.includes('\tcheckout: moving from '));
+    name = /moving from (\S+) to /.exec(last ?? '')?.[1] ?? fail('fatal: invalid reference: @{-1}');
+  }
   let target = name;
   let track: string | null = null;
   if (input.create) {
@@ -1199,6 +1147,12 @@ async function switchBranch(
     );
   }
   const sha = await readName(p, repo, target);
+  const torn = input.force ? [] : (await repo.index()).filter((e) => e.stage).map((e) => e.path);
+  if (torn.length)
+    fail(
+      `${[...new Set(torn)].map((path) => `${path}: needs merge\n`).join('')}error: you need to resolve your current index first`,
+      1
+    );
   const result = await repo.switchTo(sha, input.force);
   if (result.blocked.length || result.untracked.length) fail(blockedText(result, 'checkout'), 1);
   const who = await committer(p, repo);
@@ -1208,11 +1162,15 @@ async function switchBranch(
     const state = await repo.status();
     for (const [path, letter] of new Map([...state.staged, ...state.unstaged])) p.line(`${letter}\t${path}`);
   };
+  const before =
+    head.sha && head.sha !== sha
+      ? `Previous HEAD position was ${short(head.sha)} ${subject((await repo.objects.commit(head.sha)).message)}\n`
+      : '';
   if (!input.create && !local && !track) {
     const { message } = await repo.objects.commit(sha);
     await repo.put('HEAD', `${sha}\n`);
     await carried();
-    if (!head.branch) p.err(`Previous HEAD position was ${short(head.sha ?? '')}\n`);
+    if (!head.branch) p.err(before);
     return p.err(
       `${input.detach ? '' : `Note: switching to '${name}'.\n\nYou are in 'detached HEAD' state. You can look around, make experimental\nchanges and commit them, and you can discard any commits you make in this\nstate without impacting any branches by switching back to a branch.\n\n`}HEAD is now at ${short(sha)} ${subject(message)}\n`
     );
@@ -1227,6 +1185,7 @@ async function switchBranch(
     );
     p.line(`branch '${name}' set up to track '${track}'.`);
   }
+  if (!head.branch && head.sha !== sha) p.err(before);
   p.err(`Switched to ${local ? '' : 'a new '}branch '${name}'\n`);
   if (local) p.out((await trackingText(repo, name)).replace(/\n\n$/, '\n'));
 }
@@ -1275,7 +1234,10 @@ async function restoreFiles(
 
 /** The same program with -q: only what goes wrong is told. */
 const silent = (p: Proc): Proc =>
-  Object.create(p, { err: { value: () => undefined }, line: { value: () => undefined } }) as Proc;
+  Object.create(
+    p,
+    Object.fromEntries(['err', 'out', 'line'].map((name) => [name, { value: () => undefined }]))
+  ) as Proc;
 const checkout: Command = async (p, args, repo) => {
   const split = args.indexOf('--');
   const { opts, rest } = options(
@@ -1321,8 +1283,11 @@ const checkout: Command = async (p, args, repo) => {
       if (here) await repo.switchTo(here, true);
       return;
     }
-    if (rest.length === 1 && !(await repo.resolve(name))) await seek(p, repo, name);
-    if (rest.length === 1 && ((await repo.resolve(name)) || (await repo.ref(`refs/remotes/origin/${name}`))))
+    if (rest.length === 1 && name !== '-' && !(await repo.resolve(name))) await seek(p, repo, name);
+    if (
+      rest.length === 1 &&
+      (name === '-' || (await repo.resolve(name)) || (await repo.ref(`refs/remotes/origin/${name}`)))
+    )
       return switchBranch(p, repo, name, { force: !!opts.f, detach: !!opts.detach });
     const sha = rest.length > 1 ? await repo.resolve(name) : null;
     specs.push(...(sha ? rest.slice(1) : rest));
@@ -1344,13 +1309,34 @@ const checkout: Command = async (p, args, repo) => {
 const switchCommand: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
-    'c:C:df',
-    { 'create:': 'c', 'force-create:': 'C', detach: 'd', 'discard-changes': 'f' },
+    'c:C:dfqt',
+    {
+      quiet: 'q',
+      progress: 'progress',
+      track: 't',
+      force: 'f',
+      merge: 'merge',
+      'orphan:': 'orphan',
+      'create:': 'c',
+      'force-create:': 'C',
+      detach: 'd',
+      'discard-changes': 'f'
+    },
     { args, status: 129 }
   );
+  if (opts.q) p = silent(p);
+  for (const [file, word, verb] of [
+    ['MERGE_HEAD', 'merging', 'merge'],
+    ['rebase-merge/onto', 'rebasing', 'rebase'],
+    ['CHERRY_PICK_HEAD', 'cherry-picking', 'cherry-pick'],
+    ['REVERT_HEAD', 'reverting', 'revert']
+  ])
+    if (!opts.f && (await repo.ref(file)))
+      fail(`fatal: cannot switch branch while ${word}\nConsider "git ${verb} --quit" or "git worktree add".`);
   const name = (opts.c ?? opts.C) as string | undefined;
   if (name) return switchBranch(p, repo, name, { create: true, reset: !!opts.C, start: rest[0] });
   if (!rest.length) fail('fatal: missing branch or commit argument');
+  if (rest[0] === '-') return switchBranch(p, repo, '-', { detach: !!opts.d, force: !!opts.f });
   if (!opts.d && !(await repo.resolve(rest[0]))) await seek(p, repo, rest[0]);
   if (
     !opts.d &&
@@ -1410,7 +1396,9 @@ const reset: Command = async (p, args, repo) => {
     }
     if (sha && sha !== head.sha)
       await repo.advance(sha, `reset: moving to ${rest[0]}`, await committer(p, repo));
-    await repo.remove('MERGE_HEAD');
+    for (const name of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_MSG'])
+      await repo.remove(name);
+    if (opts.q) return;
     if (opts.hard && sha)
       return p.line(`HEAD is now at ${short(sha)} ${subject((await repo.objects.commit(sha)).message)}`);
   }
@@ -1422,90 +1410,22 @@ const reset: Command = async (p, args, repo) => {
     );
 };
 
-/** Merges a commit into the work tree and index. Returns the paths left in conflict, or what stood in the way. */
-async function threeWay(
-  repo: Repo,
-  input: { base: string | null; theirs: string; label: string }
-): Promise<{ conflicts: string[]; messages: string[] }> {
-  const head = await repo.head();
-  const [base, ours, theirs] = [
-    await repo.tree(input.base),
-    await repo.tree(head.sha),
-    await repo.tree(input.theirs)
-  ];
-  const state = await repo.status();
-  const text = async (entry?: TreeEntry): Promise<string> =>
-    entry ? textOf((await repo.objects.read(entry.sha)).data) : '';
-  const next = new Map((await repo.index()).map((e) => [e.path, [e]]));
-  const work: (() => Promise<void>)[] = [];
-  const conflicts: string[] = [];
-  const messages: string[] = [];
-  const dirty: string[] = [];
-  for (const path of [...new Set([...base.keys(), ...ours.keys(), ...theirs.keys()])].sort()) {
-    const [b, o, t] = [base.get(path), ours.get(path), theirs.get(path)];
-    if (t?.sha === b?.sha || o?.sha === t?.sha) continue;
-    if (state.staged.has(path) || state.unstaged.has(path) || (!o && state.untracked.includes(path)))
-      dirty.push(path);
-    if (o?.sha === b?.sha) {
-      work.push(async () => {
-        if (t) next.set(path, [await repo.checkoutFile(path, t)]);
-        else {
-          await repo.removeFile(path);
-          next.delete(path);
-        }
-      });
-      continue;
-    }
-    const stages = [b, o, t].flatMap((entry, i): IndexEntry[] =>
-      entry ? [{ path, ...entry, size: 0, mtime: 0, stage: i + 1 }] : []
-    );
-    if (!o || !t) {
-      conflicts.push(path);
-      messages.push(
-        `CONFLICT (modify/delete): ${path} deleted in ${o ? input.label : 'HEAD'} and modified in ${o ? 'HEAD' : input.label}.  Version ${o ? 'HEAD' : input.label} of ${path} left in tree.`
-      );
-      work.push(async () => {
-        if (t) await repo.checkoutFile(path, t);
-        next.set(path, stages);
-      });
-      continue;
-    }
-    const merged = mergeText(await text(b), await text(o), await text(t), ['HEAD', input.label]);
-    messages.push(`Auto-merging ${path}`);
-    if (merged.conflicts) {
-      conflicts.push(path);
-      messages.push(`CONFLICT (${b ? 'content' : 'add/add'}): Merge conflict in ${path}`);
-    }
-    work.push(async () => {
-      if (merged.conflicts) {
-        await repo.fs.save(repo.full(path), merged.text);
-        next.set(path, stages);
-      } else
-        next.set(path, [
-          await repo.checkoutFile(path, {
-            mode: o.mode,
-            sha: await repo.objects.write('blob', bytesOf(merged.text))
-          })
-        ]);
-    });
-  }
-  if (dirty.length) fail(blockedText({ blocked: dirty, untracked: [] }, 'merge'), 1);
-  for (const step of work) await step();
-  await repo.setIndex([...next.values()].flat());
-  return { conflicts, messages };
-}
-
 const merge: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
-    'm:q',
+    'm:qX:s:',
     {
       abort: 'abort',
+      quiet: 'q',
       'no-ff': 'noff',
       'ff-only': 'only',
       'message:': 'm',
       'no-edit': 'keep',
       squash: 'squash',
+      ff: 'ff',
+      'strategy-option:': 'X',
+      'allow-unrelated-histories': 'unrelated',
+      quit: 'quit',
       continue: 'go',
       'no-commit': 'nocommit'
     },
@@ -1518,10 +1438,20 @@ const merge: Command = async (p, args, repo) => {
     await repo.remove('MERGE_HEAD');
     return repo.remove('MERGE_MSG');
   }
-  if (opts.go) return commit(p, [], repo);
-  if (await repo.ref('MERGE_HEAD'))
+  if (opts.quit) {
+    await repo.remove('MERGE_HEAD');
+    return repo.remove('MERGE_MSG');
+  }
+  const merging = await repo.ref('MERGE_HEAD');
+  if (opts.go)
+    return merging ? commit(p, [], repo) : fail('fatal: There is no merge in progress (MERGE_HEAD missing).');
+  if ((await repo.index()).some((e) => e.stage))
     fail(
-      'error: Merging is not possible because you have unmerged files.\nfatal: Exiting because of an unresolved conflict.'
+      "error: Merging is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict."
+    );
+  if (merging)
+    fail(
+      'fatal: You have not concluded your merge (MERGE_HEAD exists).\nPlease, commit your changes before you merge.'
     );
   const name =
     rest[0] ?? (await tracking(repo, head.branch))?.name ?? fail('fatal: No remote for the current branch.');
@@ -1538,8 +1468,10 @@ async function mergeCommit(
 ): Promise<number | void> {
   const head = await repo.head();
   const who = await committer(p, repo);
+  const loud = p;
+  if (opts.q) p = silent(p);
   if (head.sha && (await repo.ancestors(head.sha)).has(theirs)) return p.line('Already up to date.');
-  const changes = compare(await repo.tree(head.sha), await repo.tree(theirs));
+  const changes = await withMoves(repo, compare(await repo.tree(head.sha), await repo.tree(theirs)));
   if (!head.sha || (!opts.noff && !opts.squash && (await repo.ancestors(theirs)).has(head.sha))) {
     const result = await repo.switchTo(theirs);
     if (head.sha) p.line(`Updating ${short(head.sha)}..${short(theirs)}`);
@@ -1552,155 +1484,48 @@ async function mergeCommit(
       "hint: Diverging branches can't be fast-forwarded, you need to either:\nhint:\nhint: \tgit merge --no-ff\nhint:\nhint: or:\nhint:\nhint: \tgit rebase\nhint:\nfatal: Not possible to fast-forward, aborting."
     );
   const base = await repo.mergeBase(head.sha, theirs);
-  if (!base) fail('fatal: refusing to merge unrelated histories');
+  if (!base && !opts.unrelated) fail('fatal: refusing to merge unrelated histories');
   const by = await identity(p, repo, 'COMMITTER');
-  const { conflicts, messages } = await threeWay(repo, { base, theirs, label: name });
-  if (messages.length) p.line(messages.join('\n'));
+  const { conflicts, messages } = await threeWay(repo, {
+    base,
+    theirs,
+    label: name,
+    favor: opts.X === 'ours' || opts.X === 'theirs' ? opts.X : undefined
+  });
+  // Which files needed work is said even when asked to be quiet.
+  if (messages.length) loud.line(messages.join('\n'));
   const remote = /^([^/]+)\/(.+)$/.exec(name);
   const message =
     typeof opts.m === 'string'
       ? opts.m
       : `Merge ${remote && (await repo.ref(`refs/remotes/${name}`)) ? 'remote-tracking ' : ''}branch '${name}'${head.branch && !/^(main|master)$/.test(head.branch) ? ` into ${head.branch}` : ''}`;
-  if (opts.squash) return p.line('Squash commit -- not updating HEAD');
-  await repo.put('MERGE_HEAD', `${theirs}\n`);
-  await repo.put('MERGE_MSG', `${message}\n`);
-  if (conflicts.length) {
+  if (opts.squash) {
+    await repo.put('MERGE_MSG', withConflicts(`Squashed commit of the following:\n\n${message}`, conflicts));
+    p.line('Squash commit -- not updating HEAD');
+    if (!conflicts.length) return p.line('Automatic merge went well; stopped before committing as requested');
     p.line('Automatic merge failed; fix conflicts and then commit the result.');
+    return 1;
+  }
+  await repo.put('MERGE_HEAD', `${theirs}\n`);
+  await repo.put('MERGE_MSG', withConflicts(message, conflicts));
+  if (conflicts.length) {
+    loud.line('Automatic merge failed; fix conflicts and then commit the result.');
     return 1;
   }
   if (opts.nocommit) return p.line('Automatic merge went well; stopped before committing as requested');
   const sha = await repo.objects.writeCommit({
     tree: await repo.objects.writeTree(indexTree(await repo.index())),
     parents: [head.sha, theirs],
-    author: by,
+    author: await identity(p, repo, 'AUTHOR'),
     committer: by,
     message
   });
   await repo.advance(sha, `merge ${name}: Merge made by the 'ort' strategy.`, who);
   await repo.remove('MERGE_HEAD');
   await repo.remove('MERGE_MSG');
-  const made = compare(await repo.tree(head.sha), await repo.tree(sha));
+  const made = await withMoves(repo, compare(await repo.tree(head.sha), await repo.tree(sha)));
   p.out(`Merge made by the 'ort' strategy.\n${await statText(p, repo, made)}${modeLines(made)}`);
 }
-
-/** Copies commits onto another base one by one. Stops at the first conflict and puts everything back. */
-async function replay(
-  p: Proc,
-  repo: Repo,
-  commits: Commit[],
-  onto: string,
-  verb: 'rebase' | 'cherry-pick'
-): Promise<number> {
-  const start = await repo.head();
-  const by = await identity(p, repo, 'COMMITTER');
-  if (verb === 'rebase') {
-    const result = await repo.switchTo(onto);
-    if (result.blocked.length || result.untracked.length)
-      fail('error: cannot rebase: You have unstaged changes.\nerror: Please commit or stash them.', 1);
-    await repo.advance(onto, `rebase (start): checkout ${short(onto)}`, signature(by));
-  }
-  for (const c of commits) {
-    const { conflicts, messages } = await threeWay(repo, {
-      base: c.parents[0] ?? null,
-      theirs: c.sha,
-      label: `${short(c.sha)} (${subject(c.message)})`
-    });
-    if (conflicts.length) {
-      p.line(messages.join('\n'));
-      p.err(`error: could not apply ${short(c.sha)}... ${subject(c.message)}\n`);
-      if (verb === 'cherry-pick') {
-        await repo.put('CHERRY_PICK_HEAD', `${c.sha}\n`);
-        await repo.put('MERGE_MSG', c.message);
-        p.err(
-          'hint: After resolving the conflicts, mark them with\nhint: "git add/rm <pathspec>", then run\nhint: "git commit"\n'
-        );
-        return 1;
-      }
-      await repo.switchTo(start.sha, true);
-      if (start.sha) await repo.advance(start.sha, 'rebase (abort): returning', signature(by));
-      p.err(
-        `Rebase stopped and undone: use "git merge" to resolve the conflict in ${conflicts.join(', ')}.\n`
-      );
-      return 1;
-    }
-    const sha = await repo.objects.writeCommit({
-      tree: await repo.objects.writeTree(indexTree(await repo.index())),
-      parents: [(await repo.head()).sha as string],
-      author: c.author,
-      committer: by,
-      message: c.message
-    });
-    await repo.advance(sha, `${verb}: ${subject(c.message)}`, signature(by));
-    if (verb === 'cherry-pick')
-      p.line(
-        `[${start.branch ?? 'detached HEAD'} ${short(sha)}] ${subject(c.message)}\n Date: ${date(p, c.author)}`
-      );
-  }
-  return 0;
-}
-const rebase: Command = async (p, args, repo) => {
-  if (args[0]?.startsWith('-'))
-    fail(
-      args[0] === '--abort'
-        ? 'fatal: No rebase in progress?'
-        : `error: this git can rebase onto a branch, but not with '${args[0]}'`
-    );
-  const head = await repo.head();
-  const name =
-    args[0] ??
-    (await tracking(repo, head.branch))?.name ??
-    fail(
-      `There is no tracking information for the current branch.\nPlease specify which branch you want to rebase against.`,
-      1
-    );
-  const onto = await readName(p, repo, name);
-  if (!head.sha) return;
-  if ((await repo.ancestors(head.sha)).has(onto))
-    return p.line(`Current branch ${head.branch} is up to date.`);
-  const mine = (await repo.history([head.sha], Infinity, await repo.ancestors(onto)))
-    .filter((c) => c.parents.length < 2)
-    .reverse();
-  const code = await replay(p, repo, mine, onto, 'rebase');
-  if (!code) p.err(`Successfully rebased and updated refs/heads/${head.branch}.\n`);
-  return code;
-};
-const cherryPick: Command = async (p, args, repo) => {
-  if (!args.length) fail('usage: git cherry-pick <commit>...', 129);
-  const commits: Commit[] = [];
-  for (const name of args) commits.push(await repo.objects.commit(await readName(p, repo, name)));
-  return replay(p, repo, commits, '', 'cherry-pick');
-};
-const revert: Command = async (p, args, repo) => {
-  const [name] = args.filter((a) => !a.startsWith('-'));
-  if (!name) fail('usage: git revert [--no-edit] <commit>', 129);
-  const c = await repo.objects.commit(await readName(p, repo, name));
-  const by = await identity(p, repo, 'COMMITTER');
-  const parent = c.parents[0];
-  if (!parent) return fail('fatal: cannot revert the first commit');
-  const { conflicts, messages } = await threeWay(repo, {
-    base: c.sha,
-    theirs: parent,
-    label: `parent of ${short(c.sha)} (${subject(c.message)})`
-  });
-  const message = `Revert "${subject(c.message)}"\n\nThis reverts commit ${c.sha}.`;
-  if (conflicts.length) {
-    p.line(messages.join('\n'));
-    await repo.put('MERGE_MSG', message);
-    return fail(`error: could not revert ${short(c.sha)}... ${subject(c.message)}`, 1);
-  }
-  const head = await repo.head();
-  const sha = await repo.objects.writeCommit({
-    tree: await repo.objects.writeTree(indexTree(await repo.index())),
-    parents: [head.sha as string],
-    author: by,
-    committer: by,
-    message
-  });
-  await repo.advance(sha, `revert: ${subject(message)}`, signature(by));
-  p.out(
-    `[${head.branch ?? 'detached HEAD'} ${short(sha)}] ${subject(message)}\n${await statText(p, repo, compare(await repo.tree(head.sha), await repo.tree(sha)), 'summary')}`
-  );
-};
 
 const remote: Command = async (p, args, repo) => {
   const [verb, name, url] = args.filter((a) => a !== '-v' && a !== '--verbose');
@@ -2023,31 +1848,45 @@ const stash: Command = async (p, args, repo) => {
   const [verb = 'push', ...rest] = args[0]?.startsWith('-') ? ['push', ...args] : args;
   const head = await repo.head();
   const all = await repo.stashes();
-  const at = Number(/\d+/.exec(rest[0] ?? '')?.[0] ?? 0);
+  const at = Number(/\d+/.exec(rest.find((a) => !a.startsWith('-')) ?? '')?.[0] ?? 0);
+  const quiet = rest.some((a) => a === '-q' || a === '--quiet');
   const drop = async (): Promise<void> => {
     const lines = ((await repo.text('logs/refs/stash')) ?? '').split('\n').filter(Boolean);
     const [gone] = lines.splice(lines.length - 1 - at, 1);
     await repo.put('logs/refs/stash', lines.map((l) => `${l}\n`).join(''));
     if (lines.length) await repo.setRef('refs/stash', lines[lines.length - 1].split(' ')[1]);
     else await repo.remove('refs/stash');
-    p.line(`Dropped refs/stash@{${at}} (${gone.split(' ')[1]})`);
+    if (!quiet) p.line(`Dropped refs/stash@{${at}} (${gone.split(' ')[1]})`);
   };
   if (verb === 'push' || verb === 'save') {
     const { opts, rest: words } = options(
       p,
-      'um:k',
-      { 'include-untracked': 'u', 'message:': 'm', 'keep-index': 'k' },
+      'um:kqa',
+      { 'include-untracked': 'u', all: 'u', 'message:': 'm', 'keep-index': 'k', quiet: 'q' },
       { args: rest, status: 129 }
     );
     if (!head.sha) return fail('You do not have the initial commit yet', 1);
     const state = await repo.status();
-    if (!state.staged.size && !state.unstaged.size && !(opts.u && state.untracked.length))
+    if (state.conflicts.length) {
+      p.line(state.conflicts.map((path) => `${path}: needs merge`).join('\n'));
+      return 1;
+    }
+    /** Only these files, when some were named. */
+    const mine = matcher(p, repo, verb === 'push' ? words : []);
+    const untracked = opts.u ? state.untracked.filter(mine) : [];
+    if (![...state.staged.keys(), ...state.unstaged.keys()].some(mine) && !untracked.length)
       return p.line('No local changes to save');
     const index = await repo.index();
     const by = await identity(p, repo, 'COMMITTER');
     const { files } = await repo.workFiles(new Set(index.map((e) => e.path)));
     const tree = new Map<string, TreeEntry>();
-    for (const path of [...index.map((e) => e.path), ...(opts.u ? state.untracked : [])]) {
+    const before = await repo.tree(head.sha);
+    for (const path of [...index.map((e) => e.path), ...untracked]) {
+      const old = before.get(path);
+      if (!mine(path)) {
+        if (old) tree.set(path, old);
+        continue;
+      }
       const stat = files.get(path);
       if (stat) tree.set(path, await repo.entryFor(path, stat).then(({ mode, sha }) => ({ mode, sha })));
     }
@@ -2073,9 +1912,24 @@ const stash: Command = async (p, args, repo) => {
       `${(await repo.text('logs/refs/stash')) ?? ''}${(await repo.ref('refs/stash')) ?? '0'.repeat(40)} ${sha} ${signature(by)}\t${message}\n`
     );
     await repo.setRef('refs/stash', sha);
-    if (opts.u) for (const path of state.untracked) await repo.removeFile(path);
-    await repo.switchTo(head.sha, true);
-    return p.line(`Saved working directory and index state ${message}`);
+    for (const path of untracked) await repo.removeFile(path);
+    if (words.length && verb === 'push') {
+      const next = new Map(index.map((e) => [e.path, e]));
+      for (const path of [...state.staged.keys(), ...state.unstaged.keys()].filter(mine)) {
+        const old = before.get(path);
+        if (old) next.set(path, await repo.checkoutFile(path, old));
+        else {
+          await repo.removeFile(path);
+          next.delete(path);
+        }
+      }
+      await repo.setIndex([...next.values()]);
+    } else await repo.switchTo(head.sha, true);
+    if (opts.k)
+      for (const e of index) if (state.staged.has(e.path) && mine(e.path)) await repo.checkoutFile(e.path, e);
+    if (opts.k) await repo.setIndex(index);
+    if (!opts.q) p.line(`Saved working directory and index state ${message}`);
+    return;
   }
   if (verb === 'list') return all.forEach((s, i) => p.line(`stash@{${i}}: ${s.message}`));
   if (verb === 'clear') {
@@ -2100,14 +1954,30 @@ const stash: Command = async (p, args, repo) => {
             compare(await repo.tree(saved.parents[0]), await repo.objects.flatten(saved.tree))
           )
     );
+  if (verb === 'branch') {
+    const [name] = rest;
+    if (!name) return fail('No branch name specified', 1);
+    await switchBranch(p, repo, name, { create: true, start: saved.parents[0] });
+    return stash(p, ['pop'], repo);
+  }
   if (verb !== 'pop' && verb !== 'apply')
     return fail(
       `fatal: subcommand wasn't specified; 'push' can't be assumed due to unexpected token '${verb}'`
     );
+  const kept = 'The stash entry is kept in case you need it again.';
+  const torn = [...new Set((await repo.index()).filter((e) => e.stage).map((e) => e.path))];
+  if (torn.length) {
+    p.line(`${torn.map((path) => `${path}: needs merge\n`).join('')}${kept}`);
+    return 1;
+  }
   const { conflicts, messages } = await threeWay(repo, {
     base: saved.parents[0],
     theirs: saved.sha,
-    label: 'Stashed changes'
+    label: 'Stashed changes',
+    mine: 'Updated upstream'
+  }).catch((error: unknown) => {
+    if (verb === 'pop') p.line(kept);
+    throw error;
   });
   if (messages.length) p.line(messages.join('\n'));
   if (!conflicts.length) {
@@ -2121,9 +1991,9 @@ const stash: Command = async (p, args, repo) => {
       )
     );
   }
-  await status(p, [], repo);
+  if (!quiet) await status(p, [], repo);
   if (conflicts.length) {
-    p.line('The stash entry is kept in case you need it again.');
+    p.line(kept);
     return 1;
   }
   if (verb === 'pop') await drop();
@@ -2132,13 +2002,45 @@ const tag: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
     'am:dln:f',
-    { annotate: 'a', 'message:': 'm', delete: 'd', list: 'l', force: 'f' },
-    { args, status: 129 }
+    {
+      annotate: 'a',
+      'message:': 'm',
+      delete: 'd',
+      list: 'l',
+      force: 'f',
+      'sort:': 'sort',
+      'points-at:': 'points',
+      'contains:': 'contains',
+      'merged?': 'merged'
+    },
+    { args: args.map((a) => (a === '-n' ? '-n1' : a)), status: 129 }
   );
-  if (!rest.length || opts.l)
-    return (await repo.refs('refs/tags/'))
-      .filter((t) => !rest[0] || globToRegex(rest[0]).test(t.name))
-      .forEach((t) => p.line(t.name));
+  if (!rest.length || opts.l || opts.n) {
+    const sort = typeof opts.sort === 'string' ? opts.sort : '';
+    const back = sort.startsWith('-') ? -1 : 1;
+    const points = typeof opts.points === 'string' ? await readName(p, repo, opts.points) : null;
+    const rows: { name: string; at: number; text: string }[] = [];
+    for (const { name, sha } of await repo.refs('refs/tags/')) {
+      if (rest[0] && !globToRegex(rest[0]).test(name)) continue;
+      const commit = await repo.objects.commit((await repo.resolve(`refs/tags/${name}`)) ?? sha);
+      if (points && commit.sha !== points) continue;
+      if (
+        typeof opts.contains === 'string' &&
+        !(await repo.ancestors(commit.sha)).has(await readName(p, repo, opts.contains))
+      )
+        continue;
+      const text =
+        commit.sha === sha
+          ? commit.message
+          : textOf((await repo.objects.read(sha)).data).replace(/^[\s\S]*?\n\n/, '');
+      rows.push({ name, at: commit.committer.at, text: subject(text) });
+    }
+    if (/version:|v:/.test(sort))
+      rows.sort((a, b) => back * a.name.localeCompare(b.name, 'en', { numeric: true }));
+    else if (/date/.test(sort)) rows.sort((a, b) => back * (a.at - b.at));
+    else if (back < 0) rows.reverse();
+    return page(p, rows.map((r) => (opts.n ? `${r.name.padEnd(15)} ${r.text}\n` : `${r.name}\n`)).join(''));
+  }
   if (opts.d) {
     for (const name of rest) {
       const sha = (await repo.ref(`refs/tags/${name}`)) ?? fail(`error: tag '${name}' not found.`, 1);
@@ -2197,19 +2099,51 @@ const revParse: Command = async (p, args, repo) => {
 const lsFiles: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
-    'som',
-    { others: 'o', stage: 's', modified: 'm', 'exclude-standard': 'x' },
+    'somudcz',
+    {
+      others: 'o',
+      stage: 's',
+      modified: 'm',
+      unmerged: 'u',
+      deleted: 'd',
+      cached: 'c',
+      'exclude-standard': 'x',
+      'error-unmatch': 'strict'
+    },
     { args, status: 129 }
   );
   const match = matcher(p, repo, rest.length ? rest : p.cwd === repo.root ? [] : ['.']);
-  if (opts.o || opts.m) {
+  const end = opts.z ? '\0' : '\n';
+  const lines: string[] = [];
+  if (opts.o || opts.m || opts.d) {
     const state = await repo.status();
-    return (opts.o ? state.untracked : [...state.unstaged.keys()])
-      .filter(match)
-      .forEach((path) => p.line(shown(p, repo, path)));
+    if (opts.o) lines.push(...state.untracked);
+    if (opts.m) lines.push(...state.unstaged.keys());
+    if (opts.d) lines.push(...[...state.unstaged].filter(([, l]) => l === 'D').map(([path]) => path));
   }
-  for (const e of await repo.index())
-    if (match(e.path)) p.line(opts.s ? `${e.mode} ${e.sha} ${e.stage}\t${e.path}` : shown(p, repo, e.path));
+  const index = await repo.index();
+  if (opts.strict)
+    for (const spec of rest) {
+      const one = matcher(p, repo, [spec]);
+      if (!index.some((e) => one(e.path)))
+        fail(
+          `error: pathspec '${spec}' did not match any file(s) known to git\nDid you forget to 'git add'?`,
+          1
+        );
+    }
+  if (opts.u || opts.s) {
+    for (const e of index)
+      if (match(e.path) && (!opts.u || e.stage))
+        p.out(`${e.mode} ${e.sha} ${e.stage}\t${shown(p, repo, e.path)}${end}`);
+    return;
+  }
+  if (opts.c || !(opts.o || opts.m || opts.d)) lines.push(...index.map((e) => e.path));
+  p.out(
+    [...new Set(lines)]
+      .filter(match)
+      .map((path) => shown(p, repo, path) + end)
+      .join('')
+  );
 };
 const revList: Command = async (p, args, repo) => {
   const { opts, rest } = options(
@@ -2240,14 +2174,26 @@ const describe: Command = async (p, args, repo) => {
   );
   const start = await readName(p, repo, rest[0] ?? 'HEAD');
   const tags = new Map<string, string>();
-  for (const { name } of await repo.refs('refs/tags/'))
-    tags.set((await repo.resolve(`refs/tags/${name}`)) ?? '', name);
+  let light = 0;
+  for (const { name, sha } of await repo.refs('refs/tags/')) {
+    const target = (await repo.resolve(`refs/tags/${name}`)) ?? '';
+    if (opts.tags || target !== sha) tags.set(target, name);
+    else light++;
+  }
   const line = await repo.history([start]);
   const at = line.findIndex((c) => tags.has(c.sha));
-  if (at < 0 && !opts.always) fail('fatal: No names found, cannot describe anything.');
+  const extra = at < 0 ? 0 : line.length - (await repo.ancestors(line[at].sha)).size;
+  if (at < 0 && !opts.always)
+    fail(
+      light
+        ? `fatal: No annotated tags can describe '${start}'.\nHowever, there were unannotated tags: try --tags.`
+        : 'fatal: No names found, cannot describe anything.'
+    );
   const state = opts.dirty ? await repo.status() : null;
   const name =
-    at < 0 ? short(start) : `${tags.get(line[at].sha)}${at || opts.long ? `-${at}-g${short(start)}` : ''}`;
+    at < 0
+      ? short(start)
+      : `${tags.get(line[at].sha)}${extra || opts.long ? `-${extra}-g${short(start)}` : ''}`;
   p.line(name + (state && state.staged.size + state.unstaged.size ? '-dirty' : ''));
 };
 async function hashFiles(p: Proc, args: string[]): Promise<void> {
@@ -2275,7 +2221,7 @@ const reflog: Command = async (p, args, repo) => {
     return;
   }
   const lines = ((await repo.text('logs/HEAD')) ?? '').split('\n').filter(Boolean).reverse();
-  const names = await decorations(repo);
+  const names = p.isTty ? await decorations(repo) : new Map<string, string[]>();
   await page(
     p,
     lines
@@ -2314,23 +2260,37 @@ const clean: Command = async (p, args, repo) => {
   }
 };
 const blame: Command = async (p, args, repo) => {
-  const [name] = args.filter((a) => !a.startsWith('-'));
-  if (!name) fail('usage: git blame [<options>] <file>', 129);
-  const path = inRepo(p, repo, name);
-  const head = await repo.head();
-  if (!head.sha || !(await repo.tree(head.sha)).has(path))
-    return fail(`fatal: no such path '${path}' in HEAD`);
+  const { opts, rest } = options(
+    p,
+    'slewL:MC',
+    { 'show-email': 'e', 'date:': 'date' },
+    { args: args.filter((a) => a !== '--'), status: 129 }
+  );
+  const name = rest.pop() ?? fail('usage: git blame [<options>] [<rev-opts>] [<rev>] [--] <file>', 129);
+  let path = inRepo(p, repo, name);
+  const start = rest[0] ? await readName(p, repo, rest[0]) : (await repo.head()).sha;
+  if (!start || !(await repo.tree(start)).has(path))
+    return fail(`fatal: no such path '${path}' in ${rest[0] ?? 'HEAD'}`);
   const load = async (sha: string | undefined): Promise<string[] | null> => {
     const entry = sha ? (await repo.tree(sha)).get(path) : undefined;
     return entry ? splitLines(textOf((await repo.objects.read(entry.sha)).data)) : null;
   };
-  const lines = (await load(head.sha)) as string[];
+  const lines = (await load(start)) as string[];
   const owner: (Commit | undefined)[] = lines.map(() => undefined);
-  let at = await repo.objects.commit(head.sha);
+  const origin = lines.map(() => path);
+  let at = await repo.objects.commit(start);
   let map = lines.map((_, i) => i);
   let text = lines;
   for (;;) {
+    p.job.check();
+    const current = path;
     const parent = at.parents[0];
+    // Where the file does not exist yet it may have had another name.
+    if (parent && !(await repo.tree(parent)).has(path))
+      path =
+        (await withMoves(repo, compare(await repo.tree(parent), await repo.objects.flatten(at.tree)))).find(
+          (c) => c.path === path
+        )?.from ?? path;
     const old = await load(parent);
     const kept = new Map<number, number>();
     if (old) {
@@ -2344,35 +2304,64 @@ const blame: Command = async (p, args, repo) => {
     map = map.map((pos, i) => {
       if (pos < 0) return pos;
       const next = kept.get(pos);
-      if (next === undefined) owner[i] = at;
+      if (next === undefined) [owner[i], origin[i]] = [at, current];
       return next ?? -1;
     });
     if (!old || map.every((m) => m < 0)) break;
     text = old;
     at = await repo.objects.commit(parent);
   }
-  const wide = Math.max(...owner.map((o) => o?.author.name.length ?? 0));
+  const who = (c: Commit): string => (opts.e ? `<${c.author.email}>` : c.author.name);
+  const wide = Math.max(...owner.map((o) => who(o as Commit).length));
+  const width = String(lines.length).length;
+  const moved = origin.some((name) => name !== origin[0]);
+  const far = Math.max(...origin.map((name) => name.length));
+  const [first = 1, last = lines.length] =
+    typeof opts.L === 'string'
+      ? opts.L.split(',').map((n, i, all) =>
+          n.startsWith('+') ? Number(all[0]) + Number(n) - 1 : n ? Number(n) : i ? lines.length : 1
+        )
+      : [];
+  if (first > lines.length) fail(`fatal: file ${path} has only ${plural(lines.length, 'line')}`);
   await page(
     p,
     lines
       .map((l, i) => {
         const c = owner[i] as Commit;
-        return `${c.parents.length ? c.sha.slice(0, 8) : `^${c.sha.slice(0, 7)}`} (${c.author.name.padEnd(wide)} ${date(p, c.author, 'iso')} ${String(i + 1).padStart(String(lines.length).length)}) ${l}\n`;
+        const size = opts.l ? 40 : 8;
+        const sha = c.parents.length ? c.sha.slice(0, size) : `^${c.sha.slice(0, size - 1)}`;
+        const by = opts.s
+          ? ''
+          : `(${who(c).padEnd(wide)} ${date(p, c.author, typeof opts.date === 'string' ? opts.date : 'iso')} `;
+        const file = moved ? `${origin[i].padEnd(far)} ` : '';
+        return `${sha} ${file}${by}${String(i + 1).padStart(width)}) ${l}\n`;
       })
+      .slice(first - 1, last)
       .join('')
   );
 };
 const shortlog: Command = async (p, args, repo) => {
-  const { sha } = await repo.head();
-  const people = new Map<string, string[]>();
-  for (const c of sha ? await repo.history([sha]) : [])
-    people.set(c.author.name, [...(people.get(c.author.name) ?? []), subject(c.message)]);
-  const rows = [...people].sort((a, b) =>
-    args.some((x) => /^-\w*n/.test(x)) ? b[1].length - a[1].length : a[0] < b[0] ? -1 : 1
+  const { opts, rest } = options(
+    p,
+    'nse',
+    { numbered: 'n', summary: 's', email: 'e', all: 'all', 'no-merges': 'nomerges' },
+    { args, status: 129 }
   );
+  const range = /^(.*?)\.\.(.*)$/.exec(rest[0] ?? '');
+  const start = opts.all
+    ? (await repo.refs('refs/heads/')).map((r) => r.sha)
+    : [await readName(p, repo, range ? range[2] || 'HEAD' : (rest[0] ?? 'HEAD'))];
+  const stop = range ? await repo.ancestors(await readName(p, repo, range[1])) : undefined;
+  const people = new Map<string, string[]>();
+  for (const c of await repo.history(start, Infinity, stop)) {
+    if (opts.nomerges && c.parents.length > 1) continue;
+    const name = opts.e ? `${c.author.name} <${c.author.email}>` : c.author.name;
+    people.set(name, [...(people.get(name) ?? []), subject(c.message)]);
+  }
+  const rows = [...people].sort((a, b) => (opts.n ? b[1].length - a[1].length : a[0] < b[0] ? -1 : 1));
   for (const [name, list] of rows)
     p.out(
-      args.some((x) => /^-\w*s/.test(x))
+      opts.s
         ? `${String(list.length).padStart(6)}\t${name}\n`
         : `${name} (${list.length}):\n${list
             .reverse()
@@ -2415,7 +2404,9 @@ const COMMANDS: Record<string, Command> = {
   'cat-file': catFile,
   clean,
   blame,
-  shortlog
+  shortlog,
+  whatchanged: (p, args, repo) => log(p, ['--no-merges', '--stat', ...args], repo),
+  ...MORE
 };
 const lsRemote = async (p: Proc, args: string[]): Promise<number | void> => {
   const { opts, rest } = options(
@@ -2554,6 +2545,7 @@ export const git: Program = async (p) => {
   const free = ANYWHERE[verb];
   if (free) return free(proc, rest);
   const command = COMMANDS[verb];
+  if (ABSENT.has(verb)) return fail(`[mirrorworld] git ${verb} is not part of the git of this world.`, 1);
   if (!command) {
     const near = closest(verb);
     return fail(

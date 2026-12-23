@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as brainApi from '@/brain';
 import { slices } from '@/kernel/slice';
 import { rememberActor } from './actors';
-import { fameOf, fameText, fansAmong, knownFor, stanceLine, stanceOf } from './fame';
+import { fameOf, famesIn, fameText, fansAmong, knownFor, stanceLine, stanceOf } from './fame';
 import { orgActor, findOrg } from './orgs';
 import { persona } from './personas';
 import { secrets } from './settings';
@@ -10,6 +10,7 @@ import { secrets } from './settings';
 const blank = slices.exportAll();
 const answer = {
   known: 'everybody',
+  names: ['Claude', 'Claude Code'],
   settled: ['it makes Claude', 'it has brought out Claude models for years', 'millions use it every day'],
   fans: ['Claude Code'],
   users: ['the usage limits'],
@@ -51,6 +52,32 @@ it('gives everybody one opinion, and most of them are fans', async () => {
   expect(after.filter((one, i) => stances[i] === 'fan' && one === 'critic')).toEqual([]);
   expect(after.filter((one) => one === 'fan').length).toBeLessThan(fans);
   expect(fansAmong(10, people, fame)).toMatch(/^At least 5 of them are by FANS and 2 by people who use/);
+});
+
+it('finds a name in a text also when only its product is mentioned', async () => {
+  expect(famesIn('Google pauses sign-ups for Claude')).toEqual([]);
+  vi.spyOn(brainApi.brain, 'json').mockResolvedValue(answer as never);
+  const fame = await fameOf(anthropic());
+  expect(famesIn('Google pauses sign-ups for Claude, for now')).toEqual([fame]);
+  expect(famesIn('Anthropic?')).toEqual([fame]);
+  expect(famesIn('Claudette opens a shop in Philanthropic Street')).toEqual([]);
+});
+
+it('gives a loved name its fans however Claude counts them today', async () => {
+  const counted = { fans: 20, users: 30, rivals: 10, critics: 30, others: 10 };
+  vi.spyOn(brainApi.brain, 'json').mockResolvedValue({ ...answer, heart: 'loved', shares: counted } as never);
+  const { shares } = (await fameOf(anthropic()))!;
+  expect(shares.fan).toBeGreaterThan(40);
+  expect(shares.critic).toBeLessThan(11);
+});
+
+it('tells how somebody stands to it, and how they feel only under a certain post', async () => {
+  vi.spyOn(brainApi.brain, 'json').mockResolvedValue(answer as never);
+  const fame = (await fameOf(anthropic()))!;
+  const fan = people.find((one) => stanceOf(one, fame) === 'fan')!;
+  expect(stanceLine(fan, fame, 0)).toBe('; FAN of Anthropic');
+  expect(stanceLine(fan, fame, 0, 'post')).toMatch(/^; FAN of Anthropic, \w/);
+  expect(fameText(fame, 'event', 'event')).toMatch(/is this event good news/);
 });
 
 it('lets what the player did to somebody count for more', async () => {

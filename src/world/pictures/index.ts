@@ -4,8 +4,12 @@
 import type { MediaItem } from '@/contracts/common';
 import type { DrawRequest } from './draw';
 
-export { look, shown } from './look';
+export { foundBy, inWords, look, saidWithout, shown } from './look';
 export type { DrawRequest };
+
+/** A GIF of the real search that says what somebody wants to say, or none. */
+export const chooseGif = async (wanted: { words: string; means: string }): Promise<MediaItem | undefined> =>
+  (await import('./choose-gif')).chooseGif(wanted);
 
 /** The easel, its typefaces and marks are loaded with the first picture somebody makes. */
 export const draw = async (request: DrawRequest): Promise<MediaItem | null> =>

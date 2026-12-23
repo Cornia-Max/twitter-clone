@@ -115,7 +115,8 @@ function Layout({
           {(followers !== undefined || following !== undefined) && (
             <p className='mb-3 flex items-center gap-1 text-sm text-(--c-fg2)'>
               <Icon name='people' /> <b className='font-semibold text-(--c-fg)'>{compact(followers ?? 0)}</b>{' '}
-              followers · <b className='font-semibold text-(--c-fg)'>{compact(following ?? 0)}</b> following
+              {followers === 1 ? 'follower' : 'followers'} ·{' '}
+              <b className='font-semibold text-(--c-fg)'>{compact(following ?? 0)}</b> following
             </p>
           )}
           {line('organization', about.company)}

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
-import { mirror } from '@/mirror';
 import { notifications } from '@/world/comms';
 import { accountById, accountOfActor, me } from './accounts';
 import { alike, momentOf, readWith, select, settle } from './crowd';
@@ -16,7 +15,17 @@ import { planCrowd, writeCrowd } from './waves';
 import type { Said } from './crowd';
 import type { StoredPost } from './types';
 
-vi.mock('@/world/pictures', () => ({ draw: vi.fn(), look: vi.fn(async () => {}), shown: vi.fn() }));
+vi.mock('@/world/pictures', () => ({
+  chooseGif: vi.fn(async () => ({
+    id: 'gif_1',
+    kind: 'gif',
+    url: 'https://media.tenor.com/1.mp4',
+    provenance: 'mirrored'
+  })),
+  draw: vi.fn(),
+  look: vi.fn(async () => {}),
+  shown: vi.fn()
+}));
 
 const say = (text: string, to = 0, rest: object = {}): Said => ({ by: 'a', to, text, appeal: 3, ...rest });
 const WORDS = ['oven', 'ferry', 'socks', 'violin', 'gravel', 'lemon', 'anchor', 'candle', 'tunnel', 'pepper'];
@@ -103,20 +112,6 @@ describe('choosing', () => {
 
 describe('under a post of the player', () => {
   beforeEach(async () => {
-    vi.spyOn(mirror, 'gifs').mockResolvedValue({
-      gifs: [
-        {
-          id: 'g',
-          title: 'clap',
-          url: 'https://media.tenor.com/g.gif',
-          thumbUrl: '',
-          sourceUrl: '',
-          width: 10,
-          height: 10
-        }
-      ],
-      topics: []
-    });
     await openTestWorld();
   });
   afterEach(closeTestWorld);

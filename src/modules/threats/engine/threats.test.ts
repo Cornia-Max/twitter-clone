@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
@@ -428,6 +429,50 @@ describe('attacks', () => {
     await vfs.write('hf_moe', '/README.md', '# moe');
     await refresh();
     expect(allIncidents()[0]).toMatchObject({ kind: 'defacement', status: 'over' });
+  });
+
+  it('a GitHub token that stood in one commit opens the private repositories, and the key in them', async () => {
+    const pat = ['ghp', 'aB3dE5gH7jK9mN1pQ2rS4tU6vW8xY0zAbCdE'].join('_');
+    let live = true;
+    const close = security.issuer({
+      id: 'github',
+      name: 'GitHub',
+      looksLike: /^ghp_/,
+      check: async () => (live ? { label: 'the GitHub token "ci" of arivera', can: ['read', 'write'] } : null)
+    });
+    part('github', {
+      opens: () => [
+        { fullName: 'arivera/engine', volume: 'gh_engine', private: true, defaultBranch: 'main' },
+        { fullName: 'arivera/site', volume: 'gh_site', private: false, defaultBranch: 'main' }
+      ]
+    });
+    await vfs.write('gh_engine', '/main.py', 'print(1)');
+    await vfs.write('gh_engine', '/deploy.sh', `export HF_TOKEN=${TOKEN}`);
+    valid.add(TOKEN);
+    bus.emit('github.secret', {
+      fullName: 'arivera/site',
+      issuer: 'GitHub',
+      path: 'ci.yml',
+      secret: pat,
+      at: clock.now()
+    });
+    await vi.waitFor(() => expect(openings().some(({ ref }) => ref === 'github')).toBe(true));
+    const thief = crew(['keys']);
+    await does(thief, 'use_found_key');
+    expect(allIncidents()[0]).toMatchObject({
+      kind: 'data_theft',
+      status: 'held',
+      target: 'arivera/engine',
+      taken: { records: 2 }
+    });
+    await vi.waitFor(() =>
+      expect(openings().find(({ ref }) => ref === 'huggingface')?.where).toBe(
+        'in deploy.sh of the private repository arivera/engine'
+      )
+    );
+    live = false;
+    expect((await look(true)).map(({ ref }) => ref)).not.toContain('github');
+    close();
   });
 });
 

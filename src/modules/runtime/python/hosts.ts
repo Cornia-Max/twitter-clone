@@ -18,6 +18,8 @@ import type { SimRequest, SimResponse } from '@/contracts/web';
 /** What a host function knows about the program that calls it. Lives as long as the interpreter has this machine. */
 export interface PythonCaller {
   host: Host;
+  /** The virtual environment it runs in. */
+  venv?: string;
   sessionId: string;
   /** Answers input() of the code that runs right now. */
   readLine?: PythonExecOptions['readLine'];
@@ -312,7 +314,8 @@ registerPythonHost<{ pid: number; ms: number }>('shell.read', async ({ pid, ms }
   run.out = run.err = '';
   if (code === null) return { out, err, code };
   runs.delete(pid);
-  return { out, err, code, pip: caller.host.pipPackages(), added: Object.keys(caller.host.record.pip) };
+  const { host, venv } = caller;
+  return { out, err, code, pip: host.pipPackages(venv), added: host.addedPip(venv) };
 });
 registerPythonHost<{ pid: number; signal: number }>('shell.signal', ({ pid, signal }, { host }) => {
   const run = runs.get(pid);

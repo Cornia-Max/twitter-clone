@@ -58,8 +58,6 @@ export class Fs {
       /** Whom a path belongs to when nobody changed that. */
       owner: (path: string) => string;
       bootedAt: () => Ms;
-      /** Size a file claims to have (weights recorded by the ML engine). */
-      nominal?: (volume: string, path: string) => number | undefined;
       /** Bytes left on the disk that holds a path. */
       free?: (path: string) => Promise<number>;
     }
@@ -148,7 +146,7 @@ export class Fs {
         path: real,
         name: basename(real),
         type: attr?.link !== undefined ? 'link' : (attr?.node ?? type),
-        size: type === 'dir' ? 4096 : (attr?.size ?? this.options.nominal?.(volume, inner) ?? size),
+        size: type === 'dir' ? 4096 : (attr?.size ?? size),
         stored: size,
         mtime: attr?.time?.base === mtime ? attr.time.at : mtime,
         mode: attr?.link !== undefined ? 0o777 : (attr?.mode ?? defaultMode(real, type)),

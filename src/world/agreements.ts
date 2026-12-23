@@ -504,12 +504,13 @@ function stopWatching(agreement: Agreement): void {
   }
 }
 
+/** Whoever misses one instalment of a settlement owes all that are left. */
 const unpaid = (agreement: Agreement, by: Obligation['by']): Cents =>
-  agreement.obligations.reduce(
-    (sum, o) =>
-      sum + (o.by === by && o.status === 'missed' && o.check?.kind === 'payment' ? o.check.amountCents : 0),
-    0
-  );
+  agreement.obligations.reduce((sum, o) => {
+    if (o.by !== by || o.status !== 'missed' || o.check?.kind !== 'payment') return sum;
+    const left = agreement.kind === 'settlement' && o.times ? Math.max(1, o.times - (o.done ?? 0)) : 1;
+    return sum + o.check.amountCents * left;
+  }, 0);
 
 /** The player broke it: a deadline that was never made good, or something the contract forbids. Damages fall due. */
 export function breachAgreement(id: Id, what: string, at: Ms = clock.now()): void {

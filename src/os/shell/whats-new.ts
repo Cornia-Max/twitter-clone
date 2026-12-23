@@ -42,6 +42,38 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'feed-knows-the-names',
+    at: '2026-12-23T03:05Z',
+    title: 'The feed knows who is who',
+    text: 'When a big company has news, its fans are happy, its users make plans and fans of a rival roll their eyes. Nobody asks for proof of what everybody knows. An hour later people talk about something else.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/home' }
+  },
+  {
+    id: 'more-test-sites',
+    at: '2026-12-23T03:05Z',
+    title: 'Three more test sites follow new models',
+    text: 'Epoch AI, ARC Prize and SWE-bench now list the models of this world too, each in its own time. SWE-bench only takes what a lab hands in: if you run one, tap Hand in under Products. Their charts and tables work now.',
+    app: 'chrome',
+    open: { label: 'Open ARC Prize', url: 'https://arcprize.org/leaderboard' }
+  },
+  {
+    id: 'story-of-this-world',
+    at: '2026-12-23T03:05Z',
+    title: 'Say what is true',
+    text: 'Write down what is true in this world, who knows it, and attach proof. Everybody lives with it.',
+    app: 'story',
+    open: { label: 'Open Story', app: 'story', path: '/' }
+  },
+  {
+    id: 'gifs-are-understood',
+    at: '2026-12-23T03:05Z',
+    title: 'Everybody gets your GIFs',
+    text: 'A GIF counts as what it says: answer a company with a dumb Patrick Star and it knows you called it stupid. Irony is heard too. And when a company gets cheeky, people laugh, or cringe.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x' }
+  },
+  {
     id: 'anthropic-has-fans',
     at: '2026-12-23T02:15Z',
     title: 'Famous companies have fans',

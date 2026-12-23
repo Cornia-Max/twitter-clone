@@ -11,7 +11,8 @@ import { leaderboard } from '../race/board';
 import { changeModel, race } from '../race/state';
 import { release } from '../race/releases';
 import { toScale } from '../race/capability';
-import { startTests, tidyLists } from '.';
+import { handIn, startTests, tidyLists } from '.';
+import { SITES } from './sites';
 import { foundBy, tests } from './state';
 import { inWords, linesFor } from './status';
 import { dueAt } from './when';
@@ -183,7 +184,9 @@ describe('a task that was cut off too often', () => {
     release(model('openai/gpt-next', 'GPT Next', 175), 'Out now.');
     for (const { id } of pendingTasks('ailabs.test')) cancelTask(id);
     tidyLists();
-    expect(pendingTasks('ailabs.test')).toHaveLength(2);
+    expect(pendingTasks('ailabs.test').map(({ payload }) => payload.site)).toEqual(
+      expect.arrayContaining(['aa', 'arena', 'epoch'])
+    );
   });
 });
 
@@ -223,5 +226,48 @@ describe('the people of a test site', () => {
     void day.run({ text: 'Claude Next', amount: 5 });
     expect(tests.get().due['anthropic/claude-next'].aa).toBeCloseTo(clock.now() + 5 * DAY, -4);
     expect(pendingTasks('ailabs.test').filter(({ payload }) => payload.site === 'aa')).toHaveLength(1);
+  });
+});
+
+describe('a site that takes only what is handed in', () => {
+  it('gets to it a day or two later, and only once', () => {
+    release(model('anthropic/claude-next', 'Claude Next', 175), 'Out now.');
+    tests.set((s) => {
+      s.due = { ...s.due, 'anthropic/claude-next': { ...s.due['anthropic/claude-next'], swe: null } };
+    });
+    for (const { id, payload } of pendingTasks('ailabs.test')) if (payload.site === 'swe') cancelTask(id);
+    const line = () => linesFor('anthropic/claude-next').find(({ site }) => site === 'swe')!;
+    expect(inWords(line(), clock.now())).toBe('not handed in');
+    handIn('anthropic/claude-next');
+    handIn('anthropic/claude-next');
+    const waiting = pendingTasks('ailabs.test').filter(({ payload }) => payload.site === 'swe');
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0].payload.at - clock.now()).toBeGreaterThanOrEqual(DAY);
+    expect(line().state).toBe('waiting');
+  });
+});
+
+describe('the pages of sites with single tests', () => {
+  it('carry only results there is a source for', async () => {
+    race.set((s) => {
+      s.curves = [
+        { id: 'gpqa-diamond', name: 'GPQA Diamond' },
+        { id: 'arc-agi-2', name: 'ARC-AGI-2' }
+      ].map((curve) => ({ ...curve, half: 140, width: 8, max: 100, top: 100 })) as never;
+    });
+    const next = model('anthropic/claude-next', 'Claude Next', 175);
+    for (const [site, unknown] of [
+      ['epoch', 'frontiermath'],
+      ['arc', '—']
+    ] as const) {
+      const found = (await SITES[site].test(next, clock.now()))!;
+      expect(Object.keys(found.scores ?? {})).toHaveLength(1);
+      const pages = JSON.stringify(
+        SITES[site].pages!([{ model: next, found: { ...found, at: clock.now() } }])
+      );
+      expect(pages).toContain('Claude Next');
+      expect(pages.includes(unknown)).toBe(site === 'arc');
+    }
+    expect(await SITES.swe.test(next, clock.now())).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { clock, HOUR } from '@/kernel/clock';
+import { makeItTrue } from '@/world/story/open';
 import {
   block,
   deletePost,
@@ -79,6 +80,11 @@ export function PostMenu({ post, author }: { post: XPost; author: XAccount }): R
                         toast('Your post was deleted');
                       }
                     })
+                },
+                !!post.text.trim() && {
+                  label: 'Make it true',
+                  icon: icon('check'),
+                  onSelect: () => makeItTrue(post.text)
                 },
                 isSubscriber(author.id) &&
                   post.status === 'live' &&

@@ -128,4 +128,15 @@ describe('gaps are for what only the player knows', () => {
     expect(text).toBe('[how you are]. I call you tonight.');
     expect(helper.get().guesses['[how you are]']).toBe("I'm eating fine, just tired from work");
   });
+  it('sees numbers that are joined to a word, and leaves decisions alone', () => {
+    expect(withGaps('We had a 109-minute outage.', 'An outage?', '')).toBe(
+      'We had a [number]-minute outage.'
+    );
+    expect(withGaps('The 14-day limit is short.', 'You have 14 days.', '')).toBe(
+      'The 14-day limit is short.'
+    );
+    expect(asGuess('We stay on the floor.', [{ words: 'We stay', gap: 'whether you want to stay' }])).toBe(
+      'We stay on the floor.'
+    );
+  });
 });

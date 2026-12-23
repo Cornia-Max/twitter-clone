@@ -1,5 +1,6 @@
 import { tryService } from '@/kernel/services';
-import { masked, publicHalf } from './secrets';
+import { masked } from '@/world/key-shapes';
+import { publicHalf } from './secrets';
 import type { Unsubscribe } from '@/contracts/common';
 import type { KeyIssuer } from '@/contracts/security';
 import type { SimResponse } from '@/contracts/web';

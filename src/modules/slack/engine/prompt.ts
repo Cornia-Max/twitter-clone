@@ -7,6 +7,7 @@ import { didLately, jobNow } from '@/world/hands';
 import { recall } from '@/world/journal';
 import { shown } from '@/world/pictures';
 import { usd } from '@/world/money';
+import { insideMark } from '@/world/story/door';
 import { isActive, atWork, awake, userOf, zoneName, zoneOf } from './people';
 import { plain } from './markup';
 import { nameOf } from './notify';
@@ -55,6 +56,7 @@ export function personLine(ws: Workspace, id: UserId, now: Ms): string {
       busy && `at their computer with: ${busy.goal.split('\n')[0].slice(0, 120)}`,
       did && `really did at their computer, and nothing else there: ${did}`,
       actor && `writes: ${actor.voice}`,
+      !tryService('hq')?.insider(id) && insideMark(actor),
       actor?.relation.notes.length &&
         `remembers about the boss: ${actor.relation.notes
           .slice(-2)

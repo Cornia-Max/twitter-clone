@@ -11,7 +11,9 @@ type File = Omit<EmailAttachment, 'id'>;
 
 const READABLE = /^text\/|json|csv|xml|javascript|markdown|yaml|x-python|x-sh/;
 const visible = ({ mime, url }: File): Pick<MediaItem, 'kind' | 'url'> | null =>
-  /^(image|video)\//.test(mime) ? { kind: mime.startsWith('video') ? 'video' : 'image', url } : null;
+  /^(image|video)\//.test(mime)
+    ? { kind: mime.startsWith('video') ? 'video' : mime === 'image/gif' ? 'gif' : 'image', url }
+    : null;
 
 /** What somebody sees who opens a file: the beginning of a text, what a picture shows. */
 async function describe(file: File): Promise<string> {

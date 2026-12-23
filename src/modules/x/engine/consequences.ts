@@ -2,6 +2,7 @@ import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp, rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { noteAbout, rememberActor, getActor } from '@/world/actors';
+import { inWords } from '@/world/pictures/look';
 import { accountById, accountOfActor, audienceOf, findAccount, meet, patchAccount } from './accounts';
 import { momentOf, votesOn } from './crowd';
 import { poisson } from './impact';
@@ -59,7 +60,7 @@ export function addReplies(input: {
   let place = 0;
   for (const entry of input.replies) {
     const actor = entry && people.get(entry.by);
-    if (!entry || !actor || !(entry.text.trim() || entry.media || entry.picture || entry.shot)) {
+    if (!entry || !actor || !(entry.text.trim() || entry.media || entry.picture || entry.shot || entry.gif)) {
       written.push(undefined);
       continue;
     }
@@ -84,7 +85,7 @@ export function addReplies(input: {
     if (entry.point) reply.point = entry.point;
     Object.assign(reply, votesOn(entry.poll, at, Math.max(20, views * 0.03)));
     if (entry.spam) reply.status = 'limited';
-    if (entry.picture || entry.shot) reply.making = true;
+    if (entry.picture || entry.shot || entry.gif) reply.making = true;
     reply.waves = [
       bystanderWave({
         actor: { reach: audienceOf(known) },
@@ -98,7 +99,7 @@ export function addReplies(input: {
     if (entry.spam) continue;
     noteAbout(
       known.id,
-      `${quote ? 'quoted' : 'answered'} the player's X post "${post.text.replace(/\s+/g, ' ').slice(0, 90)}" with "${reply.text.replace(/\s+/g, ' ').slice(0, 90)}"`,
+      `${quote ? 'quoted' : 'answered'} the player's X post "${inWords(post.text, post.media).replace(/\s+/g, ' ').slice(0, 120)}" with "${reply.text.replace(/\s+/g, ' ').slice(0, 90)}"`,
       clamp(entry.feeling, -5, 5),
       3
     );
@@ -119,8 +120,8 @@ export function addReplies(input: {
   const fresh = written.slice(existing.length);
   putPosts(fresh.filter((p): p is StoredPost => !!p));
   for (const [i, reply] of fresh.entries()) {
-    const { picture, shot } = input.replies[i] ?? {};
-    if (reply && (picture || shot)) makePiece(reply.id, { picture, shot });
+    const { picture, shot, gif } = input.replies[i] ?? {};
+    if (reply && (picture || shot || gif)) makePiece(reply.id, { picture, shot, gif });
   }
   return fresh.filter((p): p is StoredPost => !!p);
 }

@@ -446,7 +446,7 @@ function Roles({ server }: { server: Server }): React.JSX.Element {
   return (
     <div>
       <p className='text-[14px] text-(--d-subtle)'>
-        Use roles to group your server members and assign permissions. Members use the colour of the highest
+        Use roles to group your server members and assign permissions. Members use the color of the highest
         role they have on this list.
       </p>
       <div className='mt-4 flex flex-wrap gap-2'>
@@ -580,11 +580,11 @@ function RoleEditor({
             onChange={(event) => setDraft({ ...draft, name: event.target.value })}
           />
           <div>
-            <div className='mb-2 font-medium text-(--d-strong)'>Role Colour</div>
+            <div className='mb-2 font-medium text-(--d-strong)'>Role Color</div>
             <div className='flex flex-wrap gap-2'>
               <button
                 type='button'
-                aria-label='No colour'
+                aria-label='No color'
                 aria-pressed={!draft.color}
                 className={cn(
                   'size-9 rounded-lg bg-[#81828a]',
@@ -596,7 +596,7 @@ function RoleEditor({
                 <button
                   key={color}
                   type='button'
-                  aria-label={`Colour ${color}`}
+                  aria-label={`Color ${color}`}
                   aria-pressed={draft.color === color}
                   className={cn(
                     'size-9 rounded-lg',
@@ -610,7 +610,7 @@ function RoleEditor({
                 className='relative size-9 overflow-hidden rounded-lg border border-(--d-line)'
                 style={{ background: 'conic-gradient(#f44,#fd4,#4d6,#4cf,#54f,#f4c,#f44)' }}
               >
-                <span className='sr-only'>Any colour</span>
+                <span className='sr-only'>Any color</span>
                 <input
                   type='color'
                   className='absolute inset-0 size-full opacity-0'

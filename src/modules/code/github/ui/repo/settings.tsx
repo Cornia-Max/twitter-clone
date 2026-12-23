@@ -9,6 +9,7 @@ import {
   setArchived,
   setVisibility
 } from '../../engine/repos';
+import { guardsPushes, scans, setProtection, shielding } from '../../engine/protection';
 import { fullNameOf, patchRepo } from '../../engine/state';
 import { A, usePage } from '../context';
 import { Icon } from '../icon';
@@ -16,6 +17,7 @@ import { Button, Check, Field, Flash, inputClass, Modal } from '../kit';
 import { NotFound } from '../not-found';
 import { Collaborators } from './collaborators';
 import { useRepo } from './context';
+import { useChosenInView } from '../use';
 import { useRefs } from './ref';
 import { RealSettings } from './real-settings';
 import type { RepoRecord } from '../../engine/types';
@@ -24,20 +26,27 @@ import type { IconName } from '../icon';
 const SECTIONS: { id: string; icon: IconName; label: string }[] = [
   { id: 'general', icon: 'gear', label: 'General' },
   { id: 'collaborators', icon: 'people', label: 'Collaborators' },
-  { id: 'branches', icon: 'git-branch', label: 'Branches' }
+  { id: 'branches', icon: 'git-branch', label: 'Branches' },
+  { id: 'security', icon: 'shield-lock', label: 'Advanced Security' }
 ];
 
 export function SettingsPage({ section }: { section: string }): React.JSX.Element {
   const { repo, mine, base } = useRepo();
+  const row = useChosenInView<HTMLElement>(section);
   if (!mine) return <NotFound />;
   if (!repo.own) return <RealSettings key={repo.fullName} />;
   return (
     <div className='mx-auto flex w-full max-w-[1280px] flex-col gap-6 px-4 py-6 @3xl:flex-row @3xl:px-8'>
-      <nav aria-label='Settings' className='flex shrink-0 gap-1 overflow-x-auto @3xl:w-64 @3xl:flex-col'>
+      <nav
+        ref={row}
+        aria-label='Settings'
+        className='no-scrollbar relative flex shrink-0 gap-1 overflow-x-auto @3xl:w-64 @3xl:flex-col'
+      >
         {SECTIONS.map(({ id, icon, label }) => (
           <A
             key={id}
             to={`${base}/settings${id === 'general' ? '' : `/${id}`}`}
+            aria-current={id === section ? 'page' : undefined}
             className={cn(
               'flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-sm hover:bg-(--c-hover)',
               id === section && 'bg-(--c-hover) font-semibold'
@@ -58,6 +67,8 @@ export function SettingsPage({ section }: { section: string }): React.JSX.Elemen
           <DefaultBranch own={repo.own} />
         ) : section === 'collaborators' ? (
           <Collaborators own={repo.own} />
+        ) : section === 'security' ? (
+          <Protection own={repo.own} />
         ) : (
           <General own={repo.own} />
         )}
@@ -69,6 +80,52 @@ export function SettingsPage({ section }: { section: string }): React.JSX.Elemen
 const Heading = ({ children }: { children: string }): React.JSX.Element => (
   <h2 className='mb-4 border-b border-(--c-line-soft) pb-2 text-2xl'>{children}</h2>
 );
+
+function Protection({ own }: { own: RepoRecord }): React.JSX.Element {
+  shielding.use((s) => ({ off: s.off[own.volume] }));
+  const [scan, push] = [scans(own), guardsPushes(own)];
+  const row = 'flex flex-wrap items-center gap-3 border-t border-(--c-line-soft) p-4 first:border-t-0';
+  return (
+    <section>
+      <Heading>Advanced Security</Heading>
+      {own.private && (
+        <Flash icon='info' className='mb-4'>
+          Secret Protection is free for public repositories. For this one it starts when you make it public.
+        </Flash>
+      )}
+      <div className='rounded-md border border-(--c-line) text-sm'>
+        <div className={row}>
+          <div className='min-w-0 flex-1 basis-60'>
+            <b className='font-semibold'>Secret Protection</b>
+            <p className='text-(--c-fg2)'>
+              Get alerts when secrets are detected in this repository, and manage alerts.
+            </p>
+          </div>
+          <Button
+            look={scan ? 'danger' : 'default'}
+            disabled={own.private}
+            onClick={() => setProtection(own, { scan: !scan })}
+          >
+            {scan ? 'Disable' : 'Enable'}
+          </Button>
+        </div>
+        <div className={row}>
+          <div className='min-w-0 flex-1 basis-60'>
+            <b className='font-semibold'>Push protection</b>
+            <p className='text-(--c-fg2)'>Block commits that contain supported secrets.</p>
+          </div>
+          <Button
+            look={push ? 'danger' : 'default'}
+            disabled={!scan}
+            onClick={() => setProtection(own, { push: !push })}
+          >
+            {push ? 'Disable' : 'Enable'}
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 function DefaultBranch({ own }: { own: RepoRecord }): React.JSX.Element {
   const { reload } = useRepo();

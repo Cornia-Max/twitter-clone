@@ -31,6 +31,8 @@ export interface SimArticle {
 export interface PressService {
   articles(): SimArticle[];
   article(url: string): SimArticle | undefined;
+  /** A newsroom writes about an event it has looked into itself. `outletActorId`: the paper, or one of its reporters. */
+  cover?(input: { outletActorId: Id; headlineId: Id; angle: string; at: Ms }): void;
 }
 
 declare module '@/kernel/bus' {

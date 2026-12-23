@@ -52,10 +52,15 @@ async function inTime(link: WorkerLink): Promise<void> {
 }
 
 /** An interpreter for this machine; waits while the limit is reached. */
-export async function take(host: Host, cwd: string, isWanted: () => boolean): Promise<WorkerLink | null> {
+export async function take(
+  host: Host,
+  cwd: string,
+  isWanted: () => boolean,
+  venv?: string
+): Promise<WorkerLink | null> {
   for (;;) {
     if (!isWanted()) return null;
-    const ready = [...parked.keys()].find((link) => link.host === host && !link.dead);
+    const ready = [...parked.keys()].find((link) => link.host === host && link.venv === venv && !link.dead);
     if (ready) {
       clearTimeout(parked.get(ready));
       parked.delete(ready);
@@ -90,7 +95,7 @@ export async function take(host: Host, cwd: string, isWanted: () => boolean): Pr
   }
   used.add(link);
   try {
-    await link.bind(host, cwd);
+    await link.bind(host, cwd, venv);
   } catch (error) {
     release(link);
     throw error;

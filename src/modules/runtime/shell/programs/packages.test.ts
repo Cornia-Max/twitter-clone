@@ -15,7 +15,8 @@ const PROJECTS: Record<string, Record<string, string[]>> = {
   'extra-thing': { '0.1': [] },
   // Listed, but the names of its files cannot be guessed.
   hidden: { '1.0': [] },
-  user: { '1.0': ['hidden'] }
+  user: { '1.0': ['hidden'] },
+  uv: { '0.14.0': [] }
 };
 vi.mock('@/mirror', () => ({
   mirror: {
@@ -150,5 +151,44 @@ describe('pip', () => {
     const { out } = await testShell().$('pip install closed');
     expect(out).toContain('Collecting helper (from closed)');
     expect(out).toContain('Successfully installed closed-2.9 helper-2.0');
+  });
+});
+
+describe('virtual environments', () => {
+  it('start empty and keep what is installed to themselves', async () => {
+    const { $ } = testShell();
+    const { out, err } = await $(
+      'cd /root; python3 -m venv v; . v/bin/activate; pip list | tail -n +3; pip install -q tool; pip freeze; which tool; deactivate; pip show tool; v/bin/pip freeze; rm -rf v; python3 -m venv v; v/bin/pip freeze; echo end'
+    );
+    expect(`${out}--\n${err}`.replace(/pip +[\d.]+/, 'pip')).toMatchInlineSnapshot(`
+      "pip
+      helper==2.0
+      tool==2.0
+      /root/v/bin/tool
+      helper==2.0
+      tool==2.0
+      end
+      --
+      WARNING: Package(s) not found: tool
+      "
+    `);
+  });
+  it('come from uv without pip, and one belongs to each project', async () => {
+    const { $ } = testShell();
+    const { out, err } = await $(
+      'cd /root; pip install -q uv 2>/dev/null; uv init demo; cd demo; uv add tool 2>/dev/null; grep -A2 dependencies pyproject.toml; ls -a; uv pip freeze; cd ..; pip show tool'
+    );
+    expect(`${out}--\n${err}`).toMatchInlineSnapshot(`
+      "dependencies = [
+          "tool>=2.0",
+      ]
+      .  ..  main.py  pyproject.toml  .python-version  README.md  .venv
+      helper==2.0
+      tool==2.0
+      --
+      Initialized project \`[36mdemo[39m\` at \`[36m/root/demo[39m\`
+      WARNING: Package(s) not found: tool
+      "
+    `);
   });
 });

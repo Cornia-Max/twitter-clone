@@ -34,7 +34,8 @@ export async function record(p: Proc, site: string, bin: string, release: Releas
   );
   await p.fs.save(`${at}/INSTALLER`, 'pip\n');
   // The shell brings some of them itself, for instance the ones that talk to this world's Hugging Face.
-  const scripts = Object.entries(release.scripts).filter(([name]) => !PIP_COMMANDS[name]);
+  const own = !!p.host.venv(bin.replace(/\/bin$/, ''));
+  const scripts = Object.entries(release.scripts).filter(([name]) => own || !PIP_COMMANDS[name]);
   if (!scripts.length) return;
   await p.fs.save(
     `${at}/entry_points.txt`,
@@ -96,7 +97,7 @@ export async function metadataOf(
 
 /** What installed distributions need and do not find, in pip's words. */
 export async function broken(p: Proc, site: string): Promise<string[]> {
-  const here = p.host.pipPackages();
+  const here = p.host.pipPackages(p.env.VIRTUAL_ENV);
   const out: string[] = [];
   for (const [name, version] of Object.entries(here)) {
     const metadata = await p.fs.readText(`${folder(site, name, version)}/METADATA`).catch(() => null);

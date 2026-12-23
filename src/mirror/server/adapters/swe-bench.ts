@@ -1,5 +1,5 @@
 import { escape } from './artificial-analysis/html';
-import { whenRead } from './when-read';
+import { simMark, whenRead } from './when-read';
 
 /* swebench.com brings all its results along as JSON and leaves it to a script to make a table of them. */
 
@@ -159,6 +159,32 @@ function boards(): void {
       });
       body.append(...rows);
     });
+  /** A row its owners have added is a copy of another one: its values follow its words, and its score gives it its place. */
+  const settle = (): void => {
+    for (const row of document.querySelectorAll<HTMLTableRowElement>('#leaderboard-container tr[data-mw]')) {
+      if (row.hasAttribute('data-settled')) continue;
+      row.dataset.settled = '';
+      const body = row.closest('tbody')!;
+      const scoreIn = (one: HTMLTableRowElement): number =>
+        Number(one.querySelector('.resolved-value')?.textContent) || 0;
+      const own = scoreIn(row);
+      for (const cell of row.cells) cell.dataset.value = cell.textContent?.trim().toLowerCase() ?? '';
+      const runs = row.querySelector('.centered-text');
+      if (runs && !runs.children.length) runs.textContent = '-';
+      const fill = row.querySelector<HTMLElement>('.resolved-fill');
+      const others = [...body.rows].filter((other) => other !== row);
+      if (fill) fill.style.width = `${Math.min(100, (own / Math.max(own, ...others.map(scoreIn))) * 100)}%`;
+      const next = others.find((other) => scoreIn(other) < own);
+      if (next) next.before(row);
+      else body.append(row);
+      [...body.rows].forEach((one, i) => (one.cells[0].textContent = String(i + 1)));
+    }
+  };
+  settle();
+  addEventListener('DOMContentLoaded', settle);
+  addEventListener('message', ({ source, data }) => {
+    if (source === parent && (data as { type?: string } | null)?.type === 'mirror:edit') settle();
+  });
   if (toggle) toggle.checked = true;
   open('Verified');
 }
@@ -178,5 +204,6 @@ export function sweBench(document: Document): string {
     .join('');
   // Charts of chosen runs and filters by facet are the work of the site's own code; without it they would be dead.
   for (const control of document.querySelectorAll('#compare-btn, .filter-menu-container')) control.remove();
+  document.head?.insertAdjacentHTML('beforeend', `<style>${simMark('.model-name')}</style>`);
   return whenRead(`(${boards})()`);
 }

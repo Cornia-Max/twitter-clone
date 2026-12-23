@@ -143,7 +143,7 @@ function Head({ navigate }: { navigate: Go }): React.JSX.Element {
   return (
     <header className='sticky top-0 z-10 shrink-0 border-b border-[#e3e8ed] bg-white shadow-[0_1px_2px_rgba(0,0,0,.08)]'>
       <div className='flex h-[53px] items-center justify-between px-[15px] @4xl:h-[65px] @4xl:pr-[65px] @4xl:pl-[50px]'>
-        <button onClick={() => go('/lawyers')}>
+        <button aria-label='UpCounsel home' onClick={() => go('/lawyers')}>
           <UpcounselLogo className='h-[27px] text-[#009ddc] @4xl:h-[34px]' />
         </button>
         <nav className='hidden items-center gap-[30px] font-semibold @4xl:flex'>

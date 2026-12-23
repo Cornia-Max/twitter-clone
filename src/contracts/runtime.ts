@@ -106,7 +106,13 @@ export interface RuntimeService {
     /** The process that starts it: $PPID. */
     parent?: number;
   }): ShellSession;
-  openPython(opts: { machineId?: Id; volume: string; cwd: string }): PythonSession;
+  openPython(opts: {
+    machineId?: Id;
+    volume: string;
+    cwd: string;
+    /** Directory of the virtual environment whose python this is. */
+    venv?: string;
+  }): PythonSession;
 }
 
 /**
@@ -198,6 +204,19 @@ export interface GitHubService {
   }): Promise<{ ok: true; sha: string } | { ok: false; error: string }>;
   /** What an account may do in a repository of this world: read it, or push to it as well. Null: it does not see it. */
   mayUse?(login: string, fullName: string): 'read' | 'write' | null;
+  /**
+   * Asked when the objects of a push have arrived, before the branch moves. What git prints when GitHub refuses it; null
+   * lets it in.
+   */
+  refusesPush?(push: {
+    fullName: string;
+    branch: string;
+    commits: { sha: string }[];
+  }): Promise<string | null>;
+  /** What somebody who holds this token sees and may push to, the private repositories included. */
+  opens?(token: string): { fullName: string; volume: string; private: boolean; defaultBranch: string }[];
+  /** The public repository of the player whose commits carry this mail address, readable for anybody who looks. */
+  showsMail?(email: string): Promise<string | null>;
   /** After a successful push; /.git and the files of the default branch are already up to date. */
   pushed?(push: {
     fullName: string;

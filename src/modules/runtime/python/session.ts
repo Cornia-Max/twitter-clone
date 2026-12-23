@@ -40,30 +40,33 @@ export class Session implements PythonSession {
   private connect(): Promise<WorkerLink | null> {
     this.show('loading', 'Starting Python');
     const epoch = ++this.epoch;
-    const link = take(this.host, this.options.cwd, () => this.status !== 'dead' && this.epoch === epoch).then(
-      (taken) => {
-        if (!taken) return null;
-        if (this.status === 'dead' || this.epoch !== epoch) {
-          release(taken);
-          return null;
-        }
-        this.current = taken;
-        taken.onProgress = () => this.show(this.status, taken.progress);
-        taken.onDeath = (reason) => {
-          release(taken);
-          if (this.current !== taken) return;
-          this.current = null;
-          this.show('dead', reason);
-        };
-        this.show(this.pending ? 'busy' : 'idle', '');
-        setTimeout(() => {
-          // A program would have started by now, so this is a notebook. Its first cell should not have to wait.
-          if (!this.used && this.current === taken) void taken.ask('prepare');
-          warmUp();
-        }, NOTEBOOK_MS);
-        return taken;
+    const link = take(
+      this.host,
+      this.options.cwd,
+      () => this.status !== 'dead' && this.epoch === epoch,
+      this.options.venv
+    ).then((taken) => {
+      if (!taken) return null;
+      if (this.status === 'dead' || this.epoch !== epoch) {
+        release(taken);
+        return null;
       }
-    );
+      this.current = taken;
+      taken.onProgress = () => this.show(this.status, taken.progress);
+      taken.onDeath = (reason) => {
+        release(taken);
+        if (this.current !== taken) return;
+        this.current = null;
+        this.show('dead', reason);
+      };
+      this.show(this.pending ? 'busy' : 'idle', '');
+      setTimeout(() => {
+        // A program would have started by now, so this is a notebook. Its first cell should not have to wait.
+        if (!this.used && this.current === taken) void taken.ask('prepare');
+        warmUp();
+      }, NOTEBOOK_MS);
+      return taken;
+    });
     link.catch((error: unknown) => this.show('dead', error instanceof Error ? error.message : String(error)));
     return link;
   }

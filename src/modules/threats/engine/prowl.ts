@@ -21,17 +21,20 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-/** Visits per day. An empty life with nothing open sees one in a month, a famous careless one several a week. */
+/** What is searched for by machines, whoever it belongs to. */
+const MACHINES: Opening['kind'][] = ['leaked_key', 'open_ssh', 'open_notebook'];
+
+/** Visits per day. An empty life with nothing open sees one in a month, a careless one several a day. */
 export function pull(open: Opening[], followers: number, earned: number): number {
   const loot = open
     .filter(({ kind }) => kind !== 'public_address')
     .reduce((sum, { worth }) => sum + worth, 0);
   const seen = clamp(Math.log10(followers + 1) / 6, 0, 1);
-  // Machines search the whole internet for keys and open ports, whoever they belong to.
-  const machines = open.some(({ kind }) => ['leaked_key', 'open_ssh', 'open_notebook'].includes(kind))
-    ? 0.5
-    : 0;
-  return clamp(0.03 + loot * (0.04 + seen * 0.2) + machines + Math.min(0.3, earned / 1_000_000), 0.03, 1.5);
+  // Machines search the whole internet for keys and open ports, whoever they belong to: every new commit within minutes,
+  // the addresses of all computers within days.
+  const has = (...kinds: Opening['kind'][]): boolean => open.some(({ kind }) => kinds.includes(kind));
+  const machines = has('leaked_key') ? 4 : has(...MACHINES) ? 0.5 : 0;
+  return machines + clamp(0.03 + loot * (0.04 + seen * 0.2) + Math.min(0.3, earned / 1_000_000), 0.03, 1);
 }
 
 const rate = (): number => {
@@ -102,10 +105,18 @@ export function startProwl(): Unsubscribe[] {
       );
       if (fitting.length) {
         // Those who once were paid come back first.
+        // A key or an open port is found by those who search for nothing else.
+        const machines = (crew: Crew): boolean =>
+          !honest(crew) &&
+          MACHINES.some((kind) => kinds.includes(kind) && crew.trades.includes(TRADE_OF[kind]));
         const crew = chaos.weighted(
           fitting.map((item) => ({
             item,
-            weight: 1 + Math.min(4, item.earnedCents / 50_000) + (honest(item) && program()?.open ? 1 : 0)
+            weight:
+              1 +
+              Math.min(4, item.earnedCents / 50_000) +
+              (honest(item) && program()?.open ? 1 : 0) +
+              (machines(item) ? 5 : 0)
           }))
         );
         threats.set((s) => void (s.crews[crew.actorId] && (s.crews[crew.actorId].lastAt = now)));

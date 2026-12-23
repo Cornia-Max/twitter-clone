@@ -282,7 +282,7 @@ export const ORGANISATION_KINDS: Kind[] = [
     by: 'self',
     signs: true,
     print: (c, at) => ({
-      title: 'Taxpayer details, in place of form W-9',
+      title: 'Taxpayer details, substitute for form W-9',
       date: longDay(at),
       blocks: [
         {
@@ -294,7 +294,10 @@ export const ORGANISATION_KINDS: Kind[] = [
             ['Subject to backup withholding', 'No']
           ]
         },
-        { text: `${c.name} confirms that the details above are correct.` },
+        {
+          // Whoever opens it would otherwise ask for the printed form, which nobody can send in this world.
+          text: `${c.name} certifies that the details above are correct. A signed substitute with these details stands in for the printed form.`
+        },
         GAME
       ]
     })

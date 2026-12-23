@@ -1,6 +1,6 @@
 import { bus } from '@/kernel/bus';
 import { helpIn } from '@/world/helper';
-import { sendText } from './texting';
+import { lineOf, sendText } from './texting';
 import { setBlocked } from './contacts';
 import { threadKey } from './numbers';
 import { changeThread, isSuspect, threadOf } from './threads';
@@ -21,7 +21,7 @@ export const startHelping = (): Unsubscribe =>
         lines: messages.slice(-60).map((m) => ({
           mine: m.direction === 'out',
           name: shown.name,
-          text: m.body,
+          text: lineOf(m).text,
           at: m.at
         })),
         stamp: messages.at(-1)?.id ?? 'new',

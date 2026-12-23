@@ -7,6 +7,8 @@ import asyncio
 import contextlib
 from concurrent.futures import Future
 
+from _mirror._patches import without_loop
+
 
 class _AtOnce:
     """The queue of a worker: what is put in is done by the time `put_nowait` returns."""
@@ -19,7 +21,8 @@ class _AtOnce:
         if item is None:
             return
         self._items += [item, None]
-        self._worker.run()
+        with without_loop():
+            self._worker.run()
 
     def get(self):
         return self._items.pop(0)

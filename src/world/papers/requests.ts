@@ -11,6 +11,7 @@ import { getActor } from '@/world/actors';
 import { fileOf, missing } from '@/world/account-desk/files';
 import { playerSites } from '@/world/account-desk/look';
 import { mail } from '@/world/comms';
+import { deniesOffice } from '@/world/helper/office';
 import { actorOfDomain, deskFor, ownHost } from '@/world/desks';
 import { findOrg, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
@@ -219,7 +220,8 @@ A form, application or request that the message says must be complete is one of 
 Use null and empty lists for what does not apply.
 The cards in <cabinet> are what one sends when somebody wants to see an ID; that is ordinary and safe.
 Never hand over a password, login code, access token, API key or card number.
-warning: one short sentence, only when the message looks like somebody fishing for data or money under a false name, or when it wants one of those secrets; otherwise null. It is about the sender, never about what was sent before or by which way. A company or office that asks for ordinary company papers, ID, proof of funds or tax forms in an ongoing matter is normal: null.
+warning: one short sentence, only when the message looks like somebody fishing for data or money under a false name, or when it wants one of those secrets; otherwise null. It is about the sender, never about what was sent before or by which way. A company or office that asks for ordinary company papers, ID, proof of funds or tax forms in an ongoing matter is normal: null. So are prices, deposits, invoices and discounts, and a lawyer or an office that claims something, sets a deadline or announces a court is no false name either: null. What <me> says about the position of the person is settled and never doubted.
+sign: the exact words of <message>, or its address, that give it away; null without a warning.
 reply: the complete answer to the sender in the voice of the person, first person, plain and friendly, no flattery: greeting, then point by point what is answered and what is attached, in the order of the sender, then what they want to happen next, then a sign-off with their name and company. Only facts from <me>. It speaks for them and never against them: what was asked for in <message> and before it stays as it is, no smaller order, discount or other wish of your own, no remark on weak points nobody asked about. What a document needs and <me> does not say is left out of it or becomes a question, never made up. Papers are called by their name in the cabinet and are attached. For a point that has a question write [[1]], [[2]] and so on where the answer goes. No other brackets. Language of the message.`;
 
 const Read = z.object({
@@ -238,6 +240,7 @@ const Read = z.object({
     })
   ),
   warning: z.string().nullable(),
+  sign: z.string().nullable(),
   reply: z.string()
 });
 
@@ -369,9 +372,29 @@ async function read(message: Message): Promise<Asked | undefined> {
     needs,
     reply: isOurs(answer.reply) ? answer.reply.trim().replace(KEYS, '') : '',
     // Who writes from an address that is theirs is who they say; doubts are for strangers.
-    warning: wrong ?? (genuine(message) ? undefined : answer.warning?.trim() || undefined)
+    warning: wrong ?? (genuine(message) ? undefined : doubtOf(message, answer))
   };
   return keep({ ...asked, lacked: lacking(asked) });
+}
+
+const FALSE_NAME =
+  /\b(?:fake|false|scam|phish\w*|fraud\w*|pretend\w*|impersonat\w*|pos(?:e|ing) as|not (?:an? )?(?:real|genuine)|passwords?|codes?|gift cards?|bank details)\b/i;
+/** A doubt counts when what it rests on really stands in the mail, and never when it doubts the player's own office. */
+function doubtOf(message: Message, { warning, sign }: z.infer<typeof Read>): string | undefined {
+  const text = warning?.trim();
+  if (!text || deniesOffice(message, text)) return undefined;
+  // A claim is serious, but it is no fraud. The writing help says what has to be said about it.
+  if (/\b(?:lawyer|counsel|court|lawsuit|legal|sue|claim)\b/i.test(text) && !FALSE_NAME.test(text))
+    return undefined;
+  if (sign === undefined) return text;
+  const flat = (words: string): string =>
+    words
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  const shown = flat(sign ?? '');
+  const there = flat(`${message.from.address ?? ''} ${message.subject ?? ''} ${message.text}`);
+  return shown.length > 2 && there.includes(shown) ? text : undefined;
 }
 
 /** Now and then the answer comes out in the voice of the one who asks. Then it is written anew when the papers are there. */

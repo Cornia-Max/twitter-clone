@@ -1,6 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
-import { atWork, helper, keyOf, readTalk, standingOf, suggest } from '@/world/helper';
-import type { Advice, HelperApp, Sent, Standing, Suggested, Talk } from '@/world/helper';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { usage } from '@/brain';
+import { secrets, settings } from '@/world/settings';
+import {
+  asleep,
+  atWork,
+  deputyFor,
+  hearsIn,
+  helper,
+  keyOf,
+  readTalk,
+  standingOf,
+  suggest,
+  whenDeputiesChange
+} from '@/world/helper';
+import type { Advice, Deputy, HelperApp, Sent, Standing, Suggested, Talk } from '@/world/helper';
 
 export interface Helped {
   talk?: Talk;
@@ -10,6 +23,10 @@ export interface Helped {
   busy?: string;
   problem?: string;
   standing?: Standing;
+  /** The autopilot answers here, so nobody else does. */
+  deputy?: Deputy;
+  /** "Answer for me" can be turned on here. */
+  offers: boolean;
   sent: Sent[];
   load: (again?: boolean) => void;
 }
@@ -32,6 +49,7 @@ export function useHelper(app: HelperApp, ref: string, version: unknown): Helped
     sent: s.sent
   }));
   const { busy, problem } = atWork.use((s) => ({ busy: s.busy[key], problem: s.problem[key] }));
+  const deputy = useDeputy(now);
   const load = useCallback((again?: boolean) => void suggest(app, ref, again), [app, ref]);
   return {
     talk: now,
@@ -39,10 +57,30 @@ export function useHelper(app: HelperApp, ref: string, version: unknown): Helped
     advice: state.advice && state.advice.stamp === now?.stamp ? state.advice : undefined,
     busy,
     problem,
-    standing: standingOf(app, ref),
+    standing: deputy ? undefined : standingOf(app, ref),
+    deputy,
+    offers: !deputy && hearsIn(app, ref),
     sent: state.sent.filter((one) => one.app === app && one.ref === ref),
     load
   };
+}
+
+function useDeputy(talk: Talk | undefined): Deputy | undefined {
+  // As text, because React compares it with the one before.
+  const one = useSyncExternalStore(
+    whenDeputiesChange,
+    () => JSON.stringify(deputyFor(talk) ?? null),
+    () => 'null'
+  );
+  return (JSON.parse(one) as Deputy | null) ?? undefined;
+}
+
+/** Why "Answer for me" would not answer right now: no key, or the budget of today is used up. */
+export function useAsleep(): string | undefined {
+  secrets.use((s) => !!s.anthropicKey);
+  settings.use((s) => s.dailyBudgetUsd);
+  usage.use((s) => s.totalUsd);
+  return asleep();
 }
 
 /** Whether the player wants the assistant's buttons in the apps at all. */

@@ -1,10 +1,13 @@
 import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { clock, DAY } from '@/kernel/clock';
+import { getActor } from '@/world/actors';
+import { headlines } from '@/world/headlines';
+import { orgOf } from '@/world/orgs';
 import { getPlayer, player } from '@/world/player';
 import { openComments } from './comments';
-import { openDesk } from './desk';
-import { outletActor, outlets, staff } from './outlets';
+import { openDesk, startStory } from './desk';
+import { outletActor, outletOfActor, outlets, staff } from './outlets';
 import { grantPressPowers } from './powers';
 import { press } from './state';
 import { openWritersRoom } from './write';
@@ -22,7 +25,26 @@ export const findArticle = (url: string, all: Article[] = press.get().articles):
   return all.find((article) => bare(article.url) === wanted);
 };
 
-provide('press', { articles: () => press.get().articles, article: (url) => findArticle(url) });
+provide('press', {
+  articles: () => press.get().articles,
+  article: (url) => findArticle(url),
+  cover: ({ outletActorId, headlineId, angle, at }) => {
+    const event = headlines.get().items.find(({ id }) => id === headlineId);
+    const actor = getActor(outletActorId);
+    const ours = outletOfActor(outletActorId);
+    const org = !ours && actor ? orgOf(actor) : undefined;
+    if (!event || !(ours || org?.sector === 'media')) return;
+    startStory({
+      outlet: ours?.id ?? org!.domain,
+      event,
+      angle,
+      kind: ours ? 'article' : 'brief',
+      // The one who was told it writes it, unless it was told to the paper as a whole.
+      authorId: ours && actor?.kind === 'persona' ? actor.id : undefined,
+      at
+    });
+  }
+});
 
 /** Hires everybody, once it is known which town the local paper is in. */
 function staffUp(): boolean {

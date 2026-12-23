@@ -29,9 +29,10 @@ export function testDeskPowers(actor: Actor): Power[] {
     .sort((a, b) => b.releasedAt - a.releasedAt)
     .slice(0, 5);
   const find = (text = ''): LabModel | undefined => namedModel(text, waiting)?.model;
-  const plan = ({ id, name }: LabModel): string => {
+  // Who tests it knows what its maker's own page may word badly: that it is out, and can be called by anybody.
+  const plan = ({ id, name, releasedAt }: LabModel): string => {
     const at = due[id]?.[site.id];
-    return `${name} (${at ? (at > now ? `planned for ${dayOf(at)}` : 'being tested') : 'not planned'})`;
+    return `${name} (out since ${dayOf(releasedAt)}, in its maker's public API; ${at ? (at > now ? `planned for ${dayOf(at)}` : 'being tested') : 'not planned'})`;
   };
   const list: Power[] = [
     {

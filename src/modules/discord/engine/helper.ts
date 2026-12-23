@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { getActor } from '@/world/actors';
 import { helpIn } from '@/world/helper';
+import { inWords } from '@/world/pictures';
 import { oneLine } from '@/brain/quote';
 import { dmName } from './dms';
 import { plainText } from './markdown';
@@ -25,7 +26,7 @@ export const startHelping = (): Unsubscribe =>
       if (!channel) return undefined;
       const server = serverOf(channel.serverId);
       const all = messagesIn(ref)
-        .filter(({ kind, text }) => kind === 'text' && text.trim())
+        .filter(({ kind, text, attachments }) => kind === 'text' && (text.trim() || attachments?.length))
         .slice(-30);
       const newest = all.findLast(({ authorId }) => authorId !== myId());
       const names = {
@@ -42,7 +43,7 @@ export const startHelping = (): Unsubscribe =>
         lines: all.map((m) => ({
           mine: m.authorId === myId(),
           name: nameIn(server, m.authorId),
-          text: plainText(m.text, names),
+          text: inWords(plainText(m.text, names), m.attachments),
           at: m.at
         })),
         stamp: all.at(-1)?.id ?? 'new',
@@ -76,6 +77,7 @@ export const startHelping = (): Unsubscribe =>
         .slice(0, 6)
         .map(({ id }) => id),
     path: (ref) => `/channels/${channelOf(ref)?.serverId ?? '@me'}/${ref}`,
+    hears: (ref) => !!channelOf(ref) && !channelOf(ref)!.serverId,
     listen: (arrived) =>
       bus.on('discord.message', (m) => {
         const channel = channelOf(m.channelId);

@@ -14,6 +14,7 @@ import { companyById, companyFor, factsOf } from '@/world/papers/facts';
 import { kindsFor } from '@/world/papers/kinds';
 import { lineOf } from '@/world/papers/make';
 import { getPlayer, playerName } from '@/world/player';
+import { playerKnows } from '@/world/story/door';
 import { getBrand } from '@/ui/brands';
 import { isOurs } from './state';
 import type { Agreement } from '@/contracts/agreements';
@@ -45,7 +46,11 @@ export function conversation({ lines, with: other }: Talk): string {
     return `[${when(line.at)}] ${oneLine(who)}: ${quoted(cut(line.text, newest ? LONG * 2 : LONG / 2) + files)}`;
   });
   if (lines.length > LINES) text.splice(1, 0, `[${lines.length - LINES} more messages in between]`);
-  return `<conversation>\n${text.join('\n')}\n</conversation>`;
+  // The assistants work without the rules of the world, so what a GIF is has to be said here.
+  const note = text.some((line) => /\[(?:gif|image|sent a)\b/i.test(line))
+    ? '\nIn square brackets stands what somebody sent as a picture: what it usually says and what it shows. It was said like words: take it as it is meant here, to whom and about what, and answer that, not the picture.'
+    : '';
+  return `<conversation>\n${text.join('\n')}\n</conversation>\nIrony counts as what it means: praise or applause for something that went wrong is scorn, not praise.${note}`;
 }
 
 const duty = (o: Agreement['obligations'][number], who: string): string =>
@@ -140,6 +145,42 @@ function past(talk: Talk, said: string): string[] {
     .map(({ entry }) => oneLine(`${day(entry.at)}: ${entry.text}`));
 }
 
+const NAMES = /(?<![@\w.-])(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi;
+const BROKEN =
+  /\b(?:outages?|down(?:time)?|offline|incidents?|degraded|broke|broken|unavailable|crash\w*|failures?)\b/i;
+
+/** What can be looked up about the thing they ask: whose a web address is, and what really failed at the company. */
+function lookedUp(talk: Talk, said: string): string[] {
+  const lines: string[] = [];
+  const owned = tryService('web')?.domains() ?? [];
+  const theirs = talk.address?.split('@')[1]?.toLowerCase();
+  if (/\b(?:domains?|names?|web address)\b/i.test(said))
+    for (const host of [
+      ...new Set((said.toLowerCase().match(NAMES) ?? []).map((n) => n.replace(/^www\./, '')))
+    ].slice(0, 4)) {
+      if (host === theirs) continue;
+      const mine = owned.find(({ name }) => name === host);
+      lines.push(
+        mine
+          ? `The web address ${host} is theirs, registered until ${day(mine.expiresAt)}.`
+          : `The web address ${host} is not among the ones they have registered here.`
+      );
+    }
+  const domain = companyIn(talk)?.domain;
+  if (domain && BROKEN.test(said)) {
+    const all = tryService('status')?.incidents(domain, 60).slice(0, 4) ?? [];
+    lines.push(
+      ...all.map(({ title, impact, components, from, resolvedAt, updates: [last] }) =>
+        oneLine(
+          `Outage on the public status page of ${domain}: ${title} (${impact}, ${components.slice(0, 4).join(', ')}), from ${when(from)} ${resolvedAt ? `until ${when(resolvedAt)}` : 'and not over'}${last ? `. ${last.text.slice(0, 260)}` : ''}`
+        )
+      ),
+      ...(all.length ? [] : [`No outage of ${domain} is on record in the last 60 days.`])
+    );
+  }
+  return lines;
+}
+
 export const saidIn = ({ subject = '', lines }: Talk): string =>
   [subject, ...lines.map(({ text }) => text)].join('\n');
 
@@ -169,7 +210,9 @@ function self(talk: Talk): string[] {
   const domains = (tryService('web')?.domains() ?? []).filter(({ releasedAt }) => !releasedAt).slice(-30);
   const elsewhere = [
     ...Object.keys(holdings.get().items).map(standing),
-    !talk.open && getPlayer()?.phone && `Their phone, only for somebody who has to call them: ${getPlayer()?.phone}`,
+    !talk.open &&
+      getPlayer()?.phone &&
+      `Their phone, only for somebody who has to call them: ${getPlayer()?.phone}`,
     domains.length > 0 && `Domains they own: ${domains.map(({ name }) => name).join(', ')}`
   ].filter((line) => !!line) as string[];
   if (!company) return [`${playerName()}. They have no company of their own.`, ...elsewhere];
@@ -205,7 +248,8 @@ export function knowledge(talk: Talk): string {
     ]),
     block('contracts_with_them', contracts(talk)),
     block('what_happened_before', past(talk, saidIn(talk))),
-    talk.facts && `<also_true>\n${talk.facts}\n</also_true>`
+    playerKnows(saidIn(talk), actor),
+    block('also_true', [...(talk.facts ? [talk.facts] : []), ...lookedUp(talk, saidIn(talk))])
   ]
     .filter(Boolean)
     .join('\n');

@@ -26,9 +26,10 @@ export const COMMAND_PACKAGE: Record<string, string> = {
   xxd: 'xxd',
   bc: 'bc',
   ping: 'iputils-ping',
-  dig: 'dnsutils',
-  nslookup: 'dnsutils',
-  host: 'dnsutils',
+  dig: 'bind9-dnsutils',
+  nslookup: 'bind9-dnsutils',
+  host: 'bind9-dnsutils',
+  whois: 'whois',
   traceroute: 'traceroute',
   nc: 'netcat-openbsd',
   neofetch: 'neofetch',
@@ -249,7 +250,7 @@ export const PREINSTALLED: Record<Exclude<HostKind, 'phone'>, Set<string>> = {
     )
   ),
   owned: new Set(
-    `${POD} htop screen iputils-ping dnsutils man-db bc netcat-openbsd traceroute xfsprogs dosfstools parted gdisk cloud-guest-utils mdadm lvm2 kmod psmisc acl cron software-properties-common lsof net-tools initramfs-tools grub2-common jq numactl xz-utils bzip2 zstd linux-tools-common ethtool iptables ufw netplan.io cloud-init gnupg locales ca-certificates needrestart unattended-upgrades apt-utils`
+    `${POD} htop screen iputils-ping dnsutils bind9-dnsutils man-db bc netcat-openbsd traceroute xfsprogs dosfstools parted gdisk cloud-guest-utils mdadm lvm2 kmod psmisc acl cron software-properties-common lsof net-tools initramfs-tools grub2-common jq numactl xz-utils bzip2 zstd linux-tools-common ethtool iptables ufw netplan.io cloud-init gnupg locales ca-certificates needrestart unattended-upgrades apt-utils`
       .split(' ')
       .filter((p) => !/^(zip|nodejs|npm)$/.test(p))
   )

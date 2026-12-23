@@ -414,7 +414,9 @@ async function open(firmId: Id, at: Ms): Promise<void> {
   const ready = edit(firmId, (f) => void (f.stage = 'ready'))!;
   record({
     key: `hq:${firmId}:open:${ready.since}`,
-    text: `${playerName()} got access to the internal console of ${ready.name}.`,
+    text: activeSeat(firmId)
+      ? `${playerName()} leads ${ready.name} as its ${activeSeat(firmId)!.title} and started work there.`
+      : `${playerName()} leads ${ready.name} as its owner and started work there.`,
     who: [firmId, ...peopleOf(ready).map(({ id }) => id)],
     weight: 0.35,
     mine: true,

@@ -1,6 +1,6 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
-import { clamp } from '@/kernel/rng';
+import { clamp, rng } from '@/kernel/rng';
 import { cancelTask, isScheduled, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
@@ -66,7 +66,8 @@ function planFor(model: LabModel, quiet = false): void {
   const known = tests.get().due[model.id] ?? {};
   for (const site of SITE_IDS) {
     if (known[site] !== undefined) continue;
-    const at = dueAt(model, site);
+    // Handing something in is up to whoever runs the lab.
+    const at = site === 'swe' && chairOf(model.labId) ? null : dueAt(model, site);
     // One that was on the market before there was a calendar, and whose day has not come yet, is treated like any other.
     if (at === null) setDue(model.id, site, null);
     else bringTo(model.id, site, at, quiet && at < clock.now());
@@ -195,6 +196,13 @@ function tellMaker(model: LabModel, site: SiteId, { at, place }: Found, facts: s
     group: `tests:${model.id}`,
     at
   });
+}
+
+/** The lab hands a model in. Checking the run takes a day or two. */
+export function handIn(modelId: string): void {
+  const model = modelById(modelId);
+  if (!model || !isTestable(model) || foundBy(modelId, 'swe') || tests.get().due[modelId]?.swe) return;
+  bringTo(modelId, 'swe', clock.now() + Math.round(rng(`${modelId}:handed-in`).float(1, 2) * DAY));
 }
 
 /** Somebody there decided not to wait for its turn. Returns what they found, or '' when it did not work out. */

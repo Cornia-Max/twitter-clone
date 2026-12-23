@@ -340,7 +340,9 @@ export default function XForms({ path, navigate }: SurfaceProps): React.JSX.Elem
   const [open, setOpen] = useState(false);
   const known = useKnown('x');
   const me = useAccount('x');
-  const page = plain(path);
+  const page = plain(path)
+    .replace(/^\/forms/, '/en/forms')
+    .replace(/forms\/(dmca|trademark)$/, 'forms/ipi/$1');
   const done = (result: Sent): Values | undefined => {
     if (result.case) setSent(result);
     return result.problems;

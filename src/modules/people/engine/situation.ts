@@ -4,6 +4,7 @@ import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { playerName } from '@/world/player';
 import { publicFacts, trueNumbers } from './facts';
+import { payOf } from './payroll';
 import { applicationOf, employeeOf, fileOf, hiring, jobOf, linkedin, memberOf, work } from './state';
 import { usd } from './words';
 import type { Actor } from '@/contracts/actors';
@@ -80,6 +81,7 @@ export function staffText(actorId: Id): string | null {
     open.length > 0
       ? `Working on: ${open.map((w) => `"${w.title}"${w.status === 'blocked' ? ` (waiting for an answer: ${w.result ?? ''})` : ''}`).join('; ')}.`
       : 'Nothing on their desk right now.',
+    payOf(employee.id),
     `What they see of the business: ${trueNumbers()}`
   ]
     .filter(Boolean)

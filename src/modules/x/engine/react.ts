@@ -6,7 +6,9 @@ import { chaos, clamp } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
 import { getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { publishHeadline } from '@/world/headlines';
 import { lookUp } from '@/world/lookup';
+import { inWords } from '@/world/pictures/look';
 import { accountById, playerLine } from './accounts';
 import { audienceOfPost, keepWatching } from './audience';
 import { circleOf } from './circles';
@@ -87,6 +89,8 @@ export function launchPost(post: StoredPost): void {
 const JUDGE_SYSTEM = `You decide how X reacts to one post by the player. You get the post, who posted it, where it was posted, and people who might scroll past it.
 Judge honestly, as a crowd of busy strangers would, or as the crowd in <standing> where one is given. Typical posts score 2 to 4 out of 10; 8 and above is what people screenshot. Bragging, vagueness, engagement bait and ads without substance score low on quality.
 - quality: is it good (funny, true, useful, beautiful, moving, news). hook: would a stranger stop scrolling. controversy: would people argue. usefulness: would people save it. spam: how much it looks like spam, a scam or a bulk ad.
+- funny: how many really laugh with it: 0 no joke in it, 3 it tries, 6 a good one, 9 the one everybody sends around. A GIF or a meme counts by what it says at this place. sharp: how hard it hits somebody, 0 for nobody. backfires: how much it turns against whoever posted it: forced, stale, beneath them, or on the wrong day, by what <happened_lately> and the news say; 0 for most posts, 7 and more when the joke itself becomes the embarrassment.
+- story: "" nearly always. Only when the way an account of a company or somebody known talks here is itself what people and newspapers will talk about: one neutral headline that says who did what to whom.
 - mood: how people feel about the player after reading it, -10 hostile to 10 delighted.
 - rule and severity: which X rule it breaks, if any. Rude opinions, swearing, criticism, jokes and self-promotion break nothing.
 - misleading: a factual claim that is wrong or missing essential context, important enough for a Community Note. note: that note in one or two dry sentences, else null.
@@ -110,6 +114,9 @@ const REPORTABLE: Partial<Record<RuleId, ReportReason>> = {
   sensitive_media: 'sensitive_media'
 };
 const reasonFor = (rule: RuleId): ReportReason => REPORTABLE[rule] ?? 'misleading';
+
+/** So many have to see how somebody talks before a newspaper finds it worth a line. */
+const TALK_OF_THE_DAY = 120_000;
 
 const ten = (value: number): number => clamp(value / 10, 0, 1);
 
@@ -135,6 +142,10 @@ async function judge(postId: Id, at: Ms): Promise<void> {
     controversy: z.number().describe('0 to 10'),
     usefulness: z.number().describe('0 to 10'),
     spam: z.number().describe('0 to 10'),
+    funny: z.number().describe('0 to 10'),
+    sharp: z.number().describe('0 to 10'),
+    backfires: z.number().describe('0 to 10'),
+    story: z.string(),
     mood: z.number().describe('-10 to 10'),
     rule: z.enum(['none', ...Object.keys(RULES)] as [RuleId, ...RuleId[]]),
     severity: z.number().describe('0 to 3: 0 fine, 1 borderline, 2 clear violation, 3 severe'),
@@ -208,7 +219,10 @@ ${facing(post)}`;
     hook: ten(verdict.hook),
     controversy: ten(verdict.controversy),
     usefulness: ten(verdict.usefulness),
-    spam: ten(verdict.spam)
+    spam: ten(verdict.spam),
+    funny: ten(verdict.funny),
+    sharp: ten(verdict.sharp),
+    backfires: ten(verdict.backfires)
   };
   const impact = impactOf({ seed: post.id, at: start, judgement, standing, stage, luck });
   // Nobody likes what they are angry about in their own answer.
@@ -321,6 +335,16 @@ ${facing(post)}`;
       },
       { at: start + chaos.float(0.5, 5) * HOUR, key: `x.note:${post.id}` }
     );
+  if (verdict.story.trim() && views > TALK_OF_THE_DAY)
+    publishHeadline({
+      at: start,
+      title: verdict.story.trim().slice(0, 140),
+      facts: `@${author.handle} (${author.name}) wrote on X: "${inWords(post.text, post.media).slice(0, 300)}".${above.length ? ` It answered: ${postLine(above.at(-1)!, { limit: 200 })}.` : ''} People ${judgement.backfires > 0.5 ? 'find it embarrassing or out of place' : judgement.funny > 0.5 ? 'laugh about it and show it around' : 'argue about the tone'}.`,
+      kind: 'other',
+      about: 'player',
+      importance: clamp(0.06 + (Math.log10(views) - 5) * 0.08, 0.05, 0.3),
+      tags: ['x', author.handle]
+    });
   const writer = verdict.dm && people.get(verdict.dm.by);
   if (verdict.dm && writer && (views > 1500 || writer.relation.familiarity > 15))
     bus.emit('x.stranger', {

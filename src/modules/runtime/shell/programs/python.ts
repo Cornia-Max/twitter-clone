@@ -61,10 +61,13 @@ class Interpreter {
   private caught = new Map<number, () => void>();
   /** IPython labels what a statement returns. */
   label = '';
-  constructor(private readonly p: Proc) {
+  constructor(
+    private readonly p: Proc,
+    venv?: string
+  ) {
     const { host } = p;
     try {
-      this.session = openPython({ machineId: host.machineId, volume: host.volume, cwd: p.cwd });
+      this.session = openPython({ machineId: host.machineId, volume: host.volume, cwd: p.cwd, venv });
     } catch (error) {
       throw new Fatal(`Python cannot start here: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -232,7 +235,11 @@ export const python: Program = async (p) => {
           false
         );
       await p.sleep(1200);
-      return createVenv(p, dir);
+      return createVenv(p, dir, {
+        pip: !args.includes('--without-pip'),
+        clear: args.includes('--clear'),
+        system: args.includes('--system-site-packages')
+      });
     }
     if (name === 'http.server') return httpServer(p, args);
     const command = MODULES[name]?.(args);
@@ -282,7 +289,11 @@ export const python: Program = async (p) => {
     extra = { filename: '<stdin>', fresh: true, argv: ['-', ...rest] };
   }
 
-  const interpreter = new Interpreter(p);
+  // Called by its full path, the machine's own python stays that, whatever is active.
+  const own =
+    p.argv[0].includes('/') && !(await p.fs.exists(p.path(p.argv[0]).replace(/[^/]+$/, '../pyvenv.cfg')));
+  const venv = own ? null : p.host.venv(await venvOf(p));
+  const interpreter = new Interpreter(p, venv ?? undefined);
   try {
     if (!repl) {
       const status = await interpreter.run(code, interactive ? { ...extra, fresh: false } : extra);
@@ -379,12 +390,12 @@ async function prompt(
 }
 
 export const ipython: Program = async (p) => {
-  if (p.args[0] === '--version') return p.line(p.host.pipPackages().ipython ?? '9.5.0');
+  if (p.args[0] === '--version') return p.line(p.host.pipPackages(p.env.VIRTUAL_ENV).ipython ?? '9.5.0');
   if (p.args[0] === '-c' || (p.args[0] && !p.args[0].startsWith('-'))) return p.exec(['python3', ...p.args]);
   const interpreter = new Interpreter(p);
   try {
     p.line(
-      `Python ${VERSION} (main, Nov  6 2025, 13:44:16) [GCC 13.3.0]\nType 'copyright', 'credits' or 'license' for more information\nIPython ${p.host.pipPackages().ipython ?? '9.5.0'} -- An enhanced Interactive Python. Type '?' for help.\n`
+      `Python ${VERSION} (main, Nov  6 2025, 13:44:16) [GCC 13.3.0]\nType 'copyright', 'credits' or 'license' for more information\nIPython ${p.host.pipPackages(p.env.VIRTUAL_ENV).ipython ?? '9.5.0'} -- An enhanced Interactive Python. Type '?' for help.\n`
     );
     return await prompt(
       p,
@@ -438,7 +449,7 @@ export const jupyter: Program = async (p) => {
   const [verb, ...args] = direct ? ['lab', ...p.args] : p.args;
   if (verb === '--version')
     return p.line(
-      `Selected Jupyter core packages...\nIPython          : ${p.host.pipPackages().ipython}\nipykernel        : ${p.host.pipPackages().ipykernel}\njupyterlab       : ${p.host.pipPackages().jupyterlab}`
+      `Selected Jupyter core packages...\nIPython          : ${p.host.pipPackages(p.env.VIRTUAL_ENV).ipython}\nipykernel        : ${p.host.pipPackages(p.env.VIRTUAL_ENV).ipykernel}\njupyterlab       : ${p.host.pipPackages(p.env.VIRTUAL_ENV).jupyterlab}`
     );
   if (verb === 'kernelspec')
     return p.line('Available kernels:\n  python3    /usr/local/share/jupyter/kernels/python3');
@@ -669,7 +680,7 @@ const yaml = (values: { type: string; precision: string; processes: number; ids:
 export const accelerate: Program = async (p) => {
   const [verb, ...args] = p.args;
   const gpus = p.host.machine?.gpuCount ?? 0;
-  const versions = p.host.pipPackages();
+  const versions = p.host.pipPackages(p.env.VIRTUAL_ENV);
   switch (verb) {
     case 'config': {
       const file = configFile(p);
@@ -918,7 +929,7 @@ export const tensorboard: Program = async (p) => {
     },
     { status: 2 }
   );
-  if (opts.version) return p.line(p.host.pipPackages().tensorboard);
+  if (opts.version) return p.line(p.host.pipPackages(p.env.VIRTUAL_ENV).tensorboard);
   if (!opts.logdir && !opts.spec)
     throw new Fatal(
       'Error: A logdir or db must be specified. For example `tensorboard --logdir mylogdir`\nor `tensorboard --db sqlite:~/.tensorboard.db`. Run `tensorboard --helpfull` for details and examples.',
@@ -957,7 +968,7 @@ export const tensorboard: Program = async (p) => {
       false
     );
   p.err(
-    `\nNOTE: Using experimental fast data loading logic. To disable, pass\n    "--load_fast=false" and report issues on GitHub. More details:\n    https://github.com/tensorflow/tensorboard/issues/4784\n\n${opts.all || opts.host ? '' : 'Serving TensorBoard on localhost; to expose to the network, use a proxy or pass --bind_all\n'}TensorBoard ${p.host.pipPackages().tensorboard} at http://${opts.host ?? (opts.all ? p.host.name : 'localhost')}:${port}/ (Press CTRL+C to quit)\n`
+    `\nNOTE: Using experimental fast data loading logic. To disable, pass\n    "--load_fast=false" and report issues on GitHub. More details:\n    https://github.com/tensorflow/tensorboard/issues/4784\n\n${opts.all || opts.host ? '' : 'Serving TensorBoard on localhost; to expose to the network, use a proxy or pass --bind_all\n'}TensorBoard ${p.host.pipPackages(p.env.VIRTUAL_ENV).tensorboard} at http://${opts.host ?? (opts.all ? p.host.name : 'localhost')}:${port}/ (Press CTRL+C to quit)\n`
   );
   await untilStopped(p, close);
   return 0;

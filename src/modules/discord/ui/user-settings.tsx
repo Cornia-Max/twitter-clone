@@ -377,7 +377,7 @@ function Profile(): React.JSX.Element | null {
           </div>
         </div>
         <label className='flex items-center gap-3 font-medium text-(--d-strong)'>
-          Banner Colour
+          Banner Color
           <input
             type='color'
             className='h-9 w-16 cursor-pointer rounded-lg border border-(--d-line) bg-transparent'

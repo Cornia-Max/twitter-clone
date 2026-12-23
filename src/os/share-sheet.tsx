@@ -57,6 +57,8 @@ export function shareTargets({ text, url, media, title }: ShareContent): Target[
             path: `/new${query({ title: title ?? text?.split('\n')[0].slice(0, 120), notes: body })}`
           }
         ]),
+    // What somebody wrote, a page or a file can be the beginning of a story, or its proof.
+    { appId: 'story', label: 'Story', path: `/${query({ text: body, files: files.join(',') })}` },
     { appId: 'discord', label: 'Discord', path: '/channels/@me', paste: true },
     {
       appId: 'linkedin',

@@ -12,6 +12,7 @@ import { createToken, deleteToken, isExpired, regenerateToken } from '../engine/
 import { A, usePage } from './context';
 import { Icon } from './icon';
 import { areaClass, Button, Check, Copy, Face, Field, Flash, inputClass, Modal, Pill, When } from './kit';
+import { useChosenInView } from './use';
 import type { TokenScope } from '../engine/types';
 import type { IconName } from './icon';
 import type { About } from './profile';
@@ -26,6 +27,7 @@ const SECTIONS: { id: string; icon: IconName; label: string }[] = [
 export function SettingsScreen({ section, rest }: { section: string; rest: string[] }): React.JSX.Element {
   const account = useMe();
   const shown = SECTIONS.some(({ id }) => id === section) ? section : 'profile';
+  const row = useChosenInView<HTMLElement>(shown);
   return (
     <div className='mx-auto flex w-full max-w-[1280px] flex-col gap-6 px-4 py-6 @3xl:flex-row @3xl:px-8'>
       <aside className='shrink-0 @3xl:w-64'>
@@ -38,11 +40,16 @@ export function SettingsScreen({ section, rest }: { section: string; rest: strin
             <span className='text-(--c-fg2)'>Your personal account</span>
           </span>
         </div>
-        <nav aria-label='Settings' className='no-scrollbar flex gap-1 overflow-x-auto @3xl:flex-col'>
+        <nav
+          ref={row}
+          aria-label='Settings'
+          className='no-scrollbar relative flex gap-1 overflow-x-auto @3xl:flex-col'
+        >
           {SECTIONS.map(({ id, icon, label }) => (
             <A
               key={id}
               to={`/settings/${id}`}
+              aria-current={id === shown ? 'page' : undefined}
               className={cn(
                 'flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-sm hover:bg-(--c-hover)',
                 id === shown && 'bg-(--c-hover) font-semibold'
@@ -313,8 +320,7 @@ function Tokens(): React.JSX.Element {
         Personal access tokens (classic)
       </Heading>
       <p className='mb-4 text-sm text-(--c-fg2)'>
-        Tokens you have generated that can be used instead of a password for git over HTTPS, on every machine
-        and terminal of this world.
+        Tokens you have generated that can be used instead of a password for Git over HTTPS.
       </p>
       {made && (
         <>

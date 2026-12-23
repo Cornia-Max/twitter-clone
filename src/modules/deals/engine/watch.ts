@@ -17,6 +17,7 @@ import { saveCompany } from '@/world/company';
 import { notify } from '@/world/comms';
 import { readJournal } from '@/world/journal';
 import { usd } from '@/world/money';
+import { isSettled, pay } from '@/world/pay';
 import { z } from 'zod';
 import { mentions, redeemGrants, say } from './deliver';
 import { spokenWith } from './draft';
@@ -86,9 +87,19 @@ function onPost(text: string, id: Id, at: Ms): void {
 
 const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
+/** They had also sent a link or their details for the same sum: paid under the contract, it asks for nothing more. */
+function closeRequest(agreementId: Id, { amountCents, at, id }: Txn): void {
+  const actorId = getAgreement(agreementId)?.counterpartyId;
+  const ask = Object.values(pay.get().asks).find(
+    (one) => one.actorId === actorId && one.amountCents === -amountCents && !one.sent && !isSettled(one)
+  );
+  if (ask) pay.set((s) => void (s.asks[ask.key].paid = { cents: -amountCents, at, id }));
+}
+
 /** Money the player sent on their own, by bank transfer, to somebody they owe. */
 function onPayment(txn: Txn): void {
-  if (txn.amountCents >= 0 || txn.status === 'declined' || txn.ref?.startsWith('agreement:')) return;
+  if (txn.amountCents >= 0 || txn.status === 'declined') return;
+  if (txn.ref?.startsWith('agreement:')) return closeRequest(txn.ref.slice('agreement:'.length), txn);
   const payee = plain(`${txn.merchant} ${txn.memo ?? ''}`);
   for (const [agreement, duty] of owedBy('payment')) {
     if (duty.check?.kind !== 'payment' || -txn.amountCents < duty.check.amountCents) continue;
@@ -225,7 +236,7 @@ export function planWatch(agreement: Agreement): void {
     if (owner === DEALS && (!duty.check || duty.check.kind === 'report'))
       schedule('deals.review', payload, { at: dueAt - HOUR, key: `review:${duty.id}` });
   }
-  if (status === 'signed' && owner === DEALS)
+  if (status === 'signed' && (owner === DEALS || agreement.kind === 'settlement'))
     schedule('deals.patrol', { id }, { in: DAY, key: `patrol:${id}` });
   else cancelTask(`patrol:${id}`);
 }

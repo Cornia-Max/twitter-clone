@@ -136,9 +136,7 @@ export async function loadThreads(
 ): Promise<ThreadPageData> {
   const all = threadsOf(changeOf(repo.fullName)?.key ?? repo.fullName.toLowerCase());
   const mine = new Set(all.map(({ num }) => num));
-  const local = all
-    .filter((thread) => thread.kind === kind)
-    .map(rowOf);
+  const local = all.filter((thread) => thread.kind === kind).map(rowOf);
   const search = (state: string): string =>
     `/search/issues?per_page=${PER_PAGE}&q=${encodeURIComponent(
       [

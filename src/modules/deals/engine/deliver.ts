@@ -78,10 +78,45 @@ function logoOf(agreement: Agreement): SiteImage[] {
 const wantsMark = (what: string): boolean =>
   /\b(logo|logos|mark|emblem|banner|co-?brand\w*|branding|badge|icon)\b/i.test(what);
 
+const PARTNER_PAGE = /\bpartners?\b.{0,20}\b(page|directory|catalogue?|list|listing)\b/i;
+
+/** A place among the partners is a page of its own there, and the site has a way to it. */
+async function listPartner(
+  host: string,
+  actor: Actor,
+  agreement: Agreement,
+  what: string
+): Promise<Delivery> {
+  const sites = tryService('sites');
+  const company = companyOf(agreement.companyId);
+  const page = await sites?.announce({
+    host,
+    byId: actor.id,
+    kind: 'page',
+    under: '/partners/',
+    logos: logoOf(agreement),
+    brief: `The entry of ${partyName(agreement.companyId)} in the partner directory of this site. Agreed: ${what}\nAbout them: ${playerFacts(agreement.companyId)}${company?.domain ? `\nLink to https://${company.domain}` : ''}\nIt is an entry and no announcement: under 90 words, no headings, the title is their name or the name of their product. It stands here from today, done and not planned. What was paid for it and the terms of the contract are nobody's business and are left out.`
+  });
+  if (!page) return { wait: `our web team could not get it onto ${host} the way it was agreed` };
+  // The entry stands either way; without room for a link it is found by its address.
+  await sites
+    ?.change({
+      host,
+      byId: actor.id,
+      proof: { picture: false, name: 'Partners' },
+      brief: `Our partner directory is at ${page.url}. Visitors get there by a link "Partners" next to the other links in the menu or at the foot of the page. Nothing else changes.`,
+      agreementId: agreement.id,
+      until: agreement.endsAt
+    })
+    .catch(() => null);
+  return { done: `${host} lists ${partyName(agreement.companyId)}: ${page.title}`, evidence: page.url };
+}
+
 async function changeSite(actor: Actor, agreement: Agreement, duty: Obligation): Promise<Delivery> {
   const sites = tryService('sites');
   if (!sites || duty.check?.kind !== 'website') return { wait: 'the web team is not reachable' };
   const { host, what } = duty.check;
+  if (PARTNER_PAGE.test(`${duty.text} ${what}`)) return listPartner(host, actor, agreement, what);
   const company = companyOf(agreement.companyId);
   const images = logoOf(agreement);
   const name = company?.name ?? playerName();

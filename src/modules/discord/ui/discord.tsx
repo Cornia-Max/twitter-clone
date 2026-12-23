@@ -45,6 +45,8 @@ export default function Discord({ path, host, surface, navigate, back }: Surface
   const [peek, setPeek] = useState<{ userId: Id; anchor: Element; serverId?: Id } | null>(null);
   const [menu, setMenu] = useState<{ userId: Id; at: { x: number; y: number }; serverId?: Id } | null>(null);
   const [note, setNote] = useState<{ id: number; text: string } | null>(null);
+  const [seen, setSeen] = useState(path);
+  const [headed, setHeaded] = useState(path);
   const depth = useRef(0);
   const narrow = width > 0 && width < PHONE;
 
@@ -54,9 +56,16 @@ export default function Discord({ path, host, surface, navigate, back }: Surface
     return () => clearTimeout(timer);
   }, [note]);
 
+  // A notification or a link from elsewhere leads to its place, not behind whatever was open.
+  if (path !== seen) {
+    setSeen(path);
+    if (path !== headed) setModal(null);
+  }
+
   const go = useCallback(
     (to: string, options?: { replace?: boolean }) => {
       if (to === path) return;
+      setHeaded(to);
       if (!options?.replace) depth.current++;
       setPeek(null);
       navigate(to, options);

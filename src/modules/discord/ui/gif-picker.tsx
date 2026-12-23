@@ -2,6 +2,7 @@ import cn from 'clsx';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Search } from 'lucide-react';
 import { mirror } from '@/mirror';
+import { foundBy } from '@/world/pictures';
 import { Spinner } from '@/ui/spinner';
 import { Button, Empty, Field, IconButton, SCROLL } from './kit';
 import type { MediaItem } from '@/contracts/common';
@@ -100,7 +101,8 @@ export function GifPicker({
                 type='button'
                 aria-label={gif.title}
                 className='mb-3 block w-full overflow-hidden rounded-[5px] bg-(--d-active) outline-offset-1 hover:outline-2 hover:outline-[#5865f2]'
-                onClick={() =>
+                onClick={() => {
+                  foundBy({ kind: 'gif', url: gif.url }, result.search ?? '');
                   onPick({
                     id: gif.url,
                     kind: 'gif',
@@ -110,8 +112,8 @@ export function GifPicker({
                     alt: gif.title,
                     name: gif.title,
                     provenance: 'mirrored'
-                  })
-                }
+                  });
+                }}
               >
                 <img
                   src={gif.thumbUrl}

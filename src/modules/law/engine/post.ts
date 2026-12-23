@@ -66,9 +66,10 @@ export function postLetter(
 ): Email | null {
   const [firm, ...rest] = input.letterhead;
   const text = input.body ?? entry.text ?? '';
-  const subject = file.docket
-    ? `${entry.title} (${file.title}, ${file.docket})`
-    : `${entry.title}: ${file.title}`;
+  // An authority's file is named after the authority and the matter: both stand in the letter already.
+  const matter =
+    file.track === 'authority' ? file.docket : [file.title, file.docket].filter(Boolean).join(', ');
+  const subject = `${entry.title} (${matter})`;
   return deliverEmail({
     from: input.from,
     actorId: input.actorId,
@@ -140,8 +141,9 @@ export function postNotice(file: LegalCase, entry: CaseEntry, at: Ms, note?: str
   };
   const link = isPublic(file) && file.host ? `https://${file.host}/case/${file.id}` : '';
   const body = [
-    `**${file.title}**`,
-    file.docket && `${court.country === 'US' ? 'Case number' : 'Claim number'}: ${file.docket}`,
+    `**${file.track === 'authority' ? `${file.cause[0].toUpperCase()}${file.cause.slice(1)}` : file.title}**`,
+    file.docket &&
+      `${file.track === 'authority' ? 'Our reference' : court.country === 'US' ? 'Case number' : 'Claim number'}: ${file.docket}`,
     `${entry.title}, ${new Date(entry.at).toLocaleDateString('en-GB', { dateStyle: 'long' })}. The document is attached.`,
     note,
     link && `The record of the case: ${link}`

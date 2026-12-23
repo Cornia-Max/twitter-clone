@@ -2,7 +2,7 @@ import { createSlice } from '@/kernel/slice';
 import type { Ms } from '@/contracts/common';
 
 /** The sites that test models of this world. */
-export type SiteId = 'aa' | 'arena';
+export type SiteId = 'aa' | 'arena' | 'epoch' | 'arc' | 'swe';
 
 /** What a site found out, in its own units. What it did not measure is missing, and stays empty on its page. */
 export interface Found {
@@ -13,6 +13,8 @@ export interface Found {
   index?: number;
   minutes?: number;
   cost?: number;
+  /** Results of single tests, by the name of the test. */
+  scores?: Record<string, number>;
   /** What a million output tokens cost on the day of the test: `cost` follows the price. */
   priceThen?: number;
   /** Nothing of it could be laid over the page any more, because the real one was rebuilt. */

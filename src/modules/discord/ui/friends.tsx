@@ -99,50 +99,62 @@ export function Friends({ tab, onBack }: { tab: Tab; onBack?: () => void }): Rea
           </button>
         </div>
       </header>
-      {tab === 'add' ? (
-        <AddFriend />
-      ) : (
-        <div className={cn('flex-1 px-5 pt-3 pb-24 @max-[44rem]:px-3', SCROLL)}>
-          <Field
-            aria-label='Search'
-            placeholder='Search'
-            prefix={<Search size={18} />}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            inputClassName='h-10!'
-          />
-          <h2 className='mt-4 mb-2 px-2 text-[14px] font-medium text-(--d-muted)'>
-            {{ online: 'Online', all: 'All friends', pending: 'Pending', blocked: 'Blocked', add: '' }[tab]} —{' '}
-            {list.length}
-          </h2>
-          {list.map(([id, { kind }]) => (
-            <Row key={id} id={id} kind={kind} />
-          ))}
-          {!list.length && (
-            <Empty
-              icon={<FriendsIcon size={72} />}
-              title={
-                query
-                  ? 'Nobody matches'
-                  : {
-                      online: "No one's around to play with Wumpus.",
-                      all: 'No friends yet',
-                      pending: 'There are no pending friend requests.',
-                      blocked: "You can't unblock nobody.",
-                      add: ''
-                    }[tab]
-              }
-              text={
-                !query && tab === 'all'
-                  ? 'People you meet in servers can become friends: open their profile, or add them by username.'
-                  : undefined
-              }
-            >
-              {tab === 'all' && !query && <Button onClick={() => go('add')}>Add Friend</Button>}
-            </Empty>
-          )}
-        </div>
-      )}
+      <div className='flex min-h-0 flex-1'>
+        {tab === 'add' ? (
+          <AddFriend />
+        ) : (
+          <div className={cn('flex-1 px-5 pt-3 pb-24 @max-[44rem]:px-3', SCROLL)}>
+            <Field
+              aria-label='Search'
+              placeholder='Search'
+              prefix={<Search size={18} />}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              inputClassName='h-10!'
+            />
+            <h2 className='mt-4 mb-2 px-2 text-[14px] font-medium text-(--d-muted)'>
+              {{ online: 'Online', all: 'All friends', pending: 'Pending', blocked: 'Blocked', add: '' }[tab]}{' '}
+              — {list.length}
+            </h2>
+            {list.map(([id, { kind }]) => (
+              <Row key={id} id={id} kind={kind} />
+            ))}
+            {!list.length && (
+              <Empty
+                icon={<FriendsIcon size={72} />}
+                title={
+                  query
+                    ? 'Nobody matches'
+                    : {
+                        online: "No one's around to play with Wumpus.",
+                        all: 'No friends yet',
+                        pending: 'There are no pending friend requests.',
+                        blocked: "You can't unblock nobody.",
+                        add: ''
+                      }[tab]
+                }
+                text={
+                  !query && tab === 'all'
+                    ? 'People you meet in servers can become friends: open their profile, or add them by username.'
+                    : undefined
+                }
+              >
+                {tab === 'all' && !query && <Button onClick={() => go('add')}>Add Friend</Button>}
+              </Empty>
+            )}
+          </div>
+        )}
+        <aside className='hidden w-[360px] shrink-0 border-l border-(--d-line-muted) p-4 @min-[75rem]:block'>
+          <h2 className='mt-2 mb-4 text-[20px] leading-6 font-semibold text-(--d-strong)'>Active Now</h2>
+          <div className='p-4 text-center'>
+            <h3 className='text-[16px] leading-5 font-semibold text-(--d-strong)'>It’s quiet for now…</h3>
+            <p className='mt-1 text-[14px] leading-[18px] text-(--d-subtle)'>
+              When a friend starts an activity, like playing a game or hanging out on voice, we’ll show it
+              here!
+            </p>
+          </div>
+        </aside>
+      </div>
     </section>
   );
 }

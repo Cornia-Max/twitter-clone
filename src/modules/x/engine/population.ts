@@ -4,6 +4,7 @@ import { actors, getActor } from '@/world/actors';
 import { castPeople, countryOf, wasOnceNearby } from '@/world/casting';
 import { AMERICA, isAmerican } from '@/world/names';
 import { crowd, persona, personaId } from '@/world/personas';
+import { insideMark } from '@/world/story/door';
 import { accounts, isSilenced, worldSeed } from './state';
 import { topicOf, topicScores } from './topics';
 import type { Actor, Traits } from '@/contracts/actors';
@@ -284,5 +285,5 @@ export function castLine(
       : '';
   // Older worlds still hold what famous people passed on as if they had said it.
   const voice = actor.voice.replace(/"RT @[^"]*"( \/ )?/g, '');
-  return `@${handle}: ${about}; writes: ${voice}${history}`;
+  return `@${handle}: ${about}; writes: ${voice}${history} ${insideMark(actor)}`.trimEnd();
 }

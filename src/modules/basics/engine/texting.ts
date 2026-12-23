@@ -101,7 +101,8 @@ export function lineOf(message: SmsMessage): TranscriptLine {
   const picture = media[message.id];
   const mine = reactions[message.id]?.mine;
   const text = [
-    picture && `[sent a picture${inPicture(picture) ? `: ${inPicture(picture)}` : ''}]`,
+    picture &&
+      `[sent a ${picture.kind === 'image' ? 'picture' : picture.kind}${inPicture(picture) ? `: ${inPicture(picture)}` : ''}]`,
     message.body,
     mine && message.direction === 'in' && `[${playerName()} reacted to this with ${mine}]`
   ]

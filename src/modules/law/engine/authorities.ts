@@ -16,7 +16,7 @@ import { playerName } from '@/world/player';
 import { homeOf } from './cast';
 import { arbitratorIn } from './courts';
 import { enter } from './docket';
-import { notifyPlayer, submit } from './filing';
+import { answerBy, notifyPlayer, submit } from './filing';
 import { chosen, listed, markUsed } from './grievance';
 import { reachable } from './money';
 import { playerParty } from './open';
@@ -25,6 +25,15 @@ import type { Actor } from '@/contracts/actors';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Grievance, LegalCase } from '@/contracts/law';
 import type { Power } from '@/world/powers';
+
+/** Who hears the appeal against the decision of an office. */
+const HEARS_APPEALS: Record<string, string> = {
+  US: 'United States Court of Appeals',
+  GB: 'First-tier Tribunal',
+  JM: 'Supreme Court',
+  IE: 'Circuit Court',
+  CA: 'Federal Court'
+};
 
 /* The regulators of the country the player lives in. They work on complaints and on what everybody can read. */
 
@@ -222,7 +231,7 @@ export function complain(input: { byId?: Id; about: string; authority?: string; 
 const DESK = `You are the intake office of a public authority. A complaint or a public fact lies on the desk. Decide as such an office really does: most complaints are filed away, because they are not its business, too thin, or too small. One clear and serious matter, or several complaints about the same thing, lead to questions to the company concerned.
 - does: "nothing" (filed away) | "reply" (tell whoever wrote that nothing will be done, or who is in charge; only when a person expects an answer) | "ask" (open a file and send questions to the party concerned)
 - subject: what the file is about, as a legal ground in a few words
-- text: for "ask" the letter with three to six numbered, specific questions and what documents to send, and the rule it rests on in general words; for "reply" two or three dry sentences. Plain Markdown, no heading, no signature.`;
+- text: for "ask" the letter with three to six numbered, specific questions and what documents to send, the rule it rests on in general words, and the day by which the answers have to be there; for "reply" two or three dry sentences. Plain Markdown, no heading, no signature.`;
 
 async function readComplaint(id: Id, at: Ms): Promise<void> {
   const complaint = law.get().complaints.find((c) => c.id === id);
@@ -240,6 +249,7 @@ async function readComplaint(id: Id, at: Ms): Promise<void> {
     prompt: [
       worldBrief({ news: 3 }),
       `<you>\n${actorCard(authority)}\n</you>`,
+      `Answers to a letter of today are due on ${answerBy()}.`,
       `<complaint from="${byPlayer ? 'the player' : (getActor(complaint.byId ?? '')?.name ?? 'a member of the public')}">\n${complaint.about}\n</complaint>`,
       same.length > 0 &&
         `Earlier complaints:\n${same
@@ -353,7 +363,7 @@ export function openInquiry(
       answerDays: 21,
       payDays: 30,
       appealDays: 30,
-      appeal: home.countryCode === 'US' ? 'United States Court of Appeals' : 'administrative court',
+      appeal: HEARS_APPEALS[home.countryCode] ?? 'Administrative Court',
       feeCents: 0
     };
   });
@@ -431,11 +441,11 @@ export function authorityPowers(actor: Actor): Power[] {
   return [
     {
       id: 'open_inquiry',
-      what: `Opens a formal file about the player and sends questions with a deadline; only for what falls under ${office.about}. On record: ${listed(list)}. text: "#number | subject of the inquiry | numbered questions".`,
+      what: `Opens a formal file about the player and sends questions with a deadline; only for what falls under ${office.about}. It is how this office gets answers: questions in an ordinary letter bind nobody. Known to you and without a file so far (the numbers are only for this list, nobody outside has seen them): ${listed(list)}. text: "#number | subject of the inquiry | the letter". The letter says what the office knows and which rule it falls under, asks its numbered questions and names ${answerBy()} as the day by which the answers have to be there.`,
       weight: 0.6,
       allow: (args) =>
         !chosen(list, args)
-          ? 'start with the number of something on record'
+          ? 'start with a number from the list'
           : (args.text ?? '').split('|').length < 3
             ? 'the questions are missing'
             : true,

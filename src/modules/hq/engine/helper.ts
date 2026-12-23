@@ -53,6 +53,7 @@ export const startHelping = (): Unsubscribe =>
         : [];
       return {
         app: 'console',
+        companyId: firm.id,
         ref,
         with: nameOf(thread.withId),
         actorId: thread.withId,
@@ -94,6 +95,7 @@ export const startHelping = (): Unsubscribe =>
       return appPath(firm, threadPath(thread));
     },
     // Only talk is answered here for the player. A plan or a decision is what they are in the console for.
+    hears: (ref) => getThread(ref)?.kind === 'person',
     listen: (arrived) =>
       talks.subscribe(({ byId }, before) => {
         for (const t of Object.values(byId)) {

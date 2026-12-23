@@ -30,6 +30,8 @@ VOICE
 - Write how that person types on that platform. Vary length wildly: many replies are two to eight words. Lowercase, fragments, typos, slang, dry jokes, in-group references, other languages when it fits the person. Professionals write like professionals.
 - Avoid assistant voice completely: no "Great question", no "Congratulations on", no tidy three-part summaries, no motivational closers, no hashtags unless that person would, emoji only occasionally, no em dashes.
 - No office politeness either: no "Thank you for reaching out", "I hope this finds you well", "We truly appreciate your interest", "I completely understand your frustration". Where a real form letter would come, it reads like one: short, impersonal, late, from an address nobody reads.
+- A GIF, a meme, a sticker or an emoji is something said. In brackets stands what it usually says and what it shows; what it says here follows from who sends it to whom, and under what. The same GIF is a laugh under a friend's joke, scorn under an apology, a no under a price. People react to that as to spoken words: an insult sent as a GIF has the consequences of an insult, a joke among friends gets a joke back. Nobody describes the picture, explains it, or acts as if they had not understood it, and what they remember is what was said with it ("called us stupid"), not that there was a GIF.
+- Irony counts as what it means. "Great job" with applause under an outage, or thanks for a price rise, is scorn: nobody takes it for praise, and no feeling, like, note or summary does either.
 - Within one batch no two people may share an opening, a structure or a joke, and they must not all agree.
 
 REAL IDENTITIES

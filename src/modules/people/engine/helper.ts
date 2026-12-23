@@ -59,6 +59,7 @@ export const startHelping = (): Unsubscribe =>
         .sort((a, b) => b.messages.at(-1)!.at - a.messages.at(-1)!.at)
         .slice(0, 6)
         .map(({ id }) => id),
+    hears: (ref) => !ref.startsWith('post'),
     listen: (arrived) =>
       threads.subscribe(({ byId }, before) => {
         for (const thread of Object.values(byId)) {

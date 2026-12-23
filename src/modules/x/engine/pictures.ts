@@ -2,12 +2,11 @@ import { z } from 'zod';
 import { brainAvailable, BrainError } from '@/brain';
 import { clock, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { chaos, rng } from '@/kernel/rng';
+import { rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { vfs } from '@/kernel/vfs';
-import { mirror } from '@/mirror';
 import { vfsUrl } from '@/ui/media-url';
-import { draw, look, shown } from '@/world/pictures';
+import { chooseGif, draw, look, shown } from '@/world/pictures';
 import { accountById, actorOfAccount } from './accounts';
 import { patchPost, repliesTo, storedPost } from './posts';
 import { posts } from './state';
@@ -20,9 +19,16 @@ import type { StoredPost } from './types';
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'x.art': { postId: Id; brief: string };
-    /** What somebody attaches to a comment: a picture they make, or a screenshot of a page. */
-    'x.piece': { postId: Id; picture?: string; shot?: string };
+    /** What somebody attaches to a comment: a picture they make, a screenshot of a page, or a GIF they look for. */
+    'x.piece': { postId: Id } & Piece;
   }
+}
+
+/** One of them. */
+interface Piece {
+  picture?: string;
+  shot?: string;
+  gif?: Wanted;
 }
 
 /* Pictures on X: what everybody sees in the ones that are there, and the ones people make themselves. */
@@ -48,49 +54,36 @@ export const withPictures = ({ text, media }: Pick<StoredPost, 'text' | 'media'>
 
 /** Two more things somebody can put into a post. */
 export const Attached = {
-  gif: z.string().describe('"" almost always; else two or three words to find a reaction GIF by'),
+  gif: z
+    .string()
+    .describe(
+      '"" almost always; else what they say with a GIF, a colon, and two or three words to find it by'
+    ),
   picture: z.string().describe('"" almost always; else what the picture they made shows')
 };
 export interface Attaching {
   gif?: string;
   picture?: string;
 }
-export const ATTACHING = `gif and picture are "" for most. Now and then somebody answers with a reaction GIF, with a word or no text at all: give the search words they would type. Rarely somebody attaches a picture they made on a screen: a meme, a chart, a sketch, a screenshot of their own work. Say what kind it is, exactly what is on it and every word in it. Never a photo, never a real person.`;
-
-const GIF_TIME = 2500;
-
-/** GIFs are real ones from the same search the player has. Without an answer in time there is none. */
-export async function findGif(words: string | undefined): Promise<MediaItem | undefined> {
-  const wanted = words?.trim().replace(/^["“”]+|["“”]+$/g, '');
-  if (!wanted) return undefined;
-  const found = await Promise.race([
-    mirror.gifs(wanted.slice(0, 60)),
-    new Promise<null>((resolve) => setTimeout(resolve, GIF_TIME, null))
-  ]);
-  // People do not always take the first one.
-  const gif = found?.gifs[Math.floor(chaos.next() ** 2 * Math.min(6, found.gifs.length))];
-  return (
-    gif && {
-      id: `gif_${gif.id}`,
-      kind: 'gif',
-      url: gif.url,
-      width: gif.width,
-      height: gif.height,
-      alt: gif.title,
-      provenance: 'mirrored'
-    }
-  );
-}
+export const ATTACHING = `gif and picture are "" for most. Now and then somebody answers with a reaction GIF, with a word or no text at all. They know first what they want to say: give that, a colon, and the search words they would type ("I do not believe a word: side eye"). Rarely somebody attaches a picture they made on a screen: a meme, a chart, a sketch, a screenshot of their own work. Say what kind it is, exactly what is on it and every word in it. Never a photo, never a real person.`;
 
 /** The one of them who made a picture. Drawing costs more than writing, so there is never more than one. */
 export const sketcherOf = <T extends Attaching>(entries: T[]): T | undefined =>
   entries.find(({ picture, gif }) => picture?.trim() && !gif?.trim());
 
+/** What somebody wants to say with a GIF, and the words they look for it with. */
+export interface Wanted {
+  words: string;
+  means: string;
+}
 /** At most this many GIFs in one bunch of posts, or the timeline becomes a fairground. */
 const GIFS = 3;
-export async function findGifs(entries: Attaching[]): Promise<(MediaItem | undefined)[]> {
+export function wantedGifs(entries: (Partial<Wanted> | undefined)[]): (Wanted | undefined)[] {
   let left = GIFS;
-  return Promise.all(entries.map(({ gif }) => (gif?.trim() && left-- > 0 ? findGif(gif) : undefined)));
+  return entries.map((entry) => {
+    const words = entry?.words?.trim();
+    return words && left-- > 0 ? { words, means: entry?.means?.trim() || words } : undefined;
+  });
 }
 
 /** Nobody waits longer for a picture before posting. */
@@ -151,35 +144,37 @@ async function make(postId: Id, brief: string): Promise<void> {
 /* ------------------------------------------------ what hangs on a comment ------------------------------------------ */
 
 /** The comment appears together with what it shows: until then nobody sees it (`making`). */
-export const makePiece = (postId: Id, piece: { picture?: string; shot?: string }): void =>
+export const makePiece = (postId: Id, piece: Piece): void =>
   void schedule('x.piece', { postId, ...piece }, { in: SECOND, key: `x.piece:${postId}` });
 
 /** After this nobody still sends it. */
 const PIECE_TIME = 20 * MINUTE;
 
 async function attach(
-  { postId, picture, shot }: { postId: Id; picture?: string; shot?: string },
+  { postId, picture, shot, gif }: { postId: Id } & Piece,
   task: Pick<Task, 'at' | 'since'>
 ): Promise<void | { retryIn: Ms }> {
   const post = storedPost(postId);
   if (!post?.making) return undefined;
   const late = waitedFor(task) > PIECE_TIME;
   // The camera needs a page that is on the screen, the artist a free easel.
-  if (!late && (shot ? document.visibilityState === 'hidden' : drawing.size >= EASELS))
+  if (!late && !gif && (shot ? document.visibilityState === 'hidden' : drawing.size >= EASELS))
     return { retryIn: 20 * SECOND };
-  drawing.add(postId);
+  if (!gif) drawing.add(postId);
   const by = actorOfAccount(accountById(post.authorId));
   const made = late
     ? null
     : await (
-        shot
-          ? screenshotOf(shot, by)
-          : draw({
-              brief: `${picture?.slice(0, 900) ?? ''}${post.text ? `\nIt goes with this comment on X: "${post.text.slice(0, 300)}"` : ''}`,
-              by,
-              task: 'x.art',
-              lane: 'react'
-            })
+        gif
+          ? chooseGif(gif)
+          : shot
+            ? screenshotOf(shot, by)
+            : draw({
+                brief: `${picture?.slice(0, 900) ?? ''}${post.text ? `\nIt goes with this comment on X: "${post.text.slice(0, 300)}"` : ''}`,
+                by,
+                task: 'x.art',
+                lane: 'react'
+              })
       )
         .catch((error: unknown) => {
           if (!(error instanceof BrainError)) console.error('[x] piece', error);

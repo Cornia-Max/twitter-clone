@@ -499,9 +499,6 @@ async function upload(p: Proc, args: string[]): Promise<number> {
     ? ((await hub.repo(repoId, type))?.files ?? []).filter(({ path }) => !files.some((f) => f.name === path))
     : [];
   try {
-    const artifact = tryService('ml')
-      ?.artifacts()
-      .find((a) => a.volume === spot.volume && (a.path === spot.path || spot.path.startsWith(`${a.path}/`)));
     const result = await p.race(
       hub.uploadFolder({
         repoId,
@@ -512,7 +509,6 @@ async function upload(p: Proc, args: string[]): Promise<number> {
           typeof opts.message === 'string'
             ? opts.message
             : `Upload ${stat.type === 'dir' ? 'folder' : files[0].name} using huggingface_hub`,
-        artifactId: artifact?.id,
         body: typeof opts.description === 'string' ? opts.description : undefined,
         branch,
         createPr: !!opts.pr,
@@ -549,7 +545,7 @@ export const hf: Program = async (p) => {
     if (/^(login|logout|whoami)$/.test(verb)) [verb, args] = ['auth', [verb, ...args]];
     if (verb === 'scan-cache') [verb, args] = ['cache', ['ls', ...args]];
   }
-  const version = p.host.pipPackages()['huggingface-hub'] ?? '0.36.0';
+  const version = p.host.pipPackages(p.env.VIRTUAL_ENV)['huggingface-hub'] ?? '0.36.0';
   switch (verb) {
     case 'auth': {
       const [action, ...more] = args;
@@ -778,7 +774,7 @@ export const hf: Program = async (p) => {
 
 export const wandb: Program = async (p) => {
   const [verb, ...args] = p.args;
-  const version = p.host.pipPackages().wandb ?? '0.23.1';
+  const version = p.host.pipPackages(p.env.VIRTUAL_ENV).wandb ?? '0.23.1';
   const settings = p.path('wandb/settings');
   const say = (text: string): void =>
     p.err(`${p.stderr.isTty ? '\x1b[34;1mwandb\x1b[0m' : 'wandb'}: ${text}\n`);

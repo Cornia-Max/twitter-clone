@@ -9,10 +9,11 @@ import { overlap, recall } from '@/world/journal';
 import { accountById, accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
 import { CATALOGUE } from './catalogue';
 import { finalMetrics } from './metrics';
-import { findGifs } from './pictures';
+import { wantedGifs } from './pictures';
 import { describeAge, postLine, postsBy } from './posts';
 import type { Actor } from '@/contracts/actors';
 import type { Id, MediaItem, Ms } from '@/contracts/common';
+import type { Wanted } from './pictures';
 import type { StoredAccount, StoredPost, XPost } from './types';
 
 /* What people write under a post, whoever wrote the post. The words are Claude's; what hangs on them has to exist. */
@@ -29,13 +30,14 @@ Nobody under a post is there to help its author. Each stopped for a second, for 
 - Where <standing> is given, many here are no strangers to the author: a fan is warm, proud, silly or protective, because it is theirs. Everywhere else:
 - Strangers are not polite by nature. Many are dry, mocking, doubting, bored, envious or annoyed, some say it with contempt; others are warm without a reason, gush, or cheer for somebody they never met. Around death and illness they are short and kind, and some tell of their own. Nobody gives balanced advice.
 - Jokes are those of X today: deadpan, absurd, specific, one line, never explained.
+- Tone is heard, above all that of an account that speaks for a company or an office. When it jokes, roasts somebody, throws shade, posts a meme or bites back, that is what most talk about, and nobody answers it as if it were an announcement. How they take it follows from how good the line really is: with a good one people laugh, carry it on, show it to a friend, want to know who runs this account; some still find it beneath a company. One that tries too hard gets pity, a dry word or silence. Fans of whoever it was aimed at bite back. On the wrong day (an outage, layoffs, an accident, customers waiting for an answer) hardly anybody laughs, and they say why. A stiff line in a funny thread is teased or passed over. All this also holds for a person who tries to be funny.
 - Never: the post in other words; a verdict with nothing behind it (bold, huge, fair, interesting, love this, respect, good luck); general advice; "not X but Y"; "the real question is"; a question only to keep the talk going; "doing a lot of work"; "X is the easy part, Y is the job"; "ask me how I know"; "put it in writing"; "keep the receipts"; a word about how they themselves write. At most one in three asks something.
 - No two make the same point, and no two are built the same. Everybody sees the comments above theirs: once the mistake is corrected, the next one laughs at it, defends it, or talks about something else in the post; once somebody has comforted, the next one tells a memory. Go through your list before you add one: is this idea there?
 - Shape: a fragment, one long breath without commas, two words, a number, a quoted word of the post with "??" behind it, a small story in two sentences, capitals, one emoji. Many have two to eight words, hardly any more than two sentences. At most one in four has the shape "statement. second statement".
 - Nobody states a fact about the author, their product or the world that is not given here. Whoever wants to know asks, whoever guesses is plainly guessing. What is not there is not there: a post without a picture shows nobody's face or haircut.
 - Everybody writes in their own spelling. Under a post in another language most write in that language.
 - with: "words" for most. Something hangs on a comment where it says it better than words; text is then "" or a few words, and what says exactly what it is:
-  gif: what is the two or three words they type to find a reaction GIF: a face or a gesture that shows how they feel about this, not the subject
+  gif: they say their point with a GIF and nothing else. what is the two or three words they type to find one that says exactly that: a face, a gesture or a well-known meme, never the subject
   picture: what is a meme, chart, sketch or screenshot they made on a screen. Say which kind, exactly what is on it and every word in it. Never a photo, never a real person, only numbers given here
   old: what is the number of an entry in <earlier>, held next to this post because it contradicts it, foretold it or is funny beside it
   page: what is the number of an entry in <pages>, as a screenshot they just took of it; their words fit what stands there
@@ -148,6 +150,7 @@ export interface Extras {
   picture?: string;
   /** A page to take a screenshot of. */
   shot?: string;
+  gif?: Wanted;
 }
 
 /** What the comments can point at: it is there, and whoever opens it finds it. */
@@ -366,11 +369,26 @@ export function readWith(entry: Said | undefined): { kind: string; what: string 
 /** At most one drawing and one screenshot in one bunch, or the day's budget and the player's phone would feel it. */
 export async function furnish(entries: (Said | undefined)[], scene: Scene): Promise<Extras[]> {
   const read = entries.map(readWith);
-  const gifs = await findGifs(read.map((one) => ({ gif: one?.kind === 'gif' ? one.what : '' })));
+  const gifs = wantedGifs(
+    read.map((one, i) =>
+      one?.kind === 'gif'
+        ? {
+            words: one.what,
+            means: [
+              entries[i]?.point,
+              entries[i]?.why,
+              entries[i]?.text && `With the words: ${entries[i]?.text}`
+            ]
+              .filter(Boolean)
+              .join('. ')
+          }
+        : undefined
+    )
+  );
   let drawn = false;
   let shot = false;
   return read.map((one, i): Extras => {
-    if (gifs[i]) return { media: gifs[i] };
+    if (gifs[i]) return { gif: gifs[i] };
     const number = Number(/\d+/.exec(one?.what ?? '')?.[0] ?? 0);
     const page = scene.pages[number - 1];
     switch (one?.kind) {

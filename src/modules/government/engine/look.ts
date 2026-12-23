@@ -19,6 +19,7 @@ import { record } from '@/world/journal';
 import { ORGS } from '@/world/orgs';
 import { getPlayer, playerName } from '@/world/player';
 import { settings } from '@/world/settings';
+import { insideMark } from '@/world/story/door';
 import { actUrl, editAct, government, KIND_NAME, KINDS } from './state';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 import type { Official } from '@/world/governments';
@@ -126,10 +127,11 @@ const listed = (official: Official): string => {
   const handle = official.handle || `none:${official.country}`;
   const relation = official.handle ? findActor('x', official.handle)?.relation : undefined;
   const notes = relation?.notes.slice(-3).map(({ text }) => text) ?? [];
+  const inside = official.handle ? insideMark(findActor('x', official.handle)) : '';
   return oneLine(
     `${handle}: ${official.name}, ${official.role}, ${official.of}.${
       CHARACTERS[handle.toLowerCase()] ? ` ${CHARACTERS[handle.toLowerCase()].slice(0, 170)}…` : ''
-    }${notes.length ? ` With ${playerName()}: ${notes.join(' ')}` : ''}`
+    }${notes.length ? ` With ${playerName()}: ${notes.join(' ')}` : ''} ${inside}`
   );
 };
 

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
-import { Check, ShieldAlert } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { openSheet, toast } from '@/os/api';
 import { Spinner } from '@/ui/spinner';
 import { advise, atWork, bracketsIn, helper, keyOf, readTalk, stepsOf, take } from '@/world/helper';
-import { Chip, FADED, GapFields, Mark, paperNames, PHONE, SOFT, Thinking } from './kit';
+import { Chip, FADED, GapFields, Mark, paperNames, PHONE, Problem, SOFT, Thinking, Warning } from './kit';
 import type { Course, HelperApp, Talk } from '@/world/helper';
 
 interface Input {
@@ -50,8 +50,10 @@ function Option({
     setProblem('');
     try {
       const said = await take(input.app, input.talk, index, text);
-      close();
-      if (said) toast(said);
+      if (!said) return close();
+      toast(said);
+      // The sheet stays for a moment: the second tap of a double tap must not reach what lies behind it.
+      setTimeout(close, 700);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'That did not work.');
       setBusy(false);
@@ -86,7 +88,9 @@ function Option({
       {text && course.answer?.means && text === course.answer.text && (
         <p className={cn('pt-2 text-[13.5px] leading-5', FADED)}>In English: {course.answer.means}</p>
       )}
-      {!!papers.length && <p className={cn('pt-2 text-[13.5px]', FADED)}>Goes along: {paperNames(papers)}</p>}
+      {!!papers.length && (
+        <p className={cn('pt-2 text-[13.5px]', FADED)}>Goes along: {paperNames(papers, talk)}</p>
+      )}
       {text && (
         <div className='pt-3 empty:hidden'>
           <GapFields all text={text} write={setText} />
@@ -154,23 +158,14 @@ function AdviceSheet({ input, close }: { input: Input; close: () => void }): Rea
         </div>
       )}
       {!advice && problem && !busy && (
-        <div className='space-y-3'>
-          <p role='alert' className='text-[15px]'>
-            {problem}
-          </p>
-          <Chip onClick={() => void advise(app, ref, true)}>Try again</Chip>
-        </div>
+        <Problem text={problem} again={() => void advise(app, ref, true)} leave={close} />
       )}
       {advice && (
         <>
           {advice.warning && (
-            <p
-              role='alert'
-              className='mb-3 flex items-start gap-2 rounded-xl bg-[#b3261e]/12 px-3 py-2.5 text-[14px] leading-5'
-            >
-              <ShieldAlert size={18} className='mt-0.5 shrink-0 text-[#d93025]' aria-hidden />
-              {advice.warning}
-            </p>
+            <div className='pb-3'>
+              <Warning text={advice.warning} alarm={advice.alarm} />
+            </div>
           )}
           <dl className='space-y-3 pb-4 text-[15px] leading-[21px]'>
             <div>

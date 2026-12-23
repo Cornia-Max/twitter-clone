@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { findSecrets, masked } from '@/world/key-shapes';
 import { personalRecords } from './records';
-import { findSecrets, masked, publicHalf } from './secrets';
+import { publicHalf } from './secrets';
 import { acceptsPasswords } from './sshd';
 
 const HF = `hf_${'AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh'}`;
@@ -32,7 +33,7 @@ describe('secrets in public texts', () => {
 
   it('counts an Anthropic key once and never shows a key in full', () => {
     const key = `sk-ant-api03-${'aB3dE5gH7jK9mN1pQ'.repeat(3)}`;
-    expect(findSecrets(key)).toEqual([{ issuer: 'Anthropic', secret: key }]);
+    expect(findSecrets(key)).toMatchObject([{ issuer: 'Anthropic', secret: key }]);
     expect(masked(key)).not.toContain(key.slice(12, 30));
     expect(masked('-----BEGIN OPENSSH PRIVATE KEY-----abc')).toBe('a private key');
   });

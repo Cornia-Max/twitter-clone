@@ -5,7 +5,14 @@ import { cancelTask, pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { provide, service } from '@/kernel/services';
 import { accountsState } from '@/world/accounts-state';
 import { actors, getActor, rememberActor } from '@/world/actors';
-import { agreements, breachAgreement, getAgreement, offerAgreement, signAgreement } from '@/world/agreements';
+import {
+  agreements,
+  breachAgreement,
+  getAgreement,
+  meetObligation,
+  offerAgreement,
+  signAgreement
+} from '@/world/agreements';
 import { mail, sendEmail } from '@/world/comms';
 import { headlines } from '@/world/headlines';
 import { journal, record } from '@/world/journal';
@@ -24,7 +31,7 @@ import { absent, hearingOutcomes } from './hearing';
 import { startLaw } from './index';
 import { acceptProposal, postJob } from './jobs';
 import { outstanding } from './money';
-import { acceptOffer, makeOffer } from './settle';
+import { acceptOffer, makeOffer, partsIn } from './settle';
 import { caseOf, law } from './state';
 import { stepKey } from './steps';
 import type { Ability, Actor } from '@/contracts/actors';
@@ -459,6 +466,33 @@ describe('being sued', () => {
   });
 });
 
+describe('settlements', () => {
+  it('are not broken by a promise that has no date, and one missed instalment makes the rest due', async () => {
+    const { id } = suit();
+    await live(9);
+    const offer = makeOffer(id, 'plaintiff', {
+      amountCents: 600_000,
+      terms: 'in 6 monthly instalments of $1,000; the repository stays offline'
+    });
+    const signed = acceptOffer(id, offer?.id ?? '')?.id ?? '';
+    signAgreement(signed, 'Alex Rivera');
+    const [payment, promise] = getAgreement(signed)?.obligations ?? [];
+    expect(payment).toMatchObject({ times: 6, check: { kind: 'payment', amountCents: 100_000 } });
+    expect(promise.dueAt).toBeUndefined();
+    meetObligation(signed, payment.id, 'You paid');
+    await live(29);
+    expect(getAgreement(signed)?.status).toBe('signed');
+    await live(20);
+    expect(getAgreement(signed)).toMatchObject({ status: 'breached', claim: { amountCents: 500_000 } });
+  });
+
+  it('are paid in the parts that were agreed', () => {
+    expect(partsIn('in 6 monthly instalments, and the repository stays offline')).toBe(6);
+    expect(partsIn('Six instalments of $1,500 each, the first in March')).toBe(6);
+    expect(partsIn('The repository stays offline and all 106 files are deleted')).toBe(1);
+  });
+});
+
 describe('hearings', () => {
   it('goes there, loses by absence, or gets a ruling from the bench', async () => {
     const visits: Visit[] = [];
@@ -703,6 +737,25 @@ describe('authorities', () => {
     });
     expect(made.docket).toMatch(/^FTC-2026-\d{4}$/);
     expect(openDeadlines(made, 'defendant')[0]?.kind).toBe('documents');
+    brain.answers['law.registry'] = (prompt) => ({
+      type: prompt.split('<mail')[1].includes('more time') ? 'motion' : 'documents',
+      title: 'Letter',
+      ref: null,
+      reply: ''
+    });
+    sendEmail({
+      to: [{ name: 'FTC', email: 'info@ftc.gov' }],
+      subject: 'Your questions',
+      text: 'Can I have more time?'
+    });
+    const { mailHandlerFor } = await import('@/world/comms');
+    // An office with a file reads everything that is sent to it, not only what comes to the address of the file.
+    mailHandlerFor('info@ftc.gov')?.(mail.get().items.find((m) => m.folder === 'sent')!);
+    await live(1);
+    expect(openDeadlines(file(made.id), 'defendant')).toHaveLength(1);
+    expect(file(made.id).entries.some((e) => e.kind === 'letter' && e.text?.includes('more time'))).toBe(
+      true
+    );
     sendEmail({
       to: [{ name: 'FTC', email: 'enforcement@ftc.gov' }],
       subject: `Re: ${made.docket}`,
@@ -710,8 +763,7 @@ describe('authorities', () => {
     });
     await live(1);
     // The google module delivers; here the registry handler is called as it would be.
-    const { mailHandlerFor } = await import('@/world/comms');
-    const [sent] = mail.get().items.filter((m) => m.folder === 'sent');
+    const sent = mail.get().items.find((m) => m.folder === 'sent' && m.text.includes('public forums'))!;
     mailHandlerFor('enforcement@ftc.gov')?.(sent);
     await live(1);
     expect(openDeadlines(file(made.id), 'defendant')).toHaveLength(0);

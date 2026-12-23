@@ -1,11 +1,21 @@
 import { useState } from 'react';
 import { me } from '../../engine/account';
+import { letThrough } from '../../engine/protection';
 import { Button, Check, Field, Flash, Modal, areaClass, inputClass } from '../kit';
+import { useRepo } from './context';
+import { ExcusePicker } from './excuse';
+import type { Excuse, Held } from '../../engine/protection';
 
 export interface CommitChoice {
   message: string;
   /** A new branch, for a pull request. */
   newBranch?: string;
+}
+
+export interface Refused {
+  error: string;
+  /** Secrets that were found in it. */
+  held?: Held[];
 }
 
 /** "Commit changes": message, description, and where it goes. */
@@ -20,19 +30,28 @@ export function CommitDialog({
   onClose: () => void;
   branch: string;
   suggestion: string;
-  onCommit: (choice: CommitChoice) => Promise<string | null>;
+  onCommit: (choice: CommitChoice) => Promise<Refused | null>;
 }): React.JSX.Element {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [direct, setDirect] = useState(true);
   const [name, setName] = useState(() => `${me()?.username ?? 'user'}-patch-1`);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<Refused | null>(null);
+  const [excuse, setExcuse] = useState<Excuse | null>(null);
+  const { repo } = useRepo();
+  const [secret] = refused?.held ?? [];
+  const allow = (): void => {
+    if (!repo.own || !excuse) return;
+    for (const { id } of refused?.held ?? []) letThrough(repo.own, id, excuse);
+    setRefused(null);
+    setExcuse(null);
+  };
   const commit = async (): Promise<void> => {
     setBusy(true);
-    setError(null);
+    setRefused(null);
     const message = `${title.trim() || suggestion}${body.trim() ? `\n\n${body.trim()}` : ''}`;
-    setError(await onCommit({ message, newBranch: direct ? undefined : name.trim() }));
+    setRefused(await onCommit({ message, newBranch: direct ? undefined : name.trim() }));
     setBusy(false);
   };
   return (
@@ -42,18 +61,46 @@ export function CommitDialog({
       title={direct ? 'Commit changes' : 'Propose changes'}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button look='primary' busy={busy} disabled={!direct && !name.trim()} onClick={() => void commit()}>
+          <Button
+            onClick={() => {
+              setRefused(null);
+              onClose();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            look='primary'
+            busy={busy}
+            disabled={!!secret || (!direct && !name.trim())}
+            onClick={() => void commit()}
+          >
             {direct ? 'Commit changes' : 'Propose changes'}
           </Button>
         </>
       }
     >
       <div className='grid gap-4'>
-        {error && (
-          <Flash tone='danger' icon='alert'>
-            {error}
+        {secret ? (
+          <Flash tone='danger' icon='shield-lock'>
+            <b className='font-semibold'>
+              Secret scanning found a {secret.type} secret on line {secret.line}
+            </b>
+            <p className='mt-1 mb-3'>
+              Allowing this secret risks exposure. Instead, consider removing the secret from {secret.path}{' '}
+              and from this commit.
+            </p>
+            <ExcusePicker value={excuse} onChange={setExcuse} />
+            <Button size='sm' look='danger' className='mt-3' disabled={!excuse} onClick={allow}>
+              Allow Secret
+            </Button>
           </Flash>
+        ) : (
+          refused && (
+            <Flash tone='danger' icon='alert'>
+              {refused.error}
+            </Flash>
+          )
         )}
         <Field
           label='Commit message'

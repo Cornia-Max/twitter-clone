@@ -22,7 +22,7 @@ import {
   X
 } from 'lucide-react';
 import { useBattery } from '@/os/shell/battery';
-import { os } from '@/os/api';
+import { openApp, os } from '@/os/api';
 import { update } from '@/os/shell/updates';
 import { useAccount } from '@/world/accounts';
 import { autopilot, running } from '@/world/autopilot';
@@ -30,6 +30,7 @@ import { helper } from '@/world/helper';
 import { replyTimeInWords, useReplyTime } from '@/world/pace';
 import { usePlayer } from '@/world/player';
 import { secrets, settings } from '@/world/settings';
+import { stories } from '@/world/story/state';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
 import { FOCUS } from '../shared/controls';
@@ -64,7 +65,12 @@ function useEntries(): Entry[][] {
     on: s.on,
     alone: s.all.on || Object.values(s.standing).some((one) => one.on)
   }));
-  const { flying } = autopilot.use((s) => ({ flying: running(s).map(({ name }) => name).join(', ') }));
+  const { flying } = autopilot.use((s) => ({
+    flying: running(s)
+      .map(({ name }) => name)
+      .join(', ')
+  }));
+  const told = stories.use((s) => s.items.filter(({ goneAt, endedAt }) => !goneAt && !endedAt).length);
   const me = usePlayer();
   const updateReady = update.use((s) => s.ready);
   return [
@@ -101,6 +107,14 @@ function useEntries(): Entry[][] {
         detail: flying ? `Runs ${flying}` : 'Runs your company while you rest',
         icon: <ShipWheel />,
         tone: 'green'
+      },
+      {
+        to: '/story',
+        title: 'Story',
+        detail: told
+          ? `${told === 1 ? 'One thing is' : `${told} things are`} true because you said so`
+          : 'Say what is true in this world',
+        icon: <BrandLogo brand='story' size={40} variant='tile' className='rounded-full!' />
       }
     ],
     [
@@ -251,7 +265,12 @@ function Results({ query }: { query: string }): React.JSX.Element {
   return (
     <Group>
       {hits.map(({ to, title, trail }) => (
-        <Row key={to + title} title={title} detail={trail} onClick={() => navigate(to)} />
+        <Row
+          key={to + title}
+          title={title}
+          detail={trail}
+          onClick={() => (to === '/story' ? openApp('story') : navigate(to))}
+        />
       ))}
     </Group>
   );
@@ -289,7 +308,9 @@ export function Home({ route }: { route: string }): React.JSX.Element {
                   setQuery('');
                 }
                 const first = searchIndex(query)[0];
-                if (event.key === 'Enter' && first) navigate(first.to);
+                if (event.key === 'Enter' && first)
+                  if (first.to === '/story') openApp('story');
+                  else navigate(first.to);
               }}
             />
             {query && (
@@ -318,7 +339,12 @@ export function Home({ route }: { route: string }): React.JSX.Element {
                     selected={current(entry)}
                     icon={entry.tone ? <Badge tone={entry.tone}>{entry.icon}</Badge> : entry.icon}
                     // Side by side, switching pages is not a step deeper.
-                    onClick={() => navigate(entry.to, { replace: wide && route !== '/' })}
+                    onClick={() =>
+                      // The notebook is an app of its own.
+                      entry.to === '/story'
+                        ? openApp('story')
+                        : navigate(entry.to, { replace: wide && route !== '/' })
+                    }
                   />
                 ))}
               </Group>

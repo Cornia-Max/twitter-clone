@@ -322,8 +322,8 @@ export async function switchBranch(folder: Folder): Promise<boolean> {
   const local = new Set(all.filter(({ remote }) => !remote).map(({ name }) => name));
   const choice = await pick<string>({
     placeholder: 'Select a branch to checkout',
+    typed: (text) => ({ label: 'Create new branch…', icon: 'add', value: `+${text}` }),
     items: [
-      { label: 'Create new branch…', icon: 'add', value: '+', always: true },
       ...all
         .filter(({ name, remote }) => !remote || !local.has(name.replace(/^[^/]+\//, '')))
         .map(({ name, remote, current, about }) => ({
@@ -336,11 +336,12 @@ export async function switchBranch(folder: Folder): Promise<boolean> {
     ]
   });
   if (!choice) return false;
-  if (choice !== '+') return run(folder, `switch ${quote(choice)}`, 'Checkout');
+  if (!choice.startsWith('+')) return run(folder, `switch ${quote(choice)}`, 'Checkout');
   const { branchProblem } = await import('../../github/engine/commits');
   const name = await input({
     placeholder: 'Branch name',
     prompt: 'Please provide a new branch name',
+    value: choice.slice(1),
     problem: (text) => (local.has(text) ? `A branch named “${text}” already exists` : branchProblem(text))
   });
   return !!name && run(folder, `switch -c ${quote(name)}`, 'Create Branch');

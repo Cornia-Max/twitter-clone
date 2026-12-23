@@ -4,6 +4,7 @@ import { oneLine } from '@/brain/quote';
 import { helpIn } from '@/world/helper';
 import { accountById, actorOfAccount, viewAccount } from './accounts';
 import { conversationOf, lineOf, messagesOf, sendMessage } from './dms';
+import { withPictures } from './pictures';
 import { ancestorsOf, authorOf, storedPost } from './posts';
 import { block, createPost, lengthLimit } from './publish';
 import { dms, isMine, myId, posts, xNotifications } from './state';
@@ -22,12 +23,11 @@ declare module '@/kernel/bus' {
 
 const lineFor = (post: XPost): Line => {
   const author = authorOf(post);
-  const media = post.media.map(({ kind, alt }) => `[${kind}${alt ? `: ${oneLine(alt)}` : ''}]`).join(' ');
   const quoted = storedPost(post.quoteId);
   return {
     mine: isMine(post.authorId),
     name: author ? `${author.name} (@${author.handle})` : 'Somebody',
-    text: [post.text, media, quoted && `[quotes @${authorOf(quoted)?.handle}: ${quoted.text}]`]
+    text: [withPictures(post), quoted && `[quotes @${authorOf(quoted)?.handle}: ${quoted.text}]`]
       .filter(Boolean)
       .join('\n'),
     at: post.createdAt

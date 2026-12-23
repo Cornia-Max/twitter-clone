@@ -126,7 +126,8 @@ export async function announce(order: PageOrder): Promise<SitePage | null> {
   const result = await inLine(host, () => announcePage(order));
   if ('error' in result) return null;
   const { page, teaser } = result;
-  schedule('sites.front', { url: page.url, teaser }, { in: 20_000, key: `sites.front:${page.url}` });
+  if (!order.under)
+    schedule('sites.front', { url: page.url, teaser }, { in: 20_000, key: `sites.front:${page.url}` });
   return page;
 }
 

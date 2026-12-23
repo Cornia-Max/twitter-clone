@@ -240,11 +240,13 @@ export function contractPowers(actor: Actor): Power[] {
       }
     });
   }
-  // Whoever is selling their company to the player has the papers of that sale drawn up by the market.
+  // Whoever is selling their company to the player has the papers of that sale drawn up by the market, an office that
+  // hears complaints has nothing to sell, and lawyers in a case settle it there.
   const selling = tryService('market')
     ?.pursuits()
     .some(({ companyId, stage }) => companyId === actor.id && stage !== 'owned' && stage !== 'over');
-  if (selling) return powers;
+  const law = tryService('law');
+  if (selling || law?.hearsComplaints?.(actor.id) || law?.roleOf?.(actor.id)) return powers;
   powers.push({
     ...SEND_CONTRACT,
     toPlayer: true,

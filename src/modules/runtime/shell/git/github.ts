@@ -125,16 +125,20 @@ export async function importReal(
   );
   const name = input.branch ?? known?.defaultBranch ?? 'main';
   const [latest] = commits ?? [];
-  if (latest && (await input.previous(name)) === latest.sha) return { name, sha: latest.sha };
+  const previous = await input.previous(name);
+  if (latest && previous === latest.sha) return { name, sha: latest.sha };
+  /** Without word from GitHub only the archive tells whether there is anything new, and nothing new is not talked about. */
+  const quiet = !latest && !!previous;
+  const say = (text: string): void => (quiet ? undefined : p.err(text));
 
   const tty = p.stderr.isTty;
-  p.err('remote: Enumerating objects: ');
+  say('remote: Enumerating objects: ');
   const started = performance.now();
   const file = await p.race(
     mirror.file(archiveOf(fullName, latest?.sha ?? (input.branch ? `refs/heads/${input.branch}` : 'HEAD')))
   );
   if (file?.refused === 'too-large') {
-    p.err('done.\n');
+    say('done.\n');
     throw new Fatal(
       `error: RPC failed; the files of ${fullName} are more than the 64 MB Mirrorworld brings into the browser\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output`,
       128,
@@ -145,7 +149,7 @@ export async function importReal(
   // Without the archive at least the text files, which another way brings.
   const texts = body || !known || input.branch ? [] : await p.race(mirror.githubTree(fullName, 600));
   if (!body && !texts.length) {
-    p.err('done.\n');
+    say('done.\n');
     return null;
   }
   const seconds = Math.max(0.01, (performance.now() - started) / 1000);
@@ -158,15 +162,16 @@ export async function importReal(
   const source = body ? readArchive(body as Uint8Array<ArrayBuffer>, named) : texts.map(entryOf);
   const unpacked = await unpack(refs.objects, source, async (count) => {
     p.job.check();
-    if (count === 1) p.err('done.\n');
-    if (!tty || performance.now() - shown < 120) return;
+    if (count === 1) say('done.\n');
+    if (quiet || !tty || performance.now() - shown < 120) return;
     shown = performance.now();
     p.err(`\rReceiving objects: ${count}, ${units(size)} | ${units(size / seconds)}/s`);
     await p.sleep(0);
   });
-  p.err(
-    `${tty ? '\r\x1b[K' : ''}remote: Total ${unpacked.count} (delta 0), reused 0 (delta 0), pack-reused ${unpacked.count} (from 1)\nReceiving objects: 100% (${unpacked.count}/${unpacked.count}), ${units(size)} | ${units(size / seconds)}/s, done.\n`
-  );
+  if (!quiet || commitId !== previous)
+    p.err(
+      `${tty && !quiet ? '\r\x1b[K' : ''}remote: Total ${unpacked.count} (delta 0), reused 0 (delta 0), pack-reused ${unpacked.count} (from 1)\nReceiving objects: 100% (${unpacked.count}/${unpacked.count}), ${units(size)} | ${units(size / seconds)}/s, done.\n`
+    );
 
   if (!latest || !commits) {
     const owner = fullName.split('/')[0];

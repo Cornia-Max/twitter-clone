@@ -46,6 +46,8 @@ const PARTS: (() => { default: ModuleDef })[] = [
   () => require('./justice/module'),
   // After those it calls on: the courts, the companies, the world outside.
   () => require('./government/module'),
+  // After those who can do something about it: people, newsrooms and governments.
+  () => require('./story/module'),
   () => require('./emergency/module'),
   () => require('./crime/module'),
   () => require('./basics/module'),

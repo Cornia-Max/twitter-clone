@@ -4,11 +4,12 @@ import { chaos, clamp, rng } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
+import { findSecrets } from '@/world/key-shapes';
 import { accountsState } from '@/world/accounts-state';
 import { getActor } from '@/world/actors';
 import { receiveSms } from '@/world/comms';
 import { debit, money, usd } from '@/world/money';
-import { hostOf } from './look';
+import { hostOf, look, spotKeys } from './look';
 import { begin, lose, patienceMs, roomCents, trace } from './incidents';
 import { askApi, machineFor, SPHERON, STRIPE } from './issuers';
 import { addressOf, logLogin, newInstance, newSignIn, strayCode, trafficSpike } from './signals';
@@ -208,6 +209,55 @@ async function writeWith(
   });
 }
 
+const MOST_READ = 300;
+
+/** A GitHub token: the private repositories are copied, and whatever key lies in them is the next one they try. */
+async function copyWith(
+  secret: string,
+  opening: Opening,
+  actorId: Id,
+  at: Ms
+): Promise<StoredIncident | null> {
+  if (allTaken(opening.id)) return null;
+  const closed = (tryService('github')?.opens?.(secret) ?? []).filter((repo) => repo.private);
+  let files = 0;
+  const names: string[] = [];
+  for (const { fullName, volume } of closed) {
+    const tree = (await vfs.tree(volume).catch(() => [])).filter(
+      ({ type, path }) => type === 'file' && !path.startsWith('/.git/')
+    );
+    if (!tree.length) continue;
+    files += tree.length;
+    names.push(fullName);
+    for (const { path, size } of tree.slice(0, MOST_READ))
+      if (size < 400_000) {
+        const text = await vfs.readText(volume, path).catch(() => '');
+        spotKeys(
+          findSecrets(text).map((found) => ({
+            secret: found.secret,
+            where: `${path.slice(1)} of the private repository ${fullName}`
+          }))
+        );
+      }
+  }
+  if (!files) return null;
+  const incident = begin({
+    kind: 'data_theft',
+    actorId,
+    openingId: opening.id,
+    ref: 'github',
+    target: names.slice(0, 3).join(', '),
+    at,
+    lastsMs: patienceMs(actorId) * 2,
+    status: 'held',
+    hold: { service: 'github' },
+    taken: { records: files, what: 'files of private source code' },
+    trace: `The private repositories ${names.join(', ')} were cloned with the token from ${addressOf(actorId)}.`
+  });
+  void look(true);
+  return incident;
+}
+
 export async function tryKey(
   openingId: Id,
   actorId: Id,
@@ -219,6 +269,7 @@ export async function tryKey(
   if (!opening || !key) return null;
   if (key.issuerId === 'spheron') return rentWith(key.secret, opening, actorId, at);
   if (key.issuerId === 'stripe') return customersWith(key.secret, opening, actorId, at);
+  if (key.issuerId === 'github') return copyWith(key.secret, opening, actorId, at);
   if (key.issuerId === 'huggingface') return writeWith(key.secret, opening, actorId, words, at);
   if (key.issuerId === 'ssh') {
     const machineId = machineFor(key.secret);

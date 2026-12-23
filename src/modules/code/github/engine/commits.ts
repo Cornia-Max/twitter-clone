@@ -3,18 +3,19 @@ import { clock } from '@/kernel/clock';
 import { vfs } from '@/kernel/vfs';
 import { getActor } from '@/world/actors';
 import { deliverEmail } from '@/world/comms';
-import { ancestorsOf, commitDiff, historyOf } from '../../git/history';
+import { ancestorsOf, historyOf } from '../../git/history';
 import { gitStore } from '../../git/store';
 import { adoptFiles, commitTree, inTurn, publishFiles, withChanges } from '../../git/write';
 import { asPerson, isMyEmail, me, noreply, signature } from './account';
 import { personOf } from './people';
-import { findSecrets } from './secrets';
+import { heldBack, raise, resolveAlert, scans, secretsIn } from './protection';
 import { findRepo, fullNameOf, github, patchRepo, patchThread, tell, threads, threadsOf } from './state';
 import { addEvent, closeMentioned } from './threads';
 import { deleteToken, findToken } from './tokens';
 import { startPublic } from './repos';
 import type { Commit, GitStore, Person as GitPerson } from '../../git/store';
 import type { FileInput } from '../../git/write';
+import type { Held } from './protection';
 import type { Outcome, Person, RepoKey, RepoRecord } from './types';
 
 declare module '@/kernel/bus' {
@@ -70,7 +71,7 @@ export async function commitFiles(
     by?: Person;
     at?: number;
   }
-): Promise<Outcome<{ sha: string }>> {
+): Promise<Outcome<{ sha: string }> & { held?: Held[] }> {
   const repo = github.get().repos[key];
   const account = me();
   if (!repo) return { ok: false, error: 'This repository does not exist.' };
@@ -82,31 +83,41 @@ export async function commitFiles(
   if (problem) return { ok: false, error: problem };
   const store = gitStore(repo.volume);
   await ensureHistory(repo);
-  const done = await inTurn(repo.volume, async (): Promise<Outcome<{ sha: string; first: boolean }>> => {
-    const tip = await store.ref(`refs/heads/${branch}`);
-    if (input.from && tip) return { ok: false, error: `A branch named ${branch} already exists.` };
-    if (input.expected !== undefined && !input.from && tip !== input.expected)
-      return {
-        ok: false,
-        error: `${branch} has moved since you started editing. Copy your changes, reload the file and try again.`
-      };
-    const parent = tip ?? (input.from ? await store.ref(`refs/heads/${input.from}`) : null);
-    const before = await store.filesOf(parent);
-    const files = await withChanges(store, before, input.files);
-    const sha = await commitTree(store, {
-      files,
-      parents: parent ? [parent] : [],
-      author,
-      message: input.message.trim() || 'Update files'
-    });
-    if (parent && (await store.commit(sha)).tree === (await store.commit(parent)).tree)
-      return { ok: false, error: 'There are no changes to commit.' };
-    await store.setRef(`refs/heads/${branch}`, sha);
-    const first = !parent;
-    if (first) await vfs.write(repo.volume, '/.git/HEAD', `ref: refs/heads/${branch}\n`);
-    if (first || branch === repo.defaultBranch) await publishFiles(repo.volume, sha);
-    return { ok: true, sha, first };
-  });
+  const done = await inTurn(
+    repo.volume,
+    async (): Promise<Outcome<{ sha: string; first: boolean }> & { held?: Held[] }> => {
+      const tip = await store.ref(`refs/heads/${branch}`);
+      if (input.from && tip) return { ok: false, error: `A branch named ${branch} already exists.` };
+      if (input.expected !== undefined && !input.from && tip !== input.expected)
+        return {
+          ok: false,
+          error: `${branch} has moved since you started editing. Copy your changes, reload the file and try again.`
+        };
+      const parent = tip ?? (input.from ? await store.ref(`refs/heads/${input.from}`) : null);
+      const before = await store.filesOf(parent);
+      const files = await withChanges(store, before, input.files);
+      const sha = await commitTree(store, {
+        files,
+        parents: parent ? [parent] : [],
+        author,
+        message: input.message.trim() || 'Update files'
+      });
+      if (parent && (await store.commit(sha)).tree === (await store.commit(parent)).tree)
+        return { ok: false, error: 'There are no changes to commit.' };
+      const held = await heldBack(repo, [sha]);
+      if (held.length)
+        return {
+          ok: false,
+          error: `Secret scanning found a ${held[0].type} secret on line ${held[0].line} of ${held[0].path}.`,
+          held
+        };
+      await store.setRef(`refs/heads/${branch}`, sha);
+      const first = !parent;
+      if (first) await vfs.write(repo.volume, '/.git/HEAD', `ref: refs/heads/${branch}\n`);
+      if (first || branch === repo.defaultBranch) await publishFiles(repo.volume, sha);
+      return { ok: true, sha, first };
+    }
+  );
   if (!done.ok) return done;
   if (done.first && branch !== repo.defaultBranch) patchRepo(key, (r) => void (r.defaultBranch = branch));
   await arrived(key, branch, [await store.commit(done.sha)], input.at, input.by);
@@ -157,46 +168,76 @@ export async function arrived(
 }
 
 /** Secret scanning: GitHub revokes its own tokens at once and warns about the others. */
-async function scan(repo: RepoRecord, commits: Commit[], at: number): Promise<void> {
-  const store = gitStore(repo.volume);
-  const seen = new Set<string>();
-  for (const { sha } of commits.slice(0, 20))
-    for (const { path, hunks } of await commitDiff(store, sha)) {
-      const added = hunks
-        .flatMap(({ lines }) => lines.filter(({ op }) => op === '+').map(({ text }) => text))
-        .join('\n');
-      for (const { issuer, secret } of findSecrets(added)) {
-        if (seen.has(secret)) continue;
-        seen.add(secret);
-        const fullName = fullNameOf(repo);
-        const own = findToken(secret);
-        if (own) deleteToken(own.id);
-        tell({
-          title: own
-            ? `Your personal access token "${own.note}" was found in ${path} and has been revoked`
-            : `${issuer} exposed in ${path}`,
-          repo: fullName,
-          path: `/${fullName}/commit/${sha}`,
-          kind: 'alert',
-          reason: 'security alert',
-          at
-        });
-        deliverEmail({
-          from: { name: 'GitHub', email: 'noreply@github.com' },
-          brand: 'github',
-          subject: own
-            ? '[GitHub] Your personal access token has been revoked'
-            : `[${fullName}] ${issuer} exposed on GitHub`,
-          text: own
-            ? `Hi @${repo.owner},\n\nWe noticed that a valid personal access token of yours, "${own.note}", was committed to a public repository:\n\nhttps://github.com/${fullName}/commit/${sha}\n\nWe have revoked it to protect your account. You can make a new one at https://github.com/settings/tokens.\n\nThanks,\nThe GitHub Team`
-            : `Hi @${repo.owner},\n\nSecret scanning found a possible credential in ${fullName}:\n\n${issuer}\n${path}\nhttps://github.com/${fullName}/commit/${sha}\n\nAnyone with read access can view it. Rotate the credential with its provider: removing the file does not remove it from the history.\n\nThanks,\nThe GitHub Team`,
-          category: 'updates',
-          important: true,
-          at
-        });
-        if (!own) bus.emit('github.secret', { fullName, issuer, path, secret, at });
-      }
+async function scan(repo: RepoRecord, commits: { sha: string }[], at: number): Promise<void> {
+  const fullName = fullNameOf(repo);
+  const watched = scans(repo);
+  for (const find of await secretsIn(
+    repo,
+    commits.slice(0, 200).map(({ sha }) => sha)
+  )) {
+    const { secret, issuer, path, sha, type } = find;
+    const own = findToken(secret);
+    if (own) {
+      deleteToken(own.id);
+      tell({
+        title: `Your personal access token "${own.note}" was found in ${path} and has been revoked`,
+        repo: fullName,
+        path: `/${fullName}/commit/${sha}`,
+        kind: 'alert',
+        reason: 'security alert',
+        at
+      });
+      deliverEmail({
+        from: { name: 'GitHub', email: 'noreply@github.com' },
+        brand: 'github',
+        subject: '[GitHub] Your personal access token has been revoked',
+        text: `Hi @${repo.owner},\n\nWe noticed that a valid personal access token of yours, "${own.note}", was committed to a public repository:\n\nhttps://github.com/${fullName}/commit/${sha}\n\nWe have revoked it to protect your account. You can make a new one at https://github.com/settings/tokens.\n\nThanks,\nThe GitHub Team`,
+        category: 'updates',
+        important: true,
+        at
+      });
+      const alert = raise(repo, find, at);
+      if (alert) resolveAlert(repo, alert.num, 'revoked');
+      continue;
     }
+    // Whoever reads every new commit reads this one, whether GitHub knows such keys or not.
+    bus.emit('github.secret', { fullName, issuer, path, secret, at });
+    const alert = watched && type ? raise(repo, find, at) : null;
+    if (alert?.state !== 'open') continue;
+    const link = `/${fullName}/security/secret-scanning/${alert.num}`;
+    tell({
+      title: `${alert.type} exposed in ${path}`,
+      repo: fullName,
+      path: link,
+      kind: 'alert',
+      reason: 'security alert',
+      at
+    });
+    deliverEmail({
+      from: { name: 'GitHub', email: 'noreply@github.com' },
+      brand: 'github',
+      subject: `[${fullName}] Possible valid secrets detected`,
+      text: `Hi @${repo.owner},\n\nSecret scanning detected a secret in ${fullName}:\n\n${alert.type}\n${path}, line ${alert.line}, commit ${sha.slice(0, 7)}\n\nAnyone with read access can view it. Rotate the secret with its provider: removing the file does not remove it from the history.\n\nReview the alert: https://github.com${link}\n\nThanks,\nThe GitHub Team`,
+      category: 'updates',
+      important: true,
+      at
+    });
+  }
+}
+
+/** A private repository goes public with everything it ever contained. */
+export async function scanHistory(key: RepoKey): Promise<void> {
+  const repo = github.get().repos[key];
+  if (!repo || repo.private || !repo.accountId) return;
+  const store = gitStore(repo.volume);
+  const shas = new Set<string>();
+  for (const { sha } of await store.branches())
+    for (const commit of await historyOf(store, sha, { limit: 200 })) shas.add(commit.sha);
+  await scan(
+    repo,
+    [...shas].map((sha) => ({ sha })),
+    clock.now()
+  );
 }
 
 export async function createBranch(key: RepoKey, name: string, from: string): Promise<Outcome> {

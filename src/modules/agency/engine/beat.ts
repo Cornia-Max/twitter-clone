@@ -5,7 +5,9 @@ import { chaos, clamp } from '@/kernel/rng';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
+import { activeEmployees } from '@/world/company';
 import { customerFile } from '@/world/desks';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { led, paced } from '@/world/buzz';
@@ -231,11 +233,14 @@ async function seat(
   const busy = agency.get().busy[actor.id];
   const silence = unanswered(actor);
   const ties = tiesOf(actor.id).slice(0, 4);
+  const post = activeEmployees().find(({ actorId }) => actorId === actor.id);
+  const work = post && clock.now() - at < DAY ? tryService('workforce')?.mindOf(post.id) : '';
   const block = [
     `<${ref}>`,
     actorCard(actor),
     `Local time: ${localTime(homeOf(actor), at).text}`,
     facts,
+    work && `As staff of the player's company, ${work}`,
     file && `The player in its own system:\n${file}`,
     busy && `Busy with (${inHomeTime(busy.at, { month: 'short', day: 'numeric' })}): ${busy.text}`,
     ties.length > 0 &&

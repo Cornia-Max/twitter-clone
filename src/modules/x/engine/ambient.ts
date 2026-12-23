@@ -8,13 +8,16 @@ import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { fameLine, fameOf, famesIn, fameText, fansAmong, pullOf, stanceLine, stanceOf } from '@/world/fame';
+import { headlines } from '@/world/headlines';
 import { settings } from '@/world/settings';
+import { talkedOf } from '@/world/story/talk';
 import { accountOfActor, actorOfAccount, audienceOf, isUnread, viewAccount } from './accounts';
 import { onClaudeTask } from './claude-task';
 import { hasAccount, seekAccount, wantCounts } from './counts';
 import { refillFeed } from './feed';
 import { castLine, peopleKnown, pickCast } from './population';
-import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
+import { Attached, ATTACHING, illustrate, makePiece, seePictures, sketcherOf, wantedGifs } from './pictures';
 import { bystanderWave, postLine, putPosts, storedPost, writtenPost, readersOf } from './posts';
 import { addPulse } from './reputation';
 import { isMine, isOut, isSilenced, life, myId, posts, relationsOf, trendState, xInFront } from './state';
@@ -23,8 +26,9 @@ import type {} from '@/contracts/events';
 import type { Actor } from '@/contracts/actors';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
+import type { Fame } from '@/world/fame';
 import type { Headline } from '@/world/headlines';
-import type { Attaching } from './pictures';
+import type { Attaching, Wanted } from './pictures';
 import type { StoredPost } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -55,14 +59,15 @@ const POST_RULES = `Everyone writes like themselves on X: short, specific, about
 kind "post" stands alone. "reply" and "quote" need target, the number of an entry from <timeline>.
 appeal: 0 to 10, how much readers like it; most are 2 to 4.
 ${ATTACHING}
-Do not invent facts, numbers, quotes or events about real people and companies: use only what the news lines say, and let people joke, ask, doubt or complain about it.`;
+Do not invent facts, numbers, quotes or events about real people and companies: use only what the news lines say, and let people cheer, joke, ask, doubt or complain about it.`;
 
 const AMBIENT_SYSTEM = `You write what a handful of regular people post on X in the next few minutes.
 About half ignore the news completely and post about their own lives and interests. The others react to one of the subjects listed or to somebody in the timeline.
 ${POST_RULES}`;
 
 const STORY_SYSTEM = `Something just happened in this world and X talks about it. You write what people post in the first minutes.
-React in proportion: for small stories two people shrug; for big ones there are jokes, technical nitpicks, worries about jobs or prices, fans, haters, people who clearly did not read it, and someone asking what it means for them. Stay with the facts given; people may misjudge them but nobody adds new ones.
+React in proportion: for small stories two people shrug; for big ones there are jokes, plans, technical nitpicks, worries about jobs or prices, fans, haters, people who clearly did not read it, and someone asking what it means for them. Stay with the facts given; people may misjudge them but nobody adds new ones.
+Where <standing> is given, it says how people stand to the one this is about and how each of them feels: it counts for more than the sentence before.
 Entries marked REAL are official accounts or public figures. If one is marked ANNOUNCES it posts first, in its usual official voice, stating the facts in one or two posts. Other REAL entries speak only if it obviously concerns them, briefly and professionally, or not at all.
 ${POST_RULES}`;
 
@@ -146,7 +151,10 @@ async function currentSubjects(): Promise<string[]> {
     const tech = await mirror.hackerNews('top', 12);
     lines.push(...chaos.sample(tech, 2).map(({ title }) => title));
   }
-  return lines.map((line) => line.replace(/\s+/g, ' ').slice(0, 180));
+  return [
+    ...talkedOf(clock.now(), (p) => chaos.chance(p)),
+    ...lines.map((line) => line.replace(/\s+/g, ' ').slice(0, 180))
+  ];
 }
 
 /** Recent posts worth answering or quoting: some real, some by the regulars. The player's are judged elsewhere. */
@@ -172,6 +180,30 @@ function lately(now: Ms): StoredPost[] {
   ];
 }
 
+/** Names that come up on a page with many subjects, of whom it is known what people think. */
+const namesToday = (body: string, timeline: StoredPost[], until = clock.now()): Fame[] =>
+  famesIn(
+    [
+      body,
+      ...timeline.map(({ text }) => text),
+      ...headlines
+        .get()
+        .items.filter(({ at }) => at <= until)
+        .slice(0, 4)
+        .map(({ title }) => title)
+    ].join('\n')
+  );
+
+const HAVE_KNOWN = `Whoever talks about them talks as somebody who has known them for years. Nobody asks who that is, whether it is true, for proof, numbers, a source or somebody who checks it from outside, and nobody waits to see it first. How somebody stands to them is in their line`;
+
+const knownText = (names: Fame[], sides: boolean): string =>
+  names.length
+    ? `<known>
+${names.map((fame) => fameLine(fame, `${clock.now()}`)).join('\n')}
+${HAVE_KNOWN}: ${sides ? 'whoever cares for one of them takes its side, and what is good news for one may be bad news for the other.' : 'it shows where they write about them, and most write about something else.'}
+</known>`
+    : '';
+
 async function write(options: {
   system: string;
   task: string;
@@ -185,28 +217,62 @@ async function write(options: {
   boost?: number;
   /** They write in the past: this is the last moment they know of, and nothing of what the player did since. */
   knownAt?: Ms;
+  /** All of it is about this name, which everybody knows, and how somebody feels hangs on `seed`. */
+  about?: { fame: Fame; seed: string };
 }): Promise<StoredPost[]> {
-  const { cast, count, timeline, knownAt } = options;
+  const { cast, count, timeline, knownAt, about } = options;
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
   if (!people.size || count < 1) return [];
   if (xInFront()) await seePictures(timeline.slice(-4), options.lane ?? 'ambient');
+  const names = about
+    ? famesIn(options.body).filter(({ id }) => id !== about.fame.id)
+    : namesToday(options.body, timeline, knownAt);
+  const stands = (actor: Actor): string =>
+    actor.real
+      ? ''
+      : [
+          ...(about ? [stanceLine(actor, about.fame, 0, about.seed)] : []),
+          ...names
+            .filter((fame) => stanceOf(actor, fame) !== 'other')
+            .map((fame) => stanceLine(actor, fame, 0))
+        ].join('');
+  const invented = cast.filter((actor) => !actor.real);
+  const share = !about
+    ? names.length &&
+      `At most ${Math.ceil(count / 4)} of them ${count > 4 ? 'are' : 'is'} about ${names.map(({ name }) => name).join(' or ')}, what it makes or what happened to it; all the others are about something else entirely, each about something of their own.`
+    : // Where two well-known names meet, nobody can say beforehand whom most of them cheer for.
+      !names.some(({ known }) => known === 'everybody') && fansAmong(count, invented, about.fame);
   const answer = await brain.json({
     task: options.task,
     lane: options.lane ?? 'ambient',
     system: options.system,
-    prompt: `${knownAt ? worldBrief({ news: 4, at: knownAt, only: ['ai_race', 'government'] }) : worldBrief({ news: 4 })}
+    prompt:
+      `${knownAt ? worldBrief({ news: 4, at: knownAt, only: ['ai_race', 'government'] }) : worldBrief({ news: 4 })}
 ${options.body}
+${about ? `${fameText(about.fame, about.seed, 'event')}\n` : ''}${knownText(names, !!about)}
 <timeline>
 ${timeline.map((p, i) => `${i + 1}. ${postLine(p, { limit: 260 })}`).join('\n') || '(empty)'}
 </timeline>
 <cast>
-${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !!knownAt })}${options.notes?.get(actor.id) ?? ''}`).join('\n')}
+${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !!knownAt })}${stands(actor)}${options.notes?.get(actor.id) ?? ''}`).join('\n')}
 </cast>
-Write ${count} posts by different people from the cast.`,
+Write ${count} posts by different people from the cast. ${share || ''}`.trim(),
     schema: Post([...people.keys()] as [string, ...string[]], `${count} to ${count + 1} posts`)
   });
-  const list = answer.posts.slice(0, count + 2);
-  const gifs = await findGifs(list);
+  const announces = ({ by }: Written): boolean => !!options.notes?.has(people.get(by)?.id ?? '');
+  const list = answer.posts
+    .slice(0, count + 2)
+    .toSorted((a, b) => Number(announces(b)) - Number(announces(a)));
+  const gifs = wantedGifs(
+    list.map(({ gif = '', text }) => {
+      const [, says, words] = /^(.*):\s*([^:]+)$/.exec(gif.trim()) ?? [];
+      return {
+        words: words ?? gif,
+        means: [says, text && `With the words: ${text}`].filter(Boolean).join('. ')
+      };
+    })
+  );
+  const wanted: [Id, Wanted][] = [];
   const out: StoredPost[] = [];
   const sketcher = sketcherOf(list);
   let canvas: Id | undefined;
@@ -221,10 +287,13 @@ Write ${count} posts by different people from the cast.`,
       author: accountOfActor(actor),
       text: entry.text,
       at,
-      ...(gif && { media: [gif] }),
       ...(target && (entry.kind === 'reply' ? { replyTo: target } : { quoteId: target.id }))
     });
     if (entry === sketcher) canvas = post.id;
+    if (gif) {
+      post.making = true;
+      wanted.push([post.id, gif]);
+    }
     if (actor.real && isUnread(accountOfActor(actor))) post.awaits = appeal;
     const wave = bystanderWave({
       actor: { reach: audienceOf(actor) },
@@ -241,6 +310,7 @@ Write ${count} posts by different people from the cast.`,
     out.push(post);
   }
   putPosts(out);
+  for (const [id, gif] of wanted) makePiece(id, { gif });
   if (canvas && xInFront()) illustrate(canvas, sketcher?.picture);
   return out;
 }
@@ -326,13 +396,15 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   if (about?.kind === 'org') await seekAccount(about);
   const main = story.actorId ? getActor(story.actorId) : undefined;
   const announces = story.announce && story.wave === 0 && !!main?.simulatable && !!main.handles.x;
-  await peopleKnown();
+  const lane = story.importance >= 0.2 || story.about === 'player' ? 'react' : 'ambient';
+  const [fame] = await Promise.all([fameIn(story, main, lane), peopleKnown()]);
   const count = Math.max(1, Math.round(storySize(story.importance) / (story.wave + 1)));
   const cast = pickCast({
     text: `${story.title} ${story.facts}`,
     count: count + 5,
     include: announces && main ? [main.id] : [],
     preferFamiliar: story.about === 'player',
+    pull: fame && ((actor) => pullOf(actor, fame)),
     random: chaos
   });
   if (story.importance >= 0.5) cast.push(...concerned(story, main));
@@ -340,14 +412,15 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   const written = await write({
     system: STORY_SYSTEM,
     task: 'x.story',
-    lane: story.importance >= 0.2 || story.about === 'player' ? 'react' : 'ambient',
+    lane,
     cast,
     count,
     notes,
+    ...(fame && { about: { fame, seed: `${story.key}:${story.wave}` } }),
     timeline: Object.values(posts.get().byId)
       .filter((p) => isOut(p, now) && now - p.createdAt < 8 * HOUR && p.text.includes(story.phrase))
       .slice(-5),
-    body: `<event>\n${story.title}\n${story.facts}${story.url ? `\nLink: ${story.url}` : ''}\nImportance: ${Math.round(story.importance * 10)} of 10${story.wave ? '\nThis is a few hours old; people now argue about details and consequences.' : ''}\n</event>`,
+    body: `<event>\n${story.title}\n${story.facts}${story.url ? `\nLink: ${story.url}` : ''}\nImportance: ${Math.round(story.importance * 10)} of 10${story.wave ? '\nThis is a few hours old; people now talk about details and consequences, and about what they have done with it since.' : ''}\n</event>`,
     times: (i, n) =>
       i === 0 && announces
         ? from
@@ -369,6 +442,24 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
     );
   refillFeed('foryou');
   return undefined;
+}
+
+/**
+ * Whom people have an opinion on in this story. A test site publishes results: they cheer for the maker of the model,
+ * whom everybody knows, not for the site. Small stories do not ask what people think, they only use what is known.
+ */
+async function fameIn(
+  story: Story,
+  main: Actor | undefined,
+  lane: 'ambient' | 'react'
+): Promise<Fame | undefined> {
+  const own = lane === 'react' ? await fameOf(main, lane) : undefined;
+  const named = famesIn(`${story.title} ${story.facts}`);
+  const all = [
+    ...(own ? [own] : []),
+    ...named.toSorted((a, b) => Number(b.id === main?.id) - Number(a.id === main?.id))
+  ];
+  return all.find(({ known }) => known === 'everybody') ?? all[0];
 }
 
 /** For the biggest stories a rival lab or a known voice may say something, marked as simulated like all of them. */

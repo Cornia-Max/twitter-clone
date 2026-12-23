@@ -1,5 +1,5 @@
 import type { Id, Unsubscribe } from '@/contracts/common';
-import type { Act, Matter, Pilot, Source, Undo } from './types';
+import type { Act, Area, Matter, Pilot, Source, Undo } from './types';
 
 /*
  * What there is to decide and what can be done about it comes from the modules that own it. Autopilot itself only
@@ -66,6 +66,10 @@ export const factsFrom = (pilot: Pilot): string[] =>
 
 export const starts = (pilot: Pilot): Act[] =>
   [...sources.values()].flatMap((source) => source.starts?.(pilot) ?? []);
+
+/** Areas other apps add to a conversation: whoever has paid is a customer, wherever they write. */
+export const moreAreas = (pilot: Pilot, matter: Matter): Area[] =>
+  [...sources.values()].flatMap((s) => (s.more?.(matter, pilot) ?? []).map(({ area }) => area));
 
 export const isTaken = (app: string, ref: string): boolean =>
   [...sources.values()].some((source) => source.takes?.(app, ref));

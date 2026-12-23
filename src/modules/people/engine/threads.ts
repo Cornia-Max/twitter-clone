@@ -8,13 +8,15 @@ import { notify } from '@/world/comms';
 import { warnOfKeys } from '@/world/hands';
 import { hurried } from '@/world/pace';
 import { noticeWallets, openPayRoom } from '@/world/pay';
+import { look, shown } from '@/world/pictures';
 import { zoneOfPlace } from '@/world/zones';
 import { isInstalled, os } from '@/os/api';
+import { mimeOf } from '@/ui/mime';
 import { situationOf } from './situation';
 import { applicationOf, employeeOf, linkedin, memberOf, threads } from './state';
 import { awakeAt } from './worktime';
 import type { TranscriptLine } from '@/contracts/actors';
-import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { Message, Thread } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -146,11 +148,22 @@ export function askToRead(actorId: Id, cue?: string, mustReply?: boolean, within
   );
 }
 
+/** A file they see at once, without opening anything. */
+function pictureIn({ name, url }: { name: string; url: string }): Pick<MediaItem, 'kind' | 'url'> | null {
+  const mime = mimeOf(name);
+  if (mime === 'image/gif') return { kind: 'gif', url };
+  return mime.startsWith('image/') ? { kind: 'image', url } : null;
+}
+const attached = (file: { name: string; url: string }): string => {
+  const picture = pictureIn(file);
+  const shows = picture && shown(picture);
+  return shows ? `[${picture.kind}: ${shows}]` : `[Attached: ${file.name}]`;
+};
 export const transcriptOf = (actorId: Id): TranscriptLine[] =>
-  (threadOf(actorId)?.messages ?? []).slice(-24).map(({ from, text, at, files }) => ({
+  (threadOf(actorId)?.messages ?? []).slice(-24).map(({ from, text, at, files = [] }) => ({
     from,
     at,
-    text: files?.length ? `${text}\n[Attached: ${files.map(({ name }) => name).join(', ')}]` : text
+    text: [text, ...files.map(attached)].filter(Boolean).join('\n')
   }));
 
 export const startThreads = (): Unsubscribe[] => [
@@ -164,6 +177,9 @@ export const startThreads = (): Unsubscribe[] => [
     if (!actor || (!threadOf(actorId) && !cue)) return;
     if (!brainAvailable('react')) return waitedFor(task) > 4 * DAY ? undefined : { retryIn: 20 * MINUTE };
     try {
+      const latest = (threadOf(actorId)?.messages ?? []).slice(-6).flatMap(({ files }) => files ?? []);
+      const pictures = latest.flatMap((file) => pictureIn(file) ?? []).slice(-3);
+      if (pictures.length) await look(pictures);
       const { decision, delayMs, messages, reaction } = await converse({
         actorId,
         channel: 'linkedin',

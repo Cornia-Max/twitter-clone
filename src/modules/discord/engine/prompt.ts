@@ -10,10 +10,12 @@ import { channelOf, messagesIn, myId } from './state';
 import { othersIn } from './dms';
 import { workChannel } from './templates';
 import { readable } from '@/world/pay';
+import { look, shown } from '@/world/pictures';
 import { getPlayer } from '@/world/player';
+import { insideMark } from '@/world/story/door';
 import type { Channel, Message, Server, UserId } from './types';
 import type { Actor } from '@/contracts/actors';
-import type { Ms } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 
 export const CHAT_SYSTEM = `You write the next stretch of conversation in ONE Discord channel. You get who is around, the messages so far (numbered) and what is true in this world. You decide who says something, what, in which order and how long after the previous message.
 
@@ -132,11 +134,22 @@ export function personLine(actor: Actor, server: Server | undefined, now: Ms): s
             : ''
         }`
       : '',
-    strikes > 3 ? 'fed up with the player' : ''
+    strikes > 3 ? 'fed up with the player' : '',
+    insideMark(actor)
   ]
     .filter(Boolean)
     .join('; ');
 }
+
+/** The latest pictures are looked at before anybody answers them. `lineText` then tells what they say. */
+export const seeFiles = (channelId: Id): Promise<void> =>
+  look(
+    messagesIn(channelId)
+      .slice(-5)
+      .flatMap(({ attachments = [] }) => attachments)
+      .filter(({ kind }) => kind !== 'file' && kind !== 'audio')
+      .slice(-4)
+  );
 
 export function lineText(message: Message, server: Server | undefined): string {
   const text = readable(
@@ -147,10 +160,13 @@ export function lineText(message: Message, server: Server | undefined): string {
     })
   );
   const extras = [
-    ...(message.attachments ?? []).map(
-      (file) =>
-        `[${file.kind}: ${file.name ?? file.alt ?? 'attachment'}${file.alt && file.alt !== file.name ? `, ${file.alt.slice(0, 1500)}` : ''}]`
-    ),
+    ...(message.attachments ?? []).map((file) => {
+      const shows = file.kind === 'file' ? file.alt?.slice(0, 1500) : shown(file);
+      // A GIF from the search is called what it shows; its name says nothing more.
+      const name = file.kind === 'gif' && file.name === file.alt ? undefined : (file.name ?? file.alt);
+      const what = [name, shows !== name && shows].filter(Boolean).join(', ');
+      return `[${file.kind}: ${what || 'attachment'}]`;
+    }),
     message.poll &&
       `[poll: ${message.poll.question} (${message.poll.options.map((o) => `${o.text}: ${o.votes.length}`).join(', ')})]`,
     ...(message.embeds ?? []).map(
@@ -169,11 +185,11 @@ export function transcriptOf(
 ): { text: string; numbers: Map<number, Message> } {
   const { count = 24, before = Infinity } = options;
   const all = messagesIn(channel.id).filter(({ ephemeral, at }) => !ephemeral && at < before);
-  const shown = all.slice(-count);
+  const latest = all.slice(-count);
   const numbers = new Map<number, Message>();
   const zone = getPlayer()?.home.timezone;
   let day = '';
-  const lines = shown.flatMap((message, i) => {
+  const lines = latest.flatMap((message, i) => {
     const n = i + 1;
     numbers.set(n, message);
     const date = new Date(message.at);
@@ -188,7 +204,7 @@ export function transcriptOf(
     const time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: zone });
     const who =
       message.authorId === myId() ? `${playerHandle()} (player)` : userOf(message.authorId).username;
-    const reply = message.replyToId ? shown.findIndex(({ id }) => id === message.replyToId) + 1 : 0;
+    const reply = message.replyToId ? latest.findIndex(({ id }) => id === message.replyToId) + 1 : 0;
     const reactions = message.reactions?.length
       ? ` {${message.reactions.map((r) => `${r.emoji.replace(/<a?:(\w+):[^>]+>/, ':$1:')}${r.by.length}`).join(' ')}}`
       : '';

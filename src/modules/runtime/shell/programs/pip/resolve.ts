@@ -89,7 +89,7 @@ export async function resolve(
   roots: Requirement[],
   { upgrade, force, noDeps, pre, on, onRetry }: Options = {}
 ): Promise<Pick[]> {
-  const here = p.host.pipPackages();
+  const here = p.host.pipPackages(p.env.VIRTUAL_ENV);
   const machine = p.host.kind === 'phone' ? 'aarch64' : 'x86_64';
   const pins = new Map<string, string>();
   const told = new Set<string>();

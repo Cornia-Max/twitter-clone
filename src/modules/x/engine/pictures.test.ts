@@ -1,19 +1,17 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
-import { mirror } from '@/mirror';
-import { draw, shown } from '@/world/pictures';
+import { chooseGif, draw, shown } from '@/world/pictures';
 import { secrets } from '@/world/settings';
 import { accountOfActor } from './accounts';
 import { allPeople } from './population';
-import { findGif, findGifs, illustrate, splitPicture, startPictures, withPictures } from './pictures';
+import { illustrate, makePiece, splitPicture, startPictures, wantedGifs, withPictures } from './pictures';
 import { postLine, putPosts, storedPost, writtenPost } from './posts';
 import { accounts, posts, session, worldSeed } from './state';
 import type { MediaItem } from '@/contracts/common';
 import type { StoredPost } from './types';
 
-vi.mock('@/mirror', () => ({ mirror: { gifs: vi.fn() } }));
-vi.mock('@/world/pictures', () => ({ draw: vi.fn(), look: vi.fn(), shown: vi.fn() }));
+vi.mock('@/world/pictures', () => ({ chooseGif: vi.fn(), draw: vi.fn(), look: vi.fn(), shown: vi.fn() }));
 vi.mock('@/world/pictures/look', async () => ({ shown: (await import('@/world/pictures')).shown }));
 
 const now = Date.UTC(2026, 11, 1);
@@ -26,21 +24,18 @@ const picture: MediaItem = {
   alt: 'A graph on squared paper',
   provenance: 'simulated'
 };
-const gif = (id: string) => ({
-  id,
-  url: `https://media.tenor.com/${id}.mp4`,
-  thumbUrl: '',
-  title: `gif ${id}`,
-  width: 498,
-  height: 280,
-  sourceUrl: ''
-});
+const gif: MediaItem = {
+  id: 'g1',
+  kind: 'gif',
+  url: 'https://media.tenor.com/g1.mp4',
+  provenance: 'mirrored'
+};
 
 let post: StoredPost;
 beforeEach(() => {
   vi.setSystemTime(now);
   for (const slice of [accounts, posts, session]) slice.reset();
-  vi.mocked(mirror.gifs).mockReset();
+  vi.mocked(chooseGif).mockReset();
   vi.mocked(draw).mockReset();
   vi.mocked(shown).mockReset();
   secrets.set((s) => void (s.anthropicKey = 'test'));
@@ -103,13 +98,35 @@ it('separates what is written from what is shown', () => {
   expect(splitPicture('Get the full picture today')).toEqual({ text: 'Get the full picture today' });
 });
 
-it('answers with real GIFs only, and never with a wall of them', async () => {
-  vi.mocked(mirror.gifs).mockResolvedValue({ gifs: [gif('a'), gif('b')], topics: [] });
-  expect(await findGif('  ')).toBeUndefined();
-  expect(mirror.gifs).not.toHaveBeenCalled();
-  const found = await findGifs(['yes', '', 'wow', 'lol', 'no'].map((words) => ({ gif: words })));
-  expect(found.map((item) => item?.kind)).toEqual(['gif', undefined, 'gif', 'gif', undefined]);
-  expect(found[0]?.provenance).toBe('mirrored');
-  vi.mocked(mirror.gifs).mockResolvedValue({ gifs: [], topics: [] });
-  expect(await findGif('nothing like this')).toBeUndefined();
+it('looks for a GIF that says what somebody means, and never puts up a wall of them', async () => {
+  const wanted = wantedGifs(['yes', '', 'wow', 'lol', 'no'].map((words) => ({ words, means: '' })));
+  expect(wanted.map((one) => one?.words)).toEqual(['yes', undefined, 'wow', 'lol', undefined]);
+
+  const stop = startPictures();
+  const silent = writtenPost({ author: accountOfActor(allPeople()[1]), text: '', at: now, replyTo: post });
+  const talking = writtenPost({
+    author: accountOfActor(allPeople()[2]),
+    text: 'sure',
+    at: now,
+    replyTo: post
+  });
+  putPosts([silent, talking].map((one) => ({ ...one, making: true })));
+  const says = { words: 'side eye', means: 'I do not believe it' };
+  for (const { id } of [silent, talking]) makePiece(id, { gif: says });
+  vi.mocked(chooseGif).mockResolvedValueOnce(gif).mockResolvedValueOnce(undefined);
+  vi.setSystemTime(now + MINUTE);
+  runDueTasks(clock.now());
+  await vi.waitFor(() => expect(storedPost(talking.id)?.making).toBeUndefined());
+  expect(vi.mocked(chooseGif).mock.calls[0][0]).toEqual(says);
+  expect(storedPost(silent.id)?.media).toEqual([gif]);
+  // None of them said it: the words go out alone.
+  expect(storedPost(talking.id)).toMatchObject({ media: [], text: 'sure' });
+
+  putPosts([{ ...silent, id: 'left', making: true, media: [] }]);
+  makePiece('left', { gif: says });
+  vi.mocked(chooseGif).mockResolvedValue(undefined);
+  vi.setSystemTime(now + 2 * MINUTE);
+  runDueTasks(clock.now());
+  await vi.waitFor(() => expect(storedPost('left')).toBeUndefined());
+  for (const off of stop) off();
 });

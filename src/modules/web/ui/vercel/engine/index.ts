@@ -8,6 +8,7 @@ import { watchBranches, watchRepos } from './git';
 import { startWebHands } from './hands';
 import { enforceLimits, startOffline } from './offline';
 import { countInvocations, startPlan, warnOfUsage } from './plan';
+import { startReview } from './review';
 import { startSupportDesk } from './support';
 import type {} from '@/contracts/events';
 import type { Unsubscribe } from '@/contracts/common';
@@ -27,6 +28,7 @@ export function startVercel(): Unsubscribe[] {
     startPlan(),
     startFirewall(),
     ...startOffline(),
+    ...startReview(),
     ...startSupportDesk(),
     ...startAccess(),
     ...startWebHands(),

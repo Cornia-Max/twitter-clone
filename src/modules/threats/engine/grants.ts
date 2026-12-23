@@ -55,6 +55,7 @@ function keyPower(opening: Opening, crew: Crew): Power {
       {
         spheron: 'order computers on their bill until they notice',
         stripe: 'copy the list of their customers',
+        github: 'copy their private repositories, and see what else lies in them',
         huggingface:
           'replace the text on the page of their most downloaded model. text: the new text, in your voice'
       }[opening.ref] ?? 'log in to their machine and let it work for you'

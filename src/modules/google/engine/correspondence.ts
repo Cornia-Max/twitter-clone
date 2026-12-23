@@ -288,6 +288,8 @@ async function situationFor(item: Email, address: string, sender: string, actor?
     role && roleLine(role),
     describeReader(address) && `Who opens it: ${describeReader(address)}`,
     `The From line of an answer reads "${sender}".`,
+    // Now and then a model that has just read the player's mail writes the player's next one.
+    `The answer goes to ${item.from.name || 'the player'}. A greeting names them, never ${sender}. It is written and signed by ${sender}, who speaks for their own side only: what was asked of them is theirs to do or to refuse.`,
     zone && `It is ${localTime(zone, now).text} where they are.`,
     actor?.real &&
       org &&

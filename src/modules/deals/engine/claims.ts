@@ -21,7 +21,7 @@ import { deliverEmail, sendEmail } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
-import { undoForAgreement } from '@/world/sites';
+import { removePage, undoForAgreement } from '@/world/sites';
 import { z } from 'zod';
 import { withdraw } from './deliver';
 import { DEALS, partyName, stateOf } from './parties';
@@ -247,7 +247,11 @@ export function startClaims(): Unsubscribe[] {
       if (agreement.owner !== DEALS) return;
       planPerformance(agreement, at);
       announce(agreement, event, obligationId, at);
-      if (OVER.includes(event)) undoForAgreement(agreement.id);
+      if (OVER.includes(event)) {
+        undoForAgreement(agreement.id);
+        for (const { by, evidence } of agreement.obligations)
+          if (by === 'counterparty' && evidence?.startsWith('https://')) removePage(evidence);
+      }
       if (event === 'breached' || event === 'terminated') withdraw(agreement, at);
       if (event === 'signed')
         noteAbout(agreement.counterpartyId, `Signed "${agreement.title}" with the player`, 4, 5);

@@ -13,11 +13,12 @@ import { holdingOf, holdings } from '@/world/holdings';
 import { journal, record } from '@/world/journal';
 import { money, openAccount } from '@/world/money';
 import { partners, saveTalk } from '@/world/partners';
+import { pay } from '@/world/pay';
 import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { powersOf } from '@/world/powers';
 import { settings } from '@/world/settings';
-import { saveSiteChange, sites } from '@/world/sites';
+import { pageAt, publishPage, saveSiteChange, sites } from '@/world/sites';
 import { contractAbility } from './ability';
 import { canClaim, demand, demandLetter, sue, terminateForBreach } from './claims';
 import { finishSigning } from './envelopes';
@@ -502,6 +503,31 @@ describe('the other side does its part', () => {
     expect(sites.get().changes[0].endedAt).toBeDefined();
   });
 
+  it('lists the player on a partner page of its own, until the contract ends', async () => {
+    mind['deals.perform'] = () => ({ does: 'on_time', daysLate: 0, why: 'fine', mail: null, instead: null });
+    const announce = vi.fn(async ({ host, byId }: { host: string; byId: string }) =>
+      publishPage({
+        url: `https://${host}/partners/northlight`,
+        title: 'Northlight',
+        kind: 'page',
+        byId,
+        body: 'x'
+      })
+    );
+    const change = vi.fn(async () => null);
+    provide('sites', { change, announce } as never);
+    const url = 'https://deepseek.com/partners/northlight';
+    const text = 'List the app on the partner page';
+    const check = { kind: 'website' as const, host: 'deepseek.com', what: 'partner listing' };
+    const { id } = signed([{ by: 'counterparty', text, dueInMs: 4 * DAY, check }], { termMs: 20 * DAY });
+    await live(5 * DAY);
+    expect(announce).toHaveBeenCalledWith(expect.objectContaining({ under: '/partners/' }));
+    expect(getAgreement(id)?.obligations[0]).toMatchObject({ status: 'met', evidence: url });
+    expect(pageAt(url)).toBeDefined();
+    await live(16 * DAY, DAY);
+    expect(pageAt(url)).toBeUndefined();
+  });
+
   it('does not use up its whole time when the player wants no waiting', async () => {
     settings.set((d) => Object.assign(d, { hurry: true, replyAfter: 0 }));
     mind['deals.post'] = () => ({ post: 'Good people over there.' });
@@ -591,6 +617,9 @@ describe("the player's part", () => {
     expect(status()[0]).toBe('met');
 
     deals.set((s) => void (s.autopay[id] = { accountId: account }));
+    const ask = { key: 'aaBB', way: 'link' as const, what: 'the first instalment', at: clock.now() };
+    const { counterpartyId: actorId } = getAgreement(id)!;
+    pay.set((s) => void (s.asks.aaBB = { ...ask, actorId, amountCents: 20_000 }));
     const repo = { id: 'northlight/tiny', provenance: 'player', private: true };
     bus.emit('hub.repo', { repo, event: 'uploaded' } as never);
     expect(status()[2]).toBe('open');
@@ -601,6 +630,8 @@ describe("the player's part", () => {
     expect(companies.get().items.co1.holders[1]).toMatchObject({ name: 'DeepSeek', shares: 1_000_000 });
     await live(5 * DAY);
     expect(balance()).toBe(980_000);
+    // The link they had sent for the same money does not ask for it a second time.
+    expect(pay.get().asks.aaBB.paid?.cents).toBe(20_000);
     expect(getAgreement(id)?.status).toBe('completed');
   });
 

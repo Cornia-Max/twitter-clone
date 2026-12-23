@@ -21,6 +21,8 @@ export interface MachineInfo {
   cwd: string;
   hostname: string;
   pid: number;
+  /** The virtual environment this interpreter belongs to. */
+  venv?: string;
   pip: Record<string, string>;
   /** Installed by the player, oldest first; the rest came with the image. */
   added: string[];

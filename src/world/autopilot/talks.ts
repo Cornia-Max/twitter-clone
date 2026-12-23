@@ -2,11 +2,11 @@ import { clock, DAY } from '@/kernel/clock';
 import { mail, sms } from '@/world/comms';
 import { cabinet, conversation, knowledge } from '@/world/helper/facts';
 import { checked } from '@/world/helper/answers';
-import { placeOf, placesOpen, readTalk, whenArrived } from '@/world/helper/state';
-import { standingOf } from '@/world/helper/auto';
+import { letDeputies, placeOf, placesOpen, readTalk, whenArrived } from '@/world/helper/state';
 import { APP_ID } from '@/world/helper/steps';
-import { addSource, isTaken } from './registry';
+import { addSource, isTaken, moreAreas } from './registry';
 import { arrived } from './look';
+import { HOME, pathOf } from './notice';
 import { askFor, autopilot, running } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { HelperApp, Talk } from '@/world/helper/types';
@@ -129,6 +129,28 @@ export function talkMatter(talk: Talk, area: Area = 'mail'): Matter | undefined 
   };
 }
 
+const areaOf = (app: HelperApp): Area => (app === 'x' ? 'customers' : app === 'console' ? 'desk' : 'mail');
+
+/** The autopilot that answers this conversation as long as it is on. Then "Answer for me" leaves it alone. */
+export const coversTalk = (talk: Talk): Pilot | undefined =>
+  talk.closed || talk.ref === 'new' || /^(?:draft:|post)/.test(talk.ref)
+    ? undefined
+    : running().find((pilot) => {
+        if (!belongs(pilot, talk)) return false;
+        const id = `talk:${talk.app}:${talk.ref}`;
+        const of = [id, `firm:${id}`, talk.actorId];
+        if (pilot.mine.some((one) => of.includes(one.id))) return false;
+        if (isTaken(talk.app, talk.ref)) return pilot.areas.hiring !== 'off';
+        const area = areaOf(talk.app);
+        if (pilot.areas[area] !== 'off') return true;
+        const { actorId, address, app, ref } = talk;
+        const matter: Matter = {
+          ...{ id, area, actorId, address, title: talk.with, at: 0, stamp: talk.stamp, facts: '' },
+          ...{ theirs: theirsIn(talk), app: APP_ID[app], path: placeOf(app)?.path(ref) ?? '/', acts: [] }
+        };
+        return moreAreas(pilot, matter).some((one) => pilot.areas[one] !== 'off');
+      });
+
 async function list(pilot: Pilot): Promise<Matter[]> {
   const { talks, asks } = autopilot.get();
   const refs = new Map<string, { app: HelperApp; ref: string }>();
@@ -142,16 +164,23 @@ async function list(pilot: Pilot): Promise<Matter[]> {
   }
   const found: Matter[] = [];
   for (const { app, ref } of refs.values()) {
-    // Whoever the player lets their assistant answer is answered already, and staff belongs to its company.
-    if (app === 'console' || standingOf(app, ref) || isTaken(app, ref)) continue;
+    // Staff belongs to its company. "Answer for me" keeps still wherever this one answers, see coversTalk().
+    if (app === 'console' || isTaken(app, ref)) continue;
     const talk = await readTalk(app, ref);
-    const matter = talk && belongs(pilot, talk) && talkMatter(talk, app === 'x' ? 'customers' : 'mail');
+    const matter = talk && belongs(pilot, talk) && talkMatter(talk, areaOf(app));
     if (matter) found.push(matter);
   }
   return found.sort((a, b) => b.at - a.at).slice(0, MOST * 3);
 }
 
 export const startTalks = (): Unsubscribe[] => [
+  letDeputies({
+    answers: (talk) => {
+      const pilot = coversTalk(talk);
+      return pilot && { name: pilot.name, app: HOME, path: pathOf(pilot.companyId) };
+    },
+    changed: (told) => autopilot.subscribe(({ pilots }, before) => pilots !== before.pilots && told())
+  }),
   addSource({ id: 'talk', list }),
   whenArrived((app, ref) => {
     if (!running().length) return;

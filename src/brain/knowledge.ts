@@ -16,8 +16,13 @@ export function contributeKnowledge(id: string, find: Source): void {
 const wordsOf = ({ prompt, history }: BrainRequest): string =>
   [prompt, ...(history ?? []).slice(-4).map(({ content }) => content)].join('\n');
 
+/** The last look at every request, also at those that are told nothing: see src/world/story/door.ts. */
+let lastLook: (request: BrainRequest) => BrainRequest = (request) => request;
+export const onTheWayOut = (look: typeof lastLook): void => void (lastLook = look);
+
 /** The request with what Claude may not know about it. */
-export function informed(request: BrainRequest): BrainRequest {
+export function informed(given: BrainRequest): BrainRequest {
+  const request = lastLook(given);
   if (request.uninformed) return request;
   const words = wordsOf(request);
   const lines = [...sources].flatMap(([id, find]) => {

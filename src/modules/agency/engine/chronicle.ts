@@ -6,6 +6,7 @@ import { actorOfDomain } from '@/world/desks';
 import { journal, overlap, record } from '@/world/journal';
 import { liquidCents, usd } from '@/world/money';
 import { findOrg, orgActor, ORGS } from '@/world/orgs';
+import { inWords, look } from '@/world/pictures';
 import { playerName } from '@/world/player';
 import { stir } from './attention';
 import { cancelAsk, toldOnArrival, wasPaid } from './grants';
@@ -324,14 +325,21 @@ export function startChronicle(): Unsubscribe[] {
       const author = target ? social?.account(target.authorId) : undefined;
       const from = social?.account(post.authorId);
       const asCompany = from?.companyId ? ` as @${from.handle}, the account of ${from.name}` : '';
-      note({
-        text: `${me()} ${author ? `replied to @${author.handle} on X` : 'posted on X'}${asCompany}: ${quote(post.text, 220) || 'a picture'}`,
-        who: [author?.actorId ?? undefined, from?.companyId],
-        public: true,
-        weight: asCompany ? 0.25 : 0.12,
-        at: post.createdAt,
-        key: `post:${post.id}`
-      });
+      const write = (): void =>
+        note({
+          text: `${me()} ${author ? `replied to @${author.handle} on X` : 'posted on X'}${asCompany}: ${quote(inWords(post.text, post.media), 260) || 'a picture'}`,
+          who: [author?.actorId ?? undefined, from?.companyId],
+          public: true,
+          weight: asCompany ? 0.25 : 0.12,
+          at: post.createdAt,
+          key: `post:${post.id}`
+        });
+      // What a GIF said is remembered, not that there was one: whoever reacts looks at it now anyway.
+      if (post.media.length)
+        void look(post.media)
+          .catch(() => undefined)
+          .then(write);
+      else write();
       agency.set((s) => void (s.posts = [...s.posts, post.id].slice(-30)));
     }),
 

@@ -2567,7 +2567,7 @@ export class Shell implements Scope {
       return 126;
     }
     const binary = this.host.isBinary(stat.path);
-    const program = binary ? findProgram(stat.name) : undefined;
+    const program = binary || this.host.isVenvCommand(stat.path) ? findProgram(stat.name) : undefined;
     if (binary && !program) {
       this.complain(io, `${path}: cannot execute binary file: Exec format error`);
       io.stderr.write(

@@ -34,7 +34,7 @@ export const PLANS: Plan[] = [
       '500MB uploads',
       'Custom emoji anywhere',
       'Longer messages, up to 4,000 characters',
-      'Profile banner and colour',
+      'Profile banner and color',
       '30% off extra Boosts and 2 free Boosts'
     ]
   }

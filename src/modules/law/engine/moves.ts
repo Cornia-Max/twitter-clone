@@ -1,7 +1,8 @@
 import { clock, DAY } from '@/kernel/clock';
+import { rng } from '@/kernel/rng';
 import { usd } from '@/world/money';
 import { isAuthority, openDeadlines, other, postpone, theirSide } from './docket';
-import { notifyPlayer, objection, submit } from './filing';
+import { answerBy, notifyPlayer, objection, submit } from './filing';
 import { closeCase, settlePayment } from './judgment';
 import { debtorOf, outstanding, receive } from './money';
 import { acceptOffer, makeOffer, openOffer, refuseOffer } from './settle';
@@ -10,6 +11,7 @@ import { caseOf, courtOf } from './state';
 import { plan } from './steps';
 import { inspect } from './inspection';
 import type { AbilityArgs } from '@/contracts/actors';
+import type { Cents } from '@/contracts/common';
 import type { LegalCase } from '@/contracts/law';
 import type { Power } from '@/world/powers';
 
@@ -28,6 +30,22 @@ function titled(text: string, fallback: string): { title: string; body: string }
   return !/^\d+[.)]/.test(clean) && clean.length > 3 && clean.length <= 90 && rest.join('').trim().length > 40
     ? { title: clean, body: rest.join('\n').trim() }
     : { title: fallback, body: text.trim() };
+}
+
+/** What the client has told the lawyer the case is worth to them. Without it nobody can bargain. */
+function mandate(file: LegalCase): string {
+  if (isAuthority(file) || file.judgment || !file.demandCents) return '';
+  const round = (cents: Cents): string => usd(Number((cents / 100).toPrecision(2)) * 100);
+  const sum = round(file.demandCents * rng(`mandate:${file.id}`).float(0.15, 0.45));
+  const trial = round(Math.max(600_000, file.demandCents * 0.3));
+  const said =
+    theirSide(file) === 'plaintiff'
+      ? `${sum} or more closes it without a trial, in instalments when the player cannot pay at once, together with what must stop`
+      : `up to ${sum} is worth it to be rid of the case`;
+  const alone = file[file.playerIs].counsel
+    ? ''
+    : ' The player has no lawyer and speaks for themselves; that is their right, and you deal with them directly.';
+  return ` Between the client and their lawyer only: ${said}; a trial costs about ${trial}, and nobody opens with the last figure.${alone}`;
 }
 
 export function movesIn(file: LegalCase): Power[] {
@@ -79,7 +97,7 @@ export function movesIn(file: LegalCase): Power[] {
   if (!file.judgment || outstanding(file) > 0)
     add({
       id: 'offer_settlement',
-      what: `Offers to end ${what} for money. amount: dollars ${file.defendant.name} pays ${file.plaintiff.name}, up to ${max} (0 = no money). text: other terms in one sentence, or nothing.`,
+      what: `Offers to end ${what} for money, or says yes to a sum the player named in a letter; the agreement goes out for signature. amount: dollars ${file.defendant.name} pays ${file.plaintiff.name}, up to ${max} (0 = no money). text: other terms in one sentence, or nothing; paid over time it begins with "in N monthly instalments".${mandate(file)}`,
       allow: ({ amount }) =>
         amount === undefined || amount < 0 || amount > max ? `name an amount between 0 and ${max}` : true,
       run: ({ amount = 0, text = '' }, moment) => {
@@ -134,10 +152,16 @@ export function movesIn(file: LegalCase): Power[] {
         return '';
       }
     });
-  if (!file.judgment && (file.filedAt || authority) && !yours.some(({ kind }) => kind === 'documents'))
+  if (!file.judgment && (file.filedAt || authority) && !yours.some(({ kind }) => kind === 'documents')) {
+    const asked = file.entries.filter(({ by, kind }) => by === side && kind === 'notice').length;
+    const days = Math.floor((clock.now() - file.openedAt) / DAY);
+    const before =
+      authority && asked
+        ? ` You have asked ${asked === 1 ? 'once' : `${asked} times`} in ${days} days and an inquiry of this size ends within three months: another round only for what the decision cannot do without.`
+        : '';
     add({
       id: 'request_documents',
-      what: `${authority ? 'Orders' : 'Demands'} documents or written answers from the player in ${what}. The player has weeks and has to answer. text: the numbered list of what is wanted, specific to the facts.`,
+      what: `${authority ? 'Orders' : 'Demands'} documents or written answers from the player in ${what}. The player has until ${answerBy(file)} and has to answer. text: the numbered list of what is wanted, specific to the facts, and that day.${before}`,
       allow: wordy(30, block('request')),
       run: ({ text = '' }, moment) => {
         const { title, body } = titled(
@@ -148,6 +172,7 @@ export function movesIn(file: LegalCase): Power[] {
         return '';
       }
     });
+  }
   if (
     file.filedAt &&
     !authority &&

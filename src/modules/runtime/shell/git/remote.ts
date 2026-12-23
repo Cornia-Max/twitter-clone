@@ -1,5 +1,4 @@
 import { mirror } from '@/mirror';
-import { clock } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { failureCode, request, resolveHost } from '../host/network';
@@ -407,8 +406,25 @@ export async function pushRemote(
   await p.sleep(300);
   const first = !(await target.branches()).length;
   const fresh = await repo.history([input.sha], 200, from && known ? await repo.ancestors(from) : undefined);
+  const refused = hosted
+    ? await tryService('github')?.refusesPush?.({
+        fullName: hosted.fullName,
+        branch: input.branch,
+        commits: fresh.map(({ sha }) => ({ sha }))
+      })
+    : null;
+  if (refused)
+    throw new Fatal(
+      `${refused}\nTo ${plainUrl(address)}\n ! [remote rejected] ${input.local} -> ${input.branch} (push declined due to repository rule violations)\nerror: failed to push some refs to '${plainUrl(address)}'`,
+      1,
+      false
+    );
   await target.setRef(ref, input.sha);
   if (hosted) {
+    if (!from && !first)
+      p.err(
+        `remote: \nremote: Create a pull request for '${input.branch}' on GitHub by visiting:\nremote:      https://github.com/${hosted.fullName}/pull/new/${input.branch}\nremote: \n`
+      );
     if (first || !(await target.text('HEAD'))) await target.put('HEAD', `ref: ${ref}\n`);
     if (first || input.branch === hosted.defaultBranch) await publishFiles(hosted, input.sha);
     tryService('github')?.pushed?.({

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { newId } from '@/kernel/ids';
 import { mirror, useMirror } from '@/mirror';
+import { foundBy } from '@/world/pictures';
 import { Icon } from '../core/icons';
 import { IconButton } from '../parts/button';
 import { XDialog } from '../parts/dialog';
@@ -22,7 +23,7 @@ function Results({ query, onPick }: { query: string; onPick: (item: MediaItem) =
           aria-label={gif.title}
           className='mb-1 block w-full overflow-hidden bg-(--x-field) hover:brightness-90'
           onClick={() => {
-            onPick({
+            const item: MediaItem = {
               id: newId('media'),
               kind: 'gif',
               url: gif.url,
@@ -30,7 +31,9 @@ function Results({ query, onPick }: { query: string; onPick: (item: MediaItem) =
               height: gif.height,
               alt: gif.title,
               provenance: 'mirrored'
-            });
+            };
+            foundBy(item, query);
+            onPick(item);
           }}
         >
           <img

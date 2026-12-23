@@ -10,15 +10,19 @@ import { activeEmployees } from './company';
 import { perform } from './deeds';
 import { deskWork } from './account-desk/hook';
 import { atComputer, atWork, handOver, leaveIt, nudge, PROMISED, sitDown, workOf } from './hands/begin';
+import { officeOf } from './governments';
+import { agreedDate, newToThem, officeObjects, withoutHomework } from './governments/manners';
 import { officeCard } from './governments/voice';
 import { overlap, recall, record } from './journal';
 import { lookUp } from './lookup';
 import { heard, objectTo, standpoint, thinkFirst } from './partners';
 import { harmless, isKnownAccount, readable, rememberPlace, withoutCommand } from './pay';
 import { noticeNumber, wishForCall } from './phone-number';
+import { saidWithout } from './pictures';
 import { powersOf } from './powers';
 import { playerName } from './player';
 import { keepWords, lastCall } from './ringing';
+import { insideMark } from './story/door';
 import { untitled } from './voice/untitled';
 import type {
   Ability,
@@ -176,6 +180,7 @@ export function actorCard(actor: Actor): string {
     strikesOf(actor) >= 1.7 &&
       `Patience with the player: ${strikesOf(actor) > 3.3 ? 'almost gone after repeated bad behaviour' : 'wearing thin, they have wasted their time or misbehaved'}.`,
     standpoint(actor.id),
+    insideMark(actor),
     ...relation.notes
       .slice(-8)
       .map(
@@ -388,6 +393,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       refusals.length > 0 &&
         `<not_possible>\nThey looked into this and it cannot be done, so the answer must not claim or promise it:\n${refusals.join('\n')}\n</not_possible>`,
       `<conversation>\n${transcript}\n</conversation>`,
+      saidWithout(request.transcript.at(-1) === lastLine ? lastWords : undefined),
       request.channel !== 'call' &&
         !desk &&
         wishForCall(lastWords, lastLine && { actorId: actor.id, at: lastLine.at }),
@@ -416,7 +422,8 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   };
 
   const offered = (request.abilities ?? []).filter(({ id }) => !desk?.taken(id));
-  const computer = atComputer(actor, request.place);
+  // Whoever governs has a staff: they order things, they do not sit down at a computer for somebody.
+  const computer = officeOf(actor) ? null : atComputer(actor, request.place);
   const letGo = leaveIt(actor, request.place);
   const powers = powersOf(actor, 'talk').filter(
     ({ id, byHand }) =>
@@ -436,15 +443,25 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     ({ answer, planned } = await ask(abilities, refusals));
   }
 
-  const objection = objectTo(
-    actor.id,
-    answer.messages,
-    planned.map(({ abilityId }) => abilityId)
-  );
+  const does = (): string[] => planned.map(({ abilityId }) => abilityId);
+  const inChat = (messages: string[]): string[] =>
+    request.channel.startsWith('x') ? withoutHomework(actor, messages, request.transcript) : messages;
+  answer = { ...answer, messages: inChat(answer.messages) };
+  const objection =
+    objectTo(actor.id, answer.messages, does()) ??
+    officeObjects(actor, answer.messages, request.transcript, does());
   if (objection) {
     const again = await ask(abilities, [...refusals, objection]);
-    if (!again.planned.some(({ refusal }) => refusal)) ({ answer, planned } = again);
+    if (!again.planned.some(({ refusal }) => refusal)) {
+      ({ answer, planned } = again);
+      answer = { ...answer, messages: inChat(answer.messages) };
+    }
   }
+  // They have named a day all the same: then it is a date, and it stands in the calendar.
+  const agreed = agreedDate(actor, answer.messages, request.transcript, does());
+  const invite = agreed && powers.find(({ id }) => id === 'invite_over');
+  if (invite && invite.allow?.({ text: agreed }) === true)
+    planned.push({ abilityId: invite.id, args: { text: agreed }, ability: invite });
 
   const words = answer.messages
     .map((m) => untitled(harmless(m.trim(), isKnownAccount), told))
@@ -476,7 +493,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   // What they now set out to do has not happened yet, whatever they already see in front of them.
   const memory = plans
     ? `${PROMISED} ${(plans.args.text ?? '').split('\n')[0].slice(0, 160)}`
-    : answer.memory;
+    : newToThem(actor, answer.memory);
   noteAbout(actor.id, memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
   addStrike(actor.id, answer.conduct);
   const thought = clamp(answer.delayMinutes, 0, 4320) * MINUTE;

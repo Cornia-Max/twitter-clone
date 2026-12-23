@@ -5,13 +5,13 @@ import { asMarkdown, folderOf, offerTools, openDoor, openRoom, parcel } from '@/
 import { hunkHeader } from '../../git/diff';
 import { ancestorsOf, historyOf } from '../../git/history';
 import { bringCommit, GitStore, gitStore } from '../../git/store';
-import { inTurn } from '../../git/write';
+import { inTurn, publishFiles } from '../../git/write';
 import { asPerson } from './account';
 import { ROLES } from './collaborators';
 import { arrived, branchProblem, branchTip, ensureHistory } from './commits';
 import { personOf } from './people';
 import { comparePull, mergeable, mergePull, openPull, proposeCommit } from './pulls';
-import { receiveFork, rightsIn } from './repos';
+import { draftRepoOf, keepRepo, receiveFork, repoSlug, rightsIn } from './repos';
 import { allRepos, findRepo, fullNameOf, patchThread, threads, threadsOf } from './state';
 import { addEvent, openThread, pathOf, setState } from './threads';
 import { findToken, isExpired, verifyToken, wasDeleted } from './tokens';
@@ -240,6 +240,49 @@ const pullRequest: Tool<{ repo: string; folder: string; branch: string; title: s
   }
 };
 
+const publish: Tool<{ name: string; description: string; folder: string }> = {
+  name: 'github_publish',
+  what: 'Puts something of their own on GitHub: a folder on their computer in which they have committed with git becomes a public repository under their account. Used again with the same name, it pushes the newer commits.',
+  input: z.object({
+    name: z.string().describe('name of the repository, without the owner'),
+    description: z.string().describe('the line under its name'),
+    folder: z.string().describe('the git repository on their computer')
+  }),
+  run: async ({ name: wanted, description, folder }, worker) => {
+    const { login } = personOf(worker.actor);
+    const name = repoSlug(wanted);
+    if (!name) return refuse('422 name is too short (minimum is 1 character)');
+    const known = findRepo(`${login}/${name}`);
+    if (known?.accountId || known?.removal) return refuse('422 name already exists on this account');
+    const repo = known ?? (await draftRepoOf(login, name, description.trim().slice(0, 350)));
+    const here = await bring(worker.desk, folder, repo);
+    const store = gitStore(repo.volume);
+    const tip = await branchTip(repo);
+    if (typeof here === 'string') return refuse(here);
+    if (here.sha === tip) return refuse('Everything up-to-date');
+    if (tip && !(await ancestorsOf(store, here.sha)).has(tip))
+      return refuse('! [rejected] main -> main (non-fast-forward)');
+    withAccount(worker.actor);
+    if (!known) keepRepo(repo);
+    await inTurn(repo.volume, async () => {
+      await store.setRef(`refs/heads/${repo.defaultBranch}`, here.sha);
+      await publishFiles(repo.volume, here.sha);
+    });
+    await arrived(
+      repo.key,
+      repo.defaultBranch,
+      [await store.commit(here.sha)],
+      undefined,
+      personOf(worker.actor)
+    );
+    return {
+      text: addressOf(repo),
+      did: `${known ? 'pushed new commits to' : 'published'} their own repository ${fullNameOf(repo)} on GitHub`,
+      minutes: 4
+    };
+  }
+};
+
 const issue: Tool<{ repo: string; title: string; text: string }> = {
   name: 'github_open_issue',
   what: 'Opens an issue in a repository on GitHub with their own account.',
@@ -447,7 +490,7 @@ export const startGitHubHands = (): Unsubscribe[] => [
     job.place?.app === 'github' ||
     /git|\bPR\b|pull request|\brepo/i.test(job.goal) ||
     keys('github').length
-      ? [pullRequest, issue, read, answer, merge]
+      ? [pullRequest, publish, issue, read, answer, merge]
       : []
   )
 ];

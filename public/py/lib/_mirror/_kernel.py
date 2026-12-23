@@ -86,8 +86,11 @@ def bind(config):
     _enter(host['cwd'])
     # Termux keeps everything below its own directory and says so in PREFIX.
     prefix = host['env'].get('PREFIX', '/usr')
-    sys.executable = sys._base_executable = f'{prefix}/bin/python3'
-    sys.prefix = sys.exec_prefix = sys.base_prefix = sys.base_exec_prefix = prefix
+    sys._base_executable = f'{prefix}/bin/python3'
+    sys.base_prefix = sys.base_exec_prefix = prefix
+    venv = host.get('venv')
+    sys.executable = f'{venv}/bin/python3' if venv else sys._base_executable
+    sys.prefix = sys.exec_prefix = venv or prefix
     _finder.set_packages(host['pip'])
     _fresh_main()
 
@@ -222,8 +225,8 @@ def ordinary_path(text):
     text = text.replace(_STDLIB, '/usr/lib/python3.14/').replace(' ' + _PACKAGES, f' {_SITE}')
     if sys.prefix == '/usr':
         return text
-    lib = f'{sys.prefix}/lib/python3.14/'
-    return text.replace(_SITE, f'{lib}site-packages/').replace(' /usr/lib/python3.14/', f' {lib}')
+    text = text.replace(_SITE, f'{sys.prefix}/lib/python3.14/site-packages/')
+    return text.replace(' /usr/lib/python3.14/', f' {sys.base_prefix}/lib/python3.14/')
 
 
 def _hidden(filename):
@@ -404,13 +407,14 @@ def _script(code, request):
     first = os.path.dirname(filename) if not filename.startswith('<') else ('' if request.get('argv', [''])[0] in ('-c', '-') else os.getcwd())
     _finder.program_path(first)
     result = {'ok': True}
+    kept = list(_patches._staying)
     try:
         exec(compile(code, filename, 'exec', dont_inherit=True), names)
     except SystemExit as stop:
         result = _exit(stop)
         if isinstance(stop, _patches.Leave):
             atexit._clear()
-            _patches._threads.clear()
+            _patches.end_threads(kept)
     except BaseException as error:
         _show(error, hook)
         result = {'ok': False, 'error': _describe(error), 'exitCode': 130 if isinstance(error, KeyboardInterrupt) else 1}
@@ -420,6 +424,7 @@ def _script(code, request):
     except BaseException as error:
         _show(error, hook)
     atexit._clear()
+    _patches.end_threads(kept)
     names.clear()
     return result
 

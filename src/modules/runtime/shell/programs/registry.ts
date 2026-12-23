@@ -85,7 +85,7 @@ group(
 group(() => import('./twins'), 'true=yes false=no echo printf pwd kill test [=bracket');
 group(
   () => import('./net'),
-  'curl wget ping dig nslookup host=hostCommand traceroute nc nc.openbsd=nc ping4=ping ping6=ping'
+  'curl wget ping dig nslookup host=hostCommand whois traceroute nc nc.openbsd=nc ping4=ping ping6=ping'
 );
 group(() => import('./ssh'), 'ssh ssh-copy-id=sshCopyId sshpass');
 group(() => import('./openssh/keygen'), 'ssh-keygen=sshKeygen ssh-keyscan=sshKeyscan');
@@ -111,7 +111,7 @@ group(
 );
 group(() => import('./docker'), 'docker');
 group(() => import('./hub'), 'hf huggingface-cli=hf wandb');
-group(() => import('./serve'), 'vllm llama-server=llamaServer llama-cli=llamaCli ollama');
+group(() => import('./serve'), 'vllm llama-server=llama llama-cli=llama ollama');
 group(() => import('./deploy'), 'vercel vc=vercel stripe');
 group(() => import('./nano'), 'nano rnano=nano');
 group(() => import('./vim'), 'vim vi=vim vim.basic=vim vim.tiny=vim');

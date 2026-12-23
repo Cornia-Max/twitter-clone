@@ -6,16 +6,20 @@ export function Go({
   to,
   navigate,
   className,
+  label,
   children
 }: {
   to: string;
   navigate?: (to: string) => void;
   className?: string;
+  /** For links that are only a picture. */
+  label?: string;
   children: ReactNode;
 }): React.JSX.Element {
   return (
     <a
       href={to}
+      aria-label={label}
       className={className}
       onClick={(event) => {
         event.preventDefault();

@@ -49,6 +49,7 @@ export const BRANDS = {
   weather: b('Weather', 'weather', '#FBBC04', { tile: '#4A90E2' }),
   outside: b('Outside', 'outside', '#0B6B5F', { tile: '#0B6B5F', glyph: '#ffffff' }),
   settings: b('Settings', 'settings', '#5F6368', { tile: '#E8EAED' }),
+  story: b('Story', 'story', '#C8402F', { tile: '#FDFDFB', glyph: '#1F2A44' }),
   inpublic: b('In public', 'inpublic', '#7A3E9D', { tile: '#F4ECD8', glyph: '#1D1B16' }),
   notjustme: b('Not Just Me', 'notjustme.live', '#D6402B', { tile: '#D6402B', glyph: '#FFFFFF' }),
   partners: b('Partnerships', 'partners', '#1F6F54', { tile: '#1F6F54', glyph: '#FFFFFF' }),

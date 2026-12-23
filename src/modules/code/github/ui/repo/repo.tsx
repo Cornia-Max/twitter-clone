@@ -4,6 +4,7 @@ import { MINUTE, useNow } from '@/kernel/clock';
 import { compact } from '../count';
 import { leads } from '../../engine/orgs';
 import { isMine } from '../../engine/repos';
+import { shielding } from '../../engine/protection';
 import { findRepo, github, threads } from '../../engine/state';
 import { useMe } from '../../engine/account';
 import { loadRepo, viewOwn } from '../../data/source';
@@ -12,7 +13,7 @@ import { Header } from '../header';
 import { Icon } from '../icon';
 import { Blank, Button, Counter, Loading, Offline } from '../kit';
 import { NotFound } from '../not-found';
-import { useAsync } from '../use';
+import { useAsync, useChosenInView } from '../use';
 import { ActionsPage } from './actions';
 import { BranchesPage, TagsPage } from './branches';
 import { CodePage } from './code';
@@ -27,6 +28,7 @@ import { LabelsPage } from './labels';
 import { NewIssuePage } from './new-issue';
 import { ForksPage, StargazersPage } from './people';
 import { ReleaseEditPage, ReleasesPage } from './releases';
+import { openAlerts, SecurityPage } from './security';
 import { SettingsPage } from './settings';
 import { ThreadPage } from './thread';
 import { ThreadsPage } from './threads';
@@ -41,12 +43,14 @@ const ACTIVE: Record<string, string> = {
   pull: 'pulls',
   compare: 'pulls',
   actions: 'actions',
+  security: 'security',
   graphs: 'insights',
   settings: 'settings'
 };
 
 function Tabs({ page, view }: { page: RepoPage; view: string }): React.JSX.Element {
   const { repo, base, mine } = page;
+  const secrets = shielding.use(() => ({ open: openAlerts(repo.own?.volume) })).open;
   const tabs: { id: string; icon: IconName; label: string; to: string; count?: number }[] = [
     { id: 'code', icon: 'code', label: 'Code', to: base }
   ];
@@ -67,13 +71,23 @@ function Tabs({ page, view }: { page: RepoPage; view: string }): React.JSX.Eleme
   });
   if (repo.own) tabs.push({ id: 'actions', icon: 'play', label: 'Actions', to: `${base}/actions` });
   if (mine && repo.own)
+    tabs.push({
+      id: 'security',
+      icon: 'shield',
+      label: 'Security and quality',
+      to: `${base}/security`,
+      count: secrets
+    });
+  if (mine && repo.own)
     tabs.push({ id: 'insights', icon: 'graph', label: 'Insights', to: `${base}/graphs/traffic` });
   if (mine) tabs.push({ id: 'settings', icon: 'gear', label: 'Settings', to: `${base}/settings` });
   const active = ACTIVE[view] ?? 'code';
+  const row = useChosenInView<HTMLElement>(active);
   return (
     <nav
+      ref={row}
       aria-label='Repository'
-      className='no-scrollbar flex h-12 shrink-0 gap-2 overflow-x-auto border-b border-(--c-line) bg-(--c-header) px-4'
+      className='no-scrollbar relative flex h-12 shrink-0 gap-2 overflow-x-auto border-b border-(--c-line) bg-(--c-header) px-4'
     >
       {tabs.map(({ id, icon, label, to, count }) => (
         <A
@@ -250,7 +264,9 @@ function View({
     case 'pulls':
       return <ThreadsPage kind='pull' query={query.get('q')} />;
     case 'pull':
-      return (
+      return rest[0] === 'new' ? (
+        <ComparePage range={rest.slice(1).join('/')} />
+      ) : (
         <ThreadPage
           num={Number(rest[0])}
           tab={rest[1] === 'files' || rest[1] === 'commits' ? rest[1] : 'conversation'}
@@ -267,6 +283,8 @@ function View({
     case 'forks':
     case 'network':
       return <ForksPage />;
+    case 'security':
+      return <SecurityPage rest={rest} />;
     case 'settings':
       return <SettingsPage section={rest[0] ?? 'general'} />;
     default:

@@ -39,8 +39,9 @@ export function linesFor(modelId: string, { due, found }: Lists = tests.get()): 
 /** 'listed 3:10 PM' on the day itself, 'listed Dec 22' later. */
 export function inWords({ site, state, at = 0 }: TestLine, now: Ms): string {
   if (state === 'gone') return 'not to be seen there right now';
-  if (state === 'left_out') return 'not tested';
-  if (state === 'waiting') return site === 'arena' ? 'collecting votes' : 'not yet';
+  if (state === 'left_out') return site === 'swe' ? 'not handed in' : 'not tested';
+  if (state === 'waiting')
+    return site === 'arena' ? 'collecting votes' : site === 'swe' ? 'run is being checked' : 'not yet';
   const today = now - at < DAY && new Date(at).getDate() === new Date(now).getDate();
   return `listed ${
     today

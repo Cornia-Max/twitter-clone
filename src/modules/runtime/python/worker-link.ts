@@ -32,6 +32,7 @@ export class WorkerLink {
   examined: Promise<void> = Promise.resolve();
   private checked?: () => void;
   host?: Host;
+  venv?: string;
   onProgress?: () => void;
   onDeath?: (reason: string) => void;
   private readonly worker: Promise<Worker>;
@@ -130,6 +131,7 @@ export class WorkerLink {
   private caller(host: Host): PythonCaller {
     return {
       host,
+      venv: this.venv,
       sessionId: this.id,
       readLine: this.readLine,
       onCatch: this.onCatch,
@@ -158,8 +160,9 @@ export class WorkerLink {
   }
 
   /** Gives the interpreter its machine: disks, environment, packages, hardware. */
-  async bind(host: Host, cwd: string): Promise<void> {
+  async bind(host: Host, cwd: string, venv?: string): Promise<void> {
     this.host = host;
+    this.venv = venv;
     try {
       await host.ready();
       this.disk = new Disk(host, (entries) => this.send({ type: 'files', entries }));
@@ -175,7 +178,7 @@ export class WorkerLink {
         now: clock.now(),
         zone: host.zone.offsetMinutes,
         files,
-        host: machineInfo(host, directory)
+        host: machineInfo(host, directory, venv)
       });
       await this.bound.promise;
     } catch (error) {
@@ -241,7 +244,7 @@ export class WorkerLink {
   updatePackages(): void {
     const { host } = this;
     if (!host) return;
-    const packages = { pip: host.pipPackages(), added: Object.keys(host.record.pip) };
+    const packages = { pip: host.pipPackages(this.venv), added: host.addedPip(this.venv) };
     this.send({ type: 'ask', id: ++this.ids, method: 'packages', args: [JSON.stringify(packages)] });
   }
 
@@ -281,7 +284,7 @@ function modelBytes(): number {
   return Math.min(8, deviceMemory) * (userAgent.includes('Android') ? 0.15e9 : 0.325e9);
 }
 
-function machineInfo(host: Host, cwd: string): MachineInfo {
+function machineInfo(host: Host, cwd: string, venv?: string): MachineInfo {
   const { machine, sku } = host;
   // The driver's name for the card ('NVIDIA H100 80GB HBM3') is longer than the catalogue's.
   const driver = machine ? tryService('compute')?.nvidiaSmi(machine.id) : undefined;
@@ -299,8 +302,9 @@ function machineInfo(host: Host, cwd: string): MachineInfo {
     cwd,
     hostname: host.name,
     pid: host.newPid(),
-    pip: host.pipPackages(),
-    added: Object.keys(host.record.pip),
+    venv,
+    pip: host.pipPackages(venv),
+    added: host.addedPip(venv),
     machine: {
       gpus,
       vcpus: host.vcpus,

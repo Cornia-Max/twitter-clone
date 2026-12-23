@@ -15,6 +15,8 @@ const Lumen = lazy(() => import('./ui/lumen'));
 
 const GITHUB = /^\/contact\/dmca(?:-counter-notice)?\/?$/;
 const DMCA = /^\/github\/dmca(?:\/(?:tree|blob)\/(?:master|HEAD)(?:\/.*)?)?\/?$/;
+/** With the short addresses the mails of X link to. */
+const X_FORMS = /^(?:\/en)?\/forms\/(?:ipi(?:\/|$)|(?:dmca|trademark)\/?$)/;
 // Real notices are behind a bot check, so every notice address is answered here.
 const LUMEN = /^\/(?:notices\/(?:search|\d+)\/?|)$/;
 
@@ -57,7 +59,7 @@ const definition: ModuleDef = {
       hosts: ['help.x.com', 'help.twitter.com'],
       title: 'X Help Center',
       brand: 'x',
-      component: front('help.x.com', (path) => /^\/en\/forms\/ipi(?:\/|$)/.test(path), XForms)
+      component: front('help.x.com', (path) => X_FORMS.test(path), XForms)
     },
     {
       hosts: ['abuse.cloudflare.com'],

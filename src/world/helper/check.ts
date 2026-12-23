@@ -31,6 +31,9 @@ const SHORT_DAY = /\b(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:d
 const CLOCK = /\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)(?![a-z])|\b\d{1,2}:\d{2}\b/gi;
 const LINKS = /\b(?:https?:\/\/|www\.)\S+|\S+@\S+/gi;
 
+/** 'a 109-minute outage', 'a 14-day trial' */
+const JOINED = /(?<![\w.-])(\d{1,4})(-(?:minute|hour|day|week|month|year|percent|page|person|seat)s?\b)/gi;
+
 /** Telephone and registration numbers: digits in groups. */
 const GROUPS = /\+?\(?\d[\d().\- ]{5,}\d/g;
 const digits = (text: string): string => text.replace(/\D/g, '');
@@ -129,7 +132,12 @@ export function pastIn(text: string, now: Ms = clock.now()): string | undefined 
     .split(':')
     .map(Number);
   for (const sentence of text.split(/(?<=[.!?])\s+|\n/)) {
-    if (!TODAY.test(sentence)) continue;
+    // 'You were not there at 4 today' knows that it is over.
+    if (
+      !TODAY.test(sentence) ||
+      /\b(?:was|were|had|did|missed|passed|past|over|gone|wasn.t|weren.t|didn.t)\b/i.test(sentence)
+    )
+      continue;
     const said =
       sentence.match(CLOCK)?.[0] ??
       [...sentence.matchAll(HOURS)].find(([words]) => !/^(?:and|to|or|about|from)\b/i.test(words))?.[0];
@@ -168,7 +176,10 @@ export function withoutTheirs(draft: string): string {
  */
 export function withGaps(draft: string, said: string, known: string, now: Ms = clock.now()): string {
   const all = `${said}\n${known}`;
-  const given = numbersIn(all).map(({ value }) => value);
+  const given = [
+    ...numbersIn(all).map(({ value }) => value),
+    ...[...all.matchAll(JOINED)].map((m) => Number(m[1]))
+  ];
   const spoken = numbersIn(said);
   const base = [...new Set(spoken.map(({ value }) => value))].slice(-40);
   const shares = spoken.filter(({ percent }) => percent).map(({ value }) => value / 100);
@@ -208,6 +219,11 @@ export function withGaps(draft: string, said: string, known: string, now: Ms = c
     .replace(DATE, (text, m1, d1, d2, m2) => keep(dates.has(dayKey(m1 ?? m2, d1 ?? d2)) ? text : '[date]'))
     .replace(WEEKDAY, (text) => keep(weekdays.has(text.slice(0, 3).toLowerCase()) ? text : '[day]'))
     .replace(CLOCK, (text) => keep(minutesOf(text).some((at) => times.has(at)) ? text : '[time]'))
+    .replace(JOINED, (text, n: string, unit: string) =>
+      keep(
+        fine({ value: Number(n), money: false, percent: /percent/i.test(unit) }) ? text : `[number]${unit}`
+      )
+    )
     // The number of a list is no claim, and neither is this year or the next.
     .replace(/^\s*\d{1,2}[.)] /gm, keep)
     .replace(/\b20[2-4]\d\b/g, keep);
@@ -238,6 +254,8 @@ export function rememberGaps(...texts: string[]): void {
   helper.set((s) => void (s.gaps = [...new Set([...s.gaps, ...found])].slice(-120)));
 }
 
+const DECISION =
+  /\b(?:decision|decide|(?:you|we) (?:want|agree|accept|approve|confirm|renew|stay|leave|go ahead|would like|plan)|is on|goes ahead)\b/i;
 /** A piece of a draft that only the player can know becomes a gap, and the words that stood there are its first guess. */
 export function asGuess(draft: string, pieces: { words: string; gap: string }[]): string {
   const guesses: Record<string, string> = {};
@@ -251,6 +269,10 @@ export function asGuess(draft: string, pieces: { words: string; gap: string }[])
       .slice(0, 58)
       .trim();
     if (guess.length < 2 || name.length < 2 || !text.includes(guess) || /^\[.*\]$/.test(guess)) continue;
+    // The decision is what the answer is for. The player takes it by choosing this answer.
+    if (DECISION.test(name)) continue;
+    // 'Keep the date where it is' says nothing about them.
+    if (inEnglish(draft) && !/\b(?:i|we|me|us|my|our|mine|ours|i.m|i.ve|i.ll|i.d)\b/i.test(guess)) continue;
     text = text.replace(guess, () => `[${name}]`);
     guesses[`[${name}]`] = guess;
   }

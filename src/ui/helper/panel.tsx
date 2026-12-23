@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
-import { ArrowUp, Languages, RotateCcw, ShieldAlert, Undo2, X } from 'lucide-react';
-import { openApp } from '@/os/api';
+import { ArrowUp, Languages, RotateCcw, Undo2, X } from 'lucide-react';
 import { useLongPress } from '@/ui/gestures';
-import { change, helper, mayGuess, placeOf, TONES } from '@/world/helper';
+import { change, helper, mayGuess, TONES } from '@/world/helper';
 import { openAdvice } from './advice-sheet';
-import { AutoLine, openAuto } from './auto-sheet';
-import { Chip, FADED, FIELD, GapFields, Mark, paperNames, SOFT, Thinking } from './kit';
+import { AutoLine, DeputyLine, openAuto } from './auto-sheet';
+import { Chip, FADED, FIELD, GapFields, Mark, paperNames, Problem, SOFT, Thinking, Warning } from './kit';
 import { useHelper } from './use-helper';
 import type { Answer, HelperApp } from '@/world/helper';
 
@@ -18,7 +17,9 @@ export interface HelperProps {
   version?: unknown;
   /** What stands in the field of the app right now. */
   text: string;
-  /** Puts an answer into the field. Sending stays with the app's own button. */
+  /** Papers of the company that are attached to it. */
+  papers?: string[];
+  /** Puts an answer into the field, with exactly these papers. Sending stays with the app's own button. */
   write: (text: string, papers: string[]) => void;
   /** The app's own colour, as classes: `--ai`, and `--ai-on` for what is written on it. */
   tone: string;
@@ -26,7 +27,7 @@ export interface HelperProps {
 }
 
 /** Long enough on a message to want to answer it. */
-const DWELL = 1200;
+const DWELL = 700;
 
 /**
  * Three short answers to the newest message, as chips. Written when somebody stays on the message, not when it comes in.
@@ -46,7 +47,7 @@ export function AnswerChips({
 }): React.JSX.Element | null {
   const { app, talk: ref, version, write, tone, className } = props;
   const on = helper.use((s) => s.on);
-  const { talk, suggested, busy, problem, standing, load } = useHelper(app, ref, version);
+  const { talk, suggested, busy, problem, standing, deputy, offers, load } = useHelper(app, ref, version);
   const waits = !!talk && !talk.closed && !!talk.lines.length && !talk.lines.at(-1)!.mine;
   const asks = on && waits && !suggested && !problem && !busy;
   useEffect(() => {
@@ -59,16 +60,15 @@ export function AnswerChips({
     <>
       {!suggested && !busy && <Chip onClick={() => load()}>Suggest answers</Chip>}
       <Chip onClick={() => openAdvice({ app, talk: ref, write })}>What should I do?</Chip>
-      {roomy && !standing && placeOf(app)?.listen && (
-        <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>
-      )}
+      {roomy && !standing && offers && <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>}
     </>
   );
   return (
     <div className={cn('space-y-2', tone, className)}>
-      {suggested?.warning && waits && !warned && <Warning text={suggested.warning} />}
+      {suggested?.warning && waits && !warned && <Warning text={suggested.warning} alarm={suggested.alarm} />}
       {suggested?.theirs && waits && <Theirs text={suggested.theirs} />}
       {standing && <AutoLine talk={talk} standing={standing} />}
+      {deputy && waits && <DeputyLine deputy={deputy} />}
       {(!roomy || (waits && (busy === 'suggest' || suggested))) && (
         <div
           className='no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4'
@@ -127,33 +127,12 @@ function AnswerChip({
   );
 }
 
-const Warning = ({ text }: { text: string }): React.JSX.Element => (
-  <p
-    role='alert'
-    className='flex items-start gap-2 rounded-xl bg-[#b3261e]/12 px-3 py-2 text-[14px] leading-5'
-  >
-    <ShieldAlert size={17} className='mt-0.5 shrink-0 text-[#d93025]' aria-hidden />
-    {text}
-  </p>
-);
 const Theirs = ({ text }: { text: string }): React.JSX.Element => (
   <p className={cn('flex items-start gap-2 rounded-xl px-3 py-2 text-[14px] leading-5', SOFT)}>
     <Languages size={16} className='mt-0.5 shrink-0 text-(--ai)' aria-hidden />
     <span className='line-clamp-6'>{text}</span>
   </p>
 );
-function Problem({ text, again }: { text: string; again: () => void }): React.JSX.Element {
-  const settings = /Settings/.test(text);
-  return (
-    <p role='alert' className='flex items-center gap-2 text-[13.5px]'>
-      <span className='min-w-0 flex-1'>{text}</span>
-      <Chip className='h-8!' onClick={settings ? () => openApp('settings', '/claude') : again}>
-        {settings ? 'Open Settings' : 'Try again'}
-      </Chip>
-    </p>
-  );
-}
-
 /** Everything the assistant can do with the text in the field. Sits right above it. */
 export function HelperPanel({
   onClose,
@@ -164,10 +143,10 @@ export function HelperPanel({
   /** The cursor goes into the wish: the player came here to say something. */
   focus?: boolean;
 }): React.JSX.Element {
-  const { app, talk: ref, version, text, write, tone, className } = props;
-  const { talk, suggested, busy, problem, standing, load } = useHelper(app, ref, version);
+  const { app, talk: ref, version, text, papers = [], write, tone, className } = props;
+  const { talk, suggested, busy, problem, standing, deputy, offers, load } = useHelper(app, ref, version);
   const [wish, setWish] = useState('');
-  const [past, setPast] = useState<string[]>([]);
+  const [past, setPast] = useState<{ text: string; papers: string[] }[]>([]);
   const [last, setLast] = useState<Answer>();
   const field = useRef<HTMLInputElement>(null);
   const waits = !!talk && !talk.closed && !!talk.lines.length && !talk.lines.at(-1)!.mine;
@@ -179,14 +158,24 @@ export function HelperPanel({
     if (focus) field.current?.focus();
   }, [focus]);
 
+  // An empty field after there was something in it: it was sent or thrown away. Neither can be undone from here.
+  const [before, setBefore] = useState(text);
+  if (before !== text) {
+    setBefore(text);
+    if (!text.trim() && before.trim() && past.length) {
+      setPast([]);
+      setLast(undefined);
+    }
+  }
+
   const put = (answer: Answer): void => {
-    setPast((all) => [...all.slice(-12), text]);
+    setPast((all) => [...all.slice(-12), { text, papers }]);
     setLast(answer);
     write(answer.text, answer.papers);
   };
   const ask = async (words: string): Promise<void> => {
     if (!words.trim() || busy) return;
-    const answer = await change(app, ref, words, text);
+    const answer = await change(app, ref, words, text, papers);
     if (!answer) return;
     put(answer);
     setWish('');
@@ -219,9 +208,14 @@ export function HelperPanel({
           <X size={18} className={FADED} />
         </button>
       </div>
-      {(talk?.warning ?? suggested?.warning) && <Warning text={(talk?.warning ?? suggested?.warning)!} />}
+      {talk?.warning ? (
+        <Warning text={talk.warning} alarm />
+      ) : (
+        waits && suggested?.warning && <Warning text={suggested.warning} alarm={suggested.alarm} />
+      )}
       {waits && suggested?.theirs && <Theirs text={suggested.theirs} />}
       {standing && talk && <AutoLine talk={talk} standing={standing} />}
+      {deputy && <DeputyLine deputy={deputy} />}
       {(waits || busy) && (
         <div className='no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4'>
           {busy && busy !== 'advise' ? (
@@ -234,6 +228,7 @@ export function HelperPanel({
               </Chip>
             ))
           )}
+          {waits && !suggested && !busy && <Chip onClick={() => load()}>Suggest answers</Chip>}
           {waits && suggested && !busy && (
             <Chip aria-label='Three other answers' title='Three other answers' onClick={() => load(true)}>
               <RotateCcw size={16} />
@@ -268,20 +263,21 @@ export function HelperPanel({
           <ArrowUp size={20} />
         </button>
       </form>
-      <GapFields text={text} write={(next) => put({ label: '', text: next, papers: [] })} />
+      <GapFields text={text} write={(next) => put({ label: '', text: next, papers })} />
       {shown?.means && (
         <p className={cn('text-[13.5px] leading-5', FADED)}>
           <span className='font-medium'>In English:</span> {shown.means}
         </p>
       )}
-      {!!shown?.papers.length && (
-        <p className={cn('text-[13.5px]', FADED)}>Goes along: {paperNames(shown.papers)}</p>
+      {!!papers.length && (
+        <p className={cn('text-[13.5px]', FADED)}>Goes along: {paperNames(papers, talk)}</p>
       )}
       <div className='no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4'>
         {past.length > 0 && (
           <Chip
             onClick={() => {
-              write(past.at(-1)!, []);
+              const { text: was, papers: had } = past.at(-1)!;
+              write(was, had);
               setPast((all) => all.slice(0, -1));
               setLast(undefined);
             }}
@@ -304,9 +300,7 @@ export function HelperPanel({
             What should I do?
           </Chip>
         )}
-        {waits && !standing && placeOf(app)?.listen && (
-          <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>
-        )}
+        {waits && !standing && offers && <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>}
       </div>
     </section>
   );

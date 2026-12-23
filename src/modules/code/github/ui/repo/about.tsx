@@ -32,17 +32,17 @@ function EditDetails({ onClose }: { onClose: () => void }): React.JSX.Element {
       ? (recipe: (r: Details) => void) => patchRepo(repo.own!.key, recipe)
       : (recipe: (r: Details) => void) => void changeRepo(repo.fullName, recipe);
     write((r) => {
-        r.description = description.trim().slice(0, 350);
-        r.homepage = homepage.trim();
-        r.topics = [
-          ...new Set(
-            topics
-              .toLowerCase()
-              .split(/[\s,]+/)
-              .map((topic) => topic.replace(/[^a-z\d-]/g, '').slice(0, 50))
-              .filter(Boolean)
-          )
-        ].slice(0, 20);
+      r.description = description.trim().slice(0, 350);
+      r.homepage = homepage.trim();
+      r.topics = [
+        ...new Set(
+          topics
+            .toLowerCase()
+            .split(/[\s,]+/)
+            .map((topic) => topic.replace(/[^a-z\d-]/g, '').slice(0, 50))
+            .filter(Boolean)
+        )
+      ].slice(0, 20);
     });
     reload();
     onClose();

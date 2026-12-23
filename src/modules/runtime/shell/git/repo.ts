@@ -164,8 +164,10 @@ export class Refs {
     for (const sha of from) await add(sha);
     const found: Commit[] = [];
     while (open.length && found.length < limit) {
-      open.sort((a, b) => a.committer.at - b.committer.at);
-      const next = open.pop() as Commit;
+      // The newest one, and of several made in the same second the one that was found first.
+      let newest = 0;
+      for (let i = 1; i < open.length; i++) if (open[i].committer.at > open[newest].committer.at) newest = i;
+      const [next] = open.splice(newest, 1);
       found.push(next);
       for (const parent of next.parents) await add(parent);
     }
@@ -251,7 +253,15 @@ export class Repo extends Refs {
     return data?.length ? parseIndex(data) : [];
   }
   async setIndex(entries: IndexEntry[]): Promise<void> {
-    await this.files.write(`${this.dir}/index`, await serializeIndex(entries));
+    const file = `${this.dir}/index`;
+    await this.files.write(file, await serializeIndex(entries));
+    // A file saved in the same moment as the index can change again without a newer time: it is read next time.
+    const at = (await this.fs.stat(file))?.mtime ?? 0;
+    if (entries.some((e) => e.mtime >= at))
+      await this.files.write(
+        file,
+        await serializeIndex(entries.map((e) => (e.mtime >= at ? { ...e, mtime: 0 } : e)))
+      );
   }
 
   /** Files of the work tree that are not ignored. Tracked ones are listed even when a rule matches them. */
@@ -282,8 +292,13 @@ export class Repo extends Refs {
     return { data: await this.fs.read(stat.path), mode: stat.mode & 0o111 ? '100755' : '100644' };
   }
   /** Same as in the index? Unchanged size and time are trusted, like git does. */
+  /** Nothing about the file says that it changed since the index was written: it need not be read. */
+  untouched(entry: IndexEntry, stat: Stat): boolean {
+    const mode = stat.link !== undefined ? '120000' : stat.mode & 0o111 ? '100755' : '100644';
+    return entry.size === stat.stored && entry.mtime === stat.mtime && entry.mode === mode;
+  }
   private async differs(entry: IndexEntry, stat: Stat): Promise<boolean> {
-    if (entry.size === stat.stored && entry.mtime === stat.mtime) return false;
+    if (this.untouched(entry, stat)) return false;
     const { data, mode } = await this.contentOf(stat);
     return mode !== entry.mode || (await hashObject('blob', data)).sha !== entry.sha;
   }

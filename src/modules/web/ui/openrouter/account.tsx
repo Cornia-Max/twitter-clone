@@ -384,15 +384,16 @@ export function ActivityPage({ path, go }: Props): React.JSX.Element {
   const [range, setRange] = useState<keyof typeof RANGES>('week');
   const [by, setBy] = useState<'model' | 'key'>('model');
   const { ms, step, unit, past } = RANGES[range];
-  const list = all.filter((g) => now - g.at < ms);
+  const slots = Math.round(ms / step);
+  // Whole hours, or whole days of the player's own calendar, up to the one that is running.
+  const end = step === DAY ? new Date(now).setHours(24, 0, 0, 0) : Math.ceil(now / step) * step;
+  const list = all.filter((g) => g.at >= end - ms);
   const nameOf = (g: Generation): string =>
     by === 'key'
       ? g.keyId
         ? (keys.find((k) => k.id === g.keyId)?.name ?? 'Deleted key')
         : 'Chat'
       : (models.find((m) => m.id === g.modelId)?.name ?? g.modelId);
-  const slots = Math.round(ms / step);
-  const end = Math.ceil(now / step) * step;
   const sums = new Map<string, number>();
   for (const g of list) sums.set(nameOf(g), (sums.get(nameOf(g)) ?? 0) + 1);
   const ranked = [...sums].sort((a, b) => b[1] - a[1]).map(([name]) => name);

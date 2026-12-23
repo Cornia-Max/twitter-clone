@@ -341,56 +341,62 @@ describe('a notice against the player', () => {
     expect(takedowns.get().strikes).toHaveLength(0);
   });
 
-  it('stays down when the claimant goes to court, until the court has decided', async () => {
-    const files: LegalCase[] = [];
-    provide('law', {
-      cases: () => files,
-      grievances: () => [],
-      complain: () => undefined,
-      open: (input: NewCase) => {
-        const made = {
-          ...input,
-          id: 'case_1',
-          docket: '3:26-cv-01001',
-          title: 'Marsh v. Ruiz',
-          court: 'N.D. Cal.',
-          filedAt: clock.now(),
-          plaintiff: { actorId: input.actorId, name: 'Lena Marsh' },
-          defendant: { name: 'Ana Ruiz' },
-          stage: 'filed'
-        } as unknown as LegalCase;
-        files.push(made);
-        return made;
-      }
-    });
-    brain.answers['takedowns.claimant'] = () => ({
-      decision: 'sue',
-      answer: '',
-      demandUsd: 5000,
-      emailSubject: '',
-      email: '',
-      ownNoticeWasWrong: false
-    });
-    put({ ref: '1002' });
-    const { id } = file('1002');
-    await pass(2 * DAY);
-    counter(id, answer('1002'));
-    await pass(40 * DAY);
-    expect(now(id)).toMatchObject({ stage: 'court', lawCaseId: 'case_1' });
-    expect(online('1002')).toBe(false);
-    expect(files[0].facts).toMatch(/counter-notice/);
-    bus.emit('case.changed', {
-      case: {
-        ...files[0],
-        stage: 'closed',
-        outcome: { result: 'won', amountCents: 0, orders: [], at: clock.now() }
-      },
-      event: 'closed'
-    });
-    await settle();
-    expect(now(id).stage).toBe('restored');
-    expect(online('1002')).toBe(true);
-  });
+  it.each([
+    ['won', 0, 'restored'],
+    ['settled', 900_000, 'closed']
+  ] as const)(
+    'stays down when the claimant goes to court, until it is %s',
+    async (result, amountCents, stage) => {
+      const files: LegalCase[] = [];
+      provide('law', {
+        cases: () => files,
+        grievances: () => [],
+        complain: () => undefined,
+        open: (input: NewCase) => {
+          const made = {
+            ...input,
+            id: 'case_1',
+            docket: '3:26-cv-01001',
+            title: 'Marsh v. Ruiz',
+            court: 'N.D. Cal.',
+            filedAt: clock.now(),
+            plaintiff: { actorId: input.actorId, name: 'Lena Marsh' },
+            defendant: { name: 'Ana Ruiz' },
+            stage: 'filed'
+          } as unknown as LegalCase;
+          files.push(made);
+          return made;
+        }
+      });
+      brain.answers['takedowns.claimant'] = () => ({
+        decision: 'sue',
+        answer: '',
+        demandUsd: 5000,
+        emailSubject: '',
+        email: '',
+        ownNoticeWasWrong: false
+      });
+      put({ ref: '1002' });
+      const { id } = file('1002');
+      await pass(2 * DAY);
+      counter(id, answer('1002'));
+      await pass(40 * DAY);
+      expect(now(id)).toMatchObject({ stage: 'court', lawCaseId: 'case_1' });
+      expect(online('1002')).toBe(false);
+      expect(files[0].facts).toMatch(/counter-notice/);
+      bus.emit('case.changed', {
+        case: {
+          ...files[0],
+          stage: 'closed',
+          outcome: { result, amountCents, orders: [], at: clock.now() }
+        },
+        event: 'closed'
+      });
+      await settle();
+      expect(now(id).stage).toBe(stage);
+      expect(online('1002')).toBe(stage === 'restored');
+    }
+  );
 
   it('closes the account at the third one, and opens it when one is taken back', async () => {
     const ids: string[] = [];

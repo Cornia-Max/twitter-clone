@@ -21,7 +21,8 @@ export const SIDE = 1024;
 /** Hosts that do not let pages of other sites read their pictures: our own server asks them instead. */
 const closed = new Set(['www.artic.edu', 'openaccess-cdn.clevelandart.org']);
 
-async function bytesOf(url: string): Promise<Blob | null> {
+/** `most`: something larger than that is left where it is. */
+export async function bytesOf(url: string, most = Infinity): Promise<Blob | null> {
   const file = parseVfsUrl(url);
   if (file)
     return new Blob([(await vfs.read(file.volume, file.path)) as Uint8Array<ArrayBuffer>], {
@@ -31,6 +32,10 @@ async function bytesOf(url: string): Promise<Blob | null> {
   if (!closed.has(host))
     try {
       const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (Number(response.headers.get('content-length') ?? 0) > most) {
+        await response.body?.cancel();
+        return null;
+      }
       if (response.ok) return await response.blob();
     } catch {
       closed.add(host);

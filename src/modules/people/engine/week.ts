@@ -12,6 +12,7 @@ import { record } from '@/world/journal';
 import { charge } from '@/world/money';
 import { playerName } from '@/world/player';
 import { businessCash } from './facts';
+import { NOT_PAID, payOf } from './payroll';
 import { staffText } from './situation';
 import { shock } from './staff';
 import { editFile, fileOf, nameOf, payroll, work } from './state';
@@ -140,8 +141,12 @@ function pay(usdAmount: number, paidTo: string, what: string, at: Ms): number {
 export function mindOf(employeeId: string): string {
   const shocks = fileOf(employeeId)?.mood.shocks ?? [];
   const since = clock.now() - 3 * WEEK;
-  const recent = shocks.filter(({ at }) => at > since).slice(-3);
-  return recent.length ? `on their mind at work: ${recent.map(({ why }) => why).join('; ')}` : '';
+  const pay = payOf(employeeId);
+  const owed = pay.includes('Not in their account');
+  const recent = shocks.filter(({ at, why }) => at > since && (owed || why !== NOT_PAID)).slice(-3);
+  return [recent.length > 0 && `on their mind at work: ${recent.map(({ why }) => why).join('; ')}`, pay]
+    .filter(Boolean)
+    .join('. ');
 }
 
 export function startWeek(): Unsubscribe[] {

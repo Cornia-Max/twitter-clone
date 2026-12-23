@@ -24,6 +24,7 @@ import { overlap } from '@/world/journal';
 import { knownBy, lookUp } from '@/world/lookup';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
+import { missed, tellDays } from './away';
 import { planBurst, takeDue } from './burst';
 import { markOlder } from './catalogue';
 import { factsFor, newsEmbed, newsFor } from './facts';
@@ -47,6 +48,7 @@ import {
   personLine,
   placeText,
   speakersFor,
+  seeFiles,
   transcriptOf
 } from './prompt';
 import { resolveText } from './resolve-text';
@@ -333,8 +335,10 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
   if (!people.length) return 0;
   const byHandle = new Map(people.map((actor) => [userOf(actor.id).username, actor]));
   const handles = [...byHandle.keys()];
+  await seeFiles(channelId);
   const { text, numbers } = transcriptOf(channel, server);
   const next = numbers.size + 1;
+  const lastBy = numbers.get(numbers.size)?.authorId;
   const home = channel.kind === 'thread' ? channelOf(channel.parentId) : channel;
   const moderators = server
     ? handles.filter((h) => permissionsIn(server, byHandle.get(h)!.id, home).has('manage_messages'))
@@ -416,7 +420,10 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
             .join('\n')}`
         : '',
       `<next>${next}</next>`,
-      request.cause ? `What makes them talk now: ${request.cause}` : 'React to the latest messages.'
+      request.cause ? `What makes them talk now: ${request.cause}` : 'React to the latest messages.',
+      lastBy && lastBy !== myId()
+        ? `The last message is by ${userOf(lastBy).username}, who does not answer themselves: a question in it is for the others, and if none of them is here now it stays open.`
+        : ''
     ].join('\n'),
     schema
   })) as Core & { pay?: Pay; computer?: Computer; work?: Work; moderation?: Moderation; deeds?: Deeds };
@@ -921,11 +928,22 @@ export function addressees(message: Message): UserId[] {
   ].filter((id) => id !== myId() && getActor(id));
 }
 
+/** What somebody's work was waiting for is in the player's words: they go on with it. */
+function answerStuck(message: Message, about: UserId[]): void {
+  const force = tryService('workforce');
+  for (const item of force?.work() ?? []) {
+    if (item.status !== 'blocked' || !about.some((id) => employeeOf(id)?.id === item.employeeId)) continue;
+    if (overlap(message.text, `${item.title} ${item.result ?? ''}`) > 0.35)
+      force!.clarify(item.id, message.text);
+  }
+}
+
 function onPlayerMessage(message: Message): void {
   const channel = channelOf(message.channelId);
   if (!channel || channel.kind === 'dm') return;
   const server = serverOf(channel.serverId);
   const about = addressees(message);
+  if (server?.kind === 'company') answerStuck(message, about);
   dropUnsaid(channel.id);
   const people = speakersFor(channel, server, { about, limit: 20 });
   if (!people.length) {
@@ -1030,9 +1048,17 @@ export function visit(channelId: Id): void {
   talk.set((s) => void (s.visitedAt[channelId] = now));
   bus.emit('discord.opened', { channelId });
   const server = serverOf(channel.serverId);
-  if (server?.kind !== 'public' || !brainAvailable('live')) {
-    if (server?.kind === 'public' && !saidIn(channelId).length)
-      live.set((s) => void (s.failed[channelId] = 'no_key'));
+  if (server && server.kind !== 'public') {
+    const since = missed(channel, server, before);
+    // Without them the channel is only quiet.
+    if (since) {
+      talk.set((s) => void (s.nextAt[channelId] = now + chaos.float(4, 12) * MINUTE));
+      void tellDays(channel, server, since).catch(() => undefined);
+    }
+    return;
+  }
+  if (!server || !brainAvailable('live')) {
+    if (server && !saidIn(channelId).length) live.set((s) => void (s.failed[channelId] = 'no_key'));
     return;
   }
   if (channel.kind === 'forum') return void fetchPosts(channelId);

@@ -7,6 +7,7 @@ import { useLongPress } from '@/ui/gestures';
 import { hasPayCards, PayCards } from '@/ui/pay';
 import { Popover } from '@/ui/popover';
 import { findPayables, onlyWallet, saysOnly } from '@/world/pay';
+import { makeItTrue } from '@/world/story/open';
 import { timeOfDay } from '@/ui/format';
 import {
   deleteMessage,
@@ -123,6 +124,12 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps): Reac
       plain && {
         label: 'Copy Text',
         onSelect: () => void copyText(preview(message, server)).then(() => shell.toast('Text copied'))
+      },
+    mine &&
+      plain &&
+      !!message.text && {
+        label: 'Make It True',
+        onSelect: () => makeItTrue(preview(message, server))
       },
     plain &&
       can.pin &&

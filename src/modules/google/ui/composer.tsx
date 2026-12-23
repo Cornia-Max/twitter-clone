@@ -47,6 +47,7 @@ import {
   sendersOf,
   shareFromDrive
 } from '../engine/compose';
+import { papersDue } from '../engine/helper';
 import { cleanHtml, escapeHtml, forwardHtml, quoteHtml } from '../engine/quote';
 import { prefsOf } from '../engine/state';
 import { Ask, TimeDialog } from './dialogs';
@@ -278,6 +279,11 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
       if (!now) return;
       const real = realNumberIn(now.text) || openGap(now.text);
       if (real) return setAlert({ kind: 'error', text: real });
+      if (papersDue.get().byDraft[draftId])
+        return setAlert({
+          kind: 'error',
+          text: 'The papers are still being attached. One moment, then send.'
+        });
       const hasPeople = now.to.length || now.cc?.length || now.bcc?.length;
       if (hasPeople && !now.subject.trim() && !now.text.trim() && !now.attachments?.length)
         return setAlert({ kind: 'empty', at });

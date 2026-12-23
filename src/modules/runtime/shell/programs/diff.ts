@@ -142,7 +142,14 @@ export const splitLines = (text: string): string[] => {
 const range = (from: number, count: number): string => (count === 1 ? String(from) : `${from},${count}`);
 
 /** Body of a unified diff, without file headers. */
-export function unified(oldText: string, newText: string, context = 3, color = false): string {
+export function unified(
+  oldText: string,
+  newText: string,
+  context = 3,
+  color = false,
+  /** Names the function a change is in, as git does. */
+  named = false
+): string {
   const paint = (code: string, text: string): string => (color ? `\x1b[${code}m${text}\x1b[m` : text);
   const missingOld = oldText !== '' && !oldText.endsWith('\n');
   const missingNew = newText !== '' && !newText.endsWith('\n');
@@ -152,9 +159,16 @@ export function unified(oldText: string, newText: string, context = 3, color = f
     if (missingOld) a[a.length - 1] += '\0';
     else b[b.length - 1] += '\0';
   }
+  /** The nearest line above that starts at the left edge with a letter. */
+  let seen = 0;
+  let title = '';
+  const heading = (from: number): string => {
+    for (; seen < from - 1; seen++) if (/^[A-Za-z_$]/.test(a[seen])) title = a[seen].slice(0, 80).trimEnd();
+    return title && ` ${title}`;
+  };
   let out = '';
   for (const h of hunks(editScript(a, b), context)) {
-    out += `${paint('36', `@@ -${range(h.fromA, h.countA)} +${range(h.fromB, h.countB)} @@`)}\n`;
+    out += `${paint('36', `@@ -${range(h.fromA, h.countA)} +${range(h.fromB, h.countB)} @@`)}${named ? heading(h.fromA) : ''}\n`;
     for (const { op, text } of h.edits) {
       const bare = text.replace('\0', '');
       const line = op + bare;

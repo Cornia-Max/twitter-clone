@@ -14,7 +14,7 @@ import { publishedByPlayer } from '@/world/published';
 import { secrets } from '@/world/settings';
 import { whatItOpens } from './issuers';
 import { personalRecords } from './records';
-import { findSecrets } from './secrets';
+import { findSecrets } from '@/world/key-shapes';
 import { guarded } from './shield';
 import { acceptsPasswords } from './sshd';
 import { loot, threats } from './state';
@@ -428,6 +428,7 @@ export async function lookAround(): Promise<Opening[]> {
   const said = postTexts();
   const keys = [
     ...inPublic,
+    ...seenElsewhere,
     ...said.flatMap((text) => findSecrets(text).map(({ secret }) => ({ secret, where: 'a post on X' }))),
     ...airedKeys(),
     ...(tryService('hub')?.exposures() ?? []).map(({ secret, file, repoId }) => ({
@@ -441,13 +442,19 @@ export async function lookAround(): Promise<Opening[]> {
     ?.domains()
     .some(({ privacy, releasedAt }) => !privacy && !releasedAt);
   const address: Sight[] = [];
+  const mail = playerEmail();
+  const inCommits =
+    mail &&
+    (await tryService('github')
+      ?.showsMail?.(mail.email)
+      .catch(() => null));
   const found = {
-    mail: everything.some(({ mail }) => mail) || !!registered,
+    mail: everything.some(({ mail }) => mail) || !!registered || !!inCommits,
     phone: everything.some(({ phone }) => phone),
     x: !!me
   };
   for (const [way, there] of Object.entries(found))
-    if (there && (way !== 'mail' || playerEmail()))
+    if (there && (way !== 'mail' || mail))
       address.push({
         id: `public_address:${way}`,
         kind: 'public_address',
@@ -461,7 +468,9 @@ export async function lookAround(): Promise<Opening[]> {
             ? 'on X'
             : everything.some((r) => r[way as 'mail'])
               ? 'in something they published'
-              : 'in the public registration of a domain',
+              : registered
+                ? 'in the public registration of a domain'
+                : `in the commits of ${inCommits} on GitHub`,
         worth: 0.5,
         ref: way,
         remedy: 'It is out there. Be slow to believe who writes, and check the address and the link.'
@@ -494,6 +503,13 @@ export function hear(post: { id: Id; text: string }): void {
   heard.splice(60);
 }
 const postTexts = (): string[] => heard.map(({ text }) => text);
+
+/** Keys that stood in a commit, or in something that was copied. They stay known when the place is gone. */
+const seenElsewhere: { secret: string; where: string }[] = [];
+export function spotKeys(keys: { secret: string; where: string }[]): void {
+  seenElsewhere.unshift(...keys.filter(({ secret }) => !seenElsewhere.some((k) => k.secret === secret)));
+  seenElsewhere.splice(60);
+}
 
 const FRESH: Ms = 10 * MINUTE;
 let looking: Promise<Opening[]> | null = null;

@@ -1,23 +1,16 @@
 import { clock } from '@/kernel/clock';
-import { rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
-import { SIGNALS } from '../host/errors';
-import { isListening, request as fetchFrom } from '../host/network';
+import { request as fetchFrom } from '../host/network';
 import { getHost } from '../host/host';
 import { Fatal, options } from '../host/proc';
 import { shellState } from '../host/state';
-import { readline } from '../tty/readline';
 import { human, idText, megabytes, stamp, table } from './util';
-import type { Daemon } from '../host/state';
 import type { Host } from '../host/host';
 import type { Proc, Program } from '../host/proc';
-import type { ChatMessage, ModelArtifact } from '@/contracts/ml';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 
 /* ----------------------------------------------- answering local requests ----------------------------------------- */
 
-const daemonOn = (host: Host, port: number): Daemon | undefined =>
-  host.record.daemons.find((d) => d.data.port === String(port) && d.kind !== 'ollama-model');
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}): SimResponse => ({
   status,
   headers: {
@@ -29,182 +22,21 @@ const reply = (status: number, body: unknown, headers: Record<string, string> = 
   body: typeof body === 'string' ? body : JSON.stringify(body)
 });
 
-interface ChatRequest {
-  model?: string;
-  messages?: ChatMessage[];
-  prompt?: string;
-  stream?: boolean;
-  max_tokens?: number;
-  max_completion_tokens?: number;
+/** What listens on a port of this machine without a program of this page behind it: the service of Ollama. */
+export function answerDaemon(host: Host, port: number, request: SimRequest): Promise<SimResponse | null> {
+  const here =
+    port === 11434 &&
+    (host.record.daemons.some((d) => d.kind === 'ollama') ||
+      (host.record.services.ollama === 'active' && host.kind === 'owned'));
+  return here ? ollamaApi(host, request) : Promise.resolve(null);
 }
 
-/** An OpenAI-compatible server of this machine answers on its own port, as `curl localhost:8000` expects. */
-export async function answerDaemon(
-  host: Host,
-  port: number,
-  request: SimRequest
-): Promise<SimResponse | null> {
-  const daemon = daemonOn(host, port);
-  if (!daemon)
-    return port === 11434 && host.record.services.ollama === 'active' && host.kind === 'owned'
-      ? ollamaApi(host, request)
-      : null;
-  if (daemon.kind === 'ollama') return ollamaApi(host, request);
-  const { data } = daemon;
-  if (clock.now() < Number(data.readyAt ?? 0)) return null;
-  const { pathname } = new URL(request.url);
-  const auth = Object.entries(request.headers).find(([k]) => k.toLowerCase() === 'authorization')?.[1];
-  if (pathname === '/health') return reply(200, '');
-  if (pathname === '/version') return reply(200, { version: data.version });
-  if (data.apiKey && auth !== `Bearer ${data.apiKey}`) return reply(401, { error: 'Unauthorized' });
-  if (pathname === '/v1/models')
-    return reply(200, {
-      object: 'list',
-      data: [
-        {
-          id: data.model,
-          object: 'model',
-          created: Math.floor(daemon.startedAt / 1000),
-          owned_by: daemon.kind === 'vllm' ? 'vllm' : 'llamacpp',
-          root: data.path,
-          parent: null,
-          max_model_len: Number(data.context)
-        }
-      ]
-    });
-  if (!/^\/v1\/(chat\/completions|completions)$/.test(pathname)) return reply(404, { detail: 'Not Found' });
-  if (request.method !== 'POST') return reply(405, { detail: 'Method Not Allowed' }, { allow: 'POST' });
-  let input: ChatRequest;
-  try {
-    input = JSON.parse(request.body ?? '') as ChatRequest;
-  } catch {
-    return reply(400, {
-      error: {
-        message: "[{'type': 'json_invalid', 'loc': ('body', 0), 'msg': 'JSON decode error'}]",
-        type: 'Bad Request',
-        param: null,
-        code: 400
-      }
-    });
-  }
-  if (input.model && input.model !== data.model && daemon.kind === 'vllm')
-    return reply(404, {
-      error: {
-        message: `The model \`${input.model}\` does not exist.`,
-        type: 'NotFoundError',
-        param: 'model',
-        code: 404
-      }
-    });
-  const chat = pathname.includes('chat');
-  const messages: ChatMessage[] = chat
-    ? (input.messages ?? [])
-    : [{ role: 'user', content: input.prompt ?? '' }];
-  if (!messages.length)
-    return reply(400, {
-      error: {
-        message: "[{'type': 'missing', 'loc': ('body', 'messages'), 'msg': 'Field required'}]",
-        type: 'Bad Request',
-        param: null,
-        code: 400
-      }
-    });
-  return complete({
-    artifactId: data.artifactId,
-    model: data.model,
-    messages,
-    chat,
-    stream: !!input.stream,
-    maxTokens: input.max_completion_tokens ?? input.max_tokens
-  });
-}
-
-async function complete(input: {
-  artifactId: string;
-  model: string;
-  messages: ChatMessage[];
-  chat: boolean;
-  stream: boolean;
-  maxTokens?: number;
-}): Promise<SimResponse> {
-  const ml = tryService('ml');
-  if (!ml)
-    return reply(503, {
-      error: {
-        message: 'EngineCore encountered an issue. See stack trace (above) for the root cause.',
-        type: 'InternalServerError',
-        code: 503
-      }
-    });
-  const { model, chat } = input;
-  const id = `${chat ? 'chatcmpl' : 'cmpl'}-${idText(`${clock.now()}:${model}`, 32)}`;
-  const base = {
-    id,
-    object: chat ? 'chat.completion' : 'text_completion',
-    created: Math.floor(clock.now() / 1000),
-    model
-  };
-  if (!input.stream) {
-    const made = await ml.generate(input.artifactId, input.messages, { maxTokens: input.maxTokens });
-    return reply(200, {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          ...(chat
-            ? { message: { role: 'assistant', content: made.text, tool_calls: [] } }
-            : { text: made.text }),
-          logprobs: null,
-          finish_reason: 'stop'
-        }
-      ],
-      usage: {
-        prompt_tokens: made.promptTokens,
-        total_tokens: made.promptTokens + made.completionTokens,
-        completion_tokens: made.completionTokens
-      }
-    });
-  }
-  const queue: string[] = [];
-  let wake: (() => void) | undefined;
-  let ended = false;
-  const push = (delta: unknown, finish: string | null): void => {
-    queue.push(
-      `data: ${JSON.stringify({ ...base, object: chat ? 'chat.completion.chunk' : 'text_completion', choices: [{ index: 0, ...(chat ? { delta } : { text: (delta as { content?: string }).content ?? '' }), logprobs: null, finish_reason: finish }] })}\n\n`
-    );
-    wake?.();
-  };
-  const abort = new AbortController();
-  if (chat) push({ role: 'assistant', content: '' }, null);
-  void ml
-    .generate(input.artifactId, input.messages, {
-      maxTokens: input.maxTokens,
-      signal: abort.signal,
-      onDelta: (content) => push({ content }, null)
-    })
-    .then(() => push({ content: '' }, 'stop'))
-    .catch(
-      (error: unknown) =>
-        void queue.push(`data: ${JSON.stringify({ error: { message: String(error) } })}\n\n`)
-    )
-    .finally(() => {
-      queue.push('data: [DONE]\n\n');
-      ended = true;
-      wake?.();
-    });
-  async function* stream(): AsyncGenerator<string> {
-    try {
-      for (;;) {
-        while (queue.length) yield queue.shift() as string;
-        if (ended) return;
-        await new Promise<void>((resolve) => (wake = resolve));
-      }
-    } finally {
-      if (!ended) abort.abort();
-    }
-  }
-  return { ...reply(200, '', { 'content-type': 'text/event-stream; charset=utf-8' }), stream: stream() };
-}
+/** Nothing here makes up what a model would have said, or that a server for it were running. */
+const NOT_HERE =
+  'answering with a model from a server of its own is not part of this world, so nothing is started. Small models do run for real in Python on this machine: with transformers, or with "from vllm import LLM".';
+const refuse = (p: Proc): never => {
+  throw new Fatal(`[mirrorworld] ${p.argv[0]}: ${NOT_HERE}`, 1, false);
+};
 
 /* ------------------------------------------------------- serving --------------------------------------------------- */
 
@@ -221,164 +53,13 @@ const needGpu = (p: Proc): void => {
 const logTime = (p: Proc, tag = '__init__.py:216', who = ''): string =>
   `${who}INFO ${stamp(p.host, '%m-%d %H:%M:%S', clock.now())} [${tag}] `;
 
-/** Finds the weights: a folder on this machine, a checkpoint of the player's, or a repo on the Hub that is fetched first. */
-async function findModel(
-  p: Proc,
-  ref: string,
-  fail: (message: string) => never
-): Promise<{ artifact: ModelArtifact; path: string }> {
-  const ml = tryService('ml');
-  if (!ml)
-    throw new Fatal(
-      `[mirrorworld] ${p.argv[0]}: serving a model is not part of this world, so no endpoint is started. Small models do run for real in Python on this machine: with transformers, or with "from vllm import LLM".`,
-      1,
-      false
-    );
-  const local = p.path(ref);
-  const isLocal = await p.fs.exists(local);
-  const spot = p.fs.locate(local);
-  let path = isLocal ? local : ref;
-  if (!isLocal) {
-    if (ref.startsWith('/') || ref.startsWith('.'))
-      return fail(
-        `OSError: ${ref} does not appear to have a file named config.json. Checkout 'https://huggingface.co/${ref}/tree/main' for available files.`
-      );
-    const { download } = await import('./hub');
-    path = await download(p, {
-      repo: ref,
-      exclude: ['*.pth', '*.pt', 'original/*', '*.gguf', '*.onnx', '*.h5', '*.msgpack']
-    });
-  }
-  const artifact =
-    (await p.race(ml.resolveModel(isLocal ? spot.path : ref, isLocal ? spot.volume : p.host.volume))) ??
-    (await p.race(ml.resolveModel(path, p.host.volume)));
-  return artifact
-    ? { artifact, path }
-    : fail(
-        `OSError: ${ref} is not a model this engine can load: no config.json with a known architecture was found.`
-      );
+/** Servers that hung on a terminal are gone when the page was closed since they started. */
+function tend(host: Host): void {
+  for (const { kind, pid, data } of host.record.daemons)
+    if (kind !== 'http' && !data.keep && !attended.has(`${host.key}:${pid}`)) host.stopDaemon(pid);
 }
-
-interface Serving {
-  kind: 'vllm' | 'llama.cpp';
-  served: string;
-  port: number;
-  apiKey?: string;
-  context: number;
-  version: string;
-}
-/** Puts the model on the GPUs of this machine and registers the public endpoint. */
-function place(p: Proc, model: ModelArtifact, path: string, serving: Serving): Daemon | string {
-  const { machine } = p.host;
-  const inference = tryService('inference');
-  if (!inference || !machine) return 'No accelerator is attached to this machine.';
-  const open = machine.ports?.find((q) => q.port === serving.port);
-  const address = open ? open.url.replace(/^https?:\/\//, '') : `${machine.ssh.host}:${serving.port}`;
-  const made = inference.deploy({
-    name: serving.served,
-    modelId: serving.served,
-    artifactId: model.id,
-    machineIds: [machine.id],
-    host: address,
-    engine: serving.kind
-  });
-  if (!made.ok) return made.error;
-  attended.add(`${p.host.key}:${p.pid}`);
-  return p.host.addDaemon({
-    pid: p.pid,
-    command: p.argv.join(' '),
-    logPath: p.stdout.file ?? p.stderr.file,
-    kind: serving.kind,
-    data: {
-      endpointId: made.endpoint.id,
-      workId: made.endpoint.id,
-      artifactId: model.id,
-      model: serving.served,
-      path,
-      port: String(serving.port),
-      context: String(serving.context),
-      version: serving.version,
-      ...(serving.apiKey && { apiKey: serving.apiKey }),
-      ...((p.job.ignoresHangup || p.job.parent?.ignoresHangup || p.env.TMUX || p.env.STY) && { keep: '1' })
-    }
-  });
-}
-
 /** Servers whose program runs in this page. */
 const attended = new Set<string>();
-
-/** Stays in the foreground, prints what the server would, and takes the endpoint down when it is stopped. */
-async function attend(p: Proc, daemon: Daemon, since: number): Promise<void> {
-  let stop!: () => void;
-  const stopped = new Promise<void>((resolve) => (stop = resolve));
-  const off = [p.job.trap(SIGNALS.INT, stop), p.job.trap(SIGNALS.TERM, stop)];
-  let from = since;
-  try {
-    for (;;) {
-      const over = await p.race(
-        Promise.race([
-          stopped.then(() => true),
-          new Promise<false>((resolve) => setTimeout(() => resolve(false), 10_000))
-        ])
-      );
-      if (over || !p.host.record.daemons.some((d) => d.pid === daemon.pid)) return;
-      await p.job.pass();
-      const to = clock.now();
-      p.out(trafficLog(p.host, daemon, from, to));
-      from = to;
-    }
-  } finally {
-    off.forEach((f) => f());
-    // A closed browser never gets here: the server is then still in the process list and resumes.
-    p.host.stopDaemon(daemon.pid);
-  }
-}
-
-/** Access and engine lines for a span of time, from the requests customers really made. */
-export function trafficLog(host: Host, daemon: Daemon, from: number, to: number): string {
-  const { endpointId, model } = daemon.data;
-  const inference = tryService('inference');
-  if (!endpointId || !inference || to - from < 1000) return '';
-  const buckets = Math.max(1, Math.min(60, Math.round((to - from) / 10_000)));
-  let text = '';
-  for (const bucket of inference.usage(endpointId, { from, to, buckets })) {
-    if (!bucket.requests) continue;
-    const seconds = (to - from) / buckets / 1000;
-    const at = stamp(host, '%m-%d %H:%M:%S', bucket.at);
-    const r = rng(`${endpointId}:${bucket.at}`);
-    for (let i = 0; i < Math.min(6, Math.round(bucket.requests)); i++)
-      text += `${daemon.kind === 'vllm' ? `(APIServer pid=${daemon.pid}) INFO:     ` : 'srv  log_server_r: request: '}10.0.${r.int(0, 254)}.${r.int(1, 254)}:${r.int(32_768, 60_000)} - "POST /v1/chat/completions HTTP/1.1" ${i < bucket.errors ? '500 Internal Server Error' : '200 OK'}\n`;
-    if (daemon.kind === 'vllm')
-      text += `(APIServer pid=${daemon.pid}) INFO ${at} [loggers.py:127] Engine 000: Avg prompt throughput: ${(bucket.tokensIn / seconds).toFixed(1)} tokens/s, Avg generation throughput: ${(bucket.tokensOut / seconds).toFixed(1)} tokens/s, Running: ${Math.min(256, Math.ceil((bucket.requests * bucket.p50Ms) / 1000 / seconds))} reqs, Waiting: 0 reqs, GPU KV cache usage: ${Math.min(99, (bucket.requests / seconds) * 1.7).toFixed(1)}%, Prefix cache hit rate: 0.0%\n`;
-    else
-      text += `slot print_timing: id  0 | task ${r.int(0, 9999)} | total tokens = ${Math.round(bucket.tokensIn + bucket.tokensOut)} (${model})\n`;
-  }
-  return text;
-}
-
-/**
- * Looks after servers no program of this page is attached to, because the browser was closed since they started. Ones
- * that hung on a terminal are gone; the others keep writing their log.
- */
-async function tend(host: Host): Promise<void> {
-  for (const daemon of host.record.daemons) {
-    if (attended.has(`${host.key}:${daemon.pid}`) || daemon.kind === 'http') continue;
-    if (!daemon.data.keep) {
-      host.stopDaemon(daemon.pid);
-      continue;
-    }
-    if (!daemon.logPath || !(await host.fs.exists(daemon.logPath))) continue;
-    const now = clock.now();
-    const at = Math.max(
-      (await host.fs.stat(daemon.logPath))?.mtime ?? 0,
-      tended.get(`${host.key}:${daemon.pid}`) ?? 0
-    );
-    tended.set(`${host.key}:${daemon.pid}`, now);
-    const text = trafficLog(host, daemon, at, now);
-    if (text) await host.fs.append(daemon.logPath, text);
-  }
-}
-const tended = new Map<string, number>();
 
 export function tendDaemons(): void {
   for (const [key, record] of Object.entries(shellState.get().hosts)) {
@@ -386,7 +67,7 @@ export function tendDaemons(): void {
     const machine = tryService('compute')?.machine(key);
     const volume = key === 'phone' ? 'phone' : key.startsWith('ws_') ? key.slice(3) : machine?.volume;
     if (volume)
-      void tend(
+      tend(
         getHost({
           machineId: machine?.id,
           volume,
@@ -398,8 +79,8 @@ export function tendDaemons(): void {
 }
 
 export const vllm: Program = async (p) => {
-  const version = p.host.pipPackages().vllm ?? '0.12.0';
-  const [verb, ...args] = p.args;
+  const version = p.host.pipPackages(p.env.VIRTUAL_ENV).vllm ?? '0.12.0';
+  const [verb] = p.args;
   if (verb === '--version' || verb === '-v') return p.line(version);
   if (verb !== 'serve')
     throw new Fatal(
@@ -407,142 +88,8 @@ export const vllm: Program = async (p) => {
       verb ? 2 : 0,
       false
     );
-  const flat = args.map((a) => (a.startsWith('--') ? a.replace(/_/g, '-') : a));
-  const { opts, rest } = options(
-    p,
-    'O',
-    {
-      'model:': 'model',
-      'host:': 'host',
-      'port:': 'port',
-      'api-key:': 'key',
-      'served-model-name:': 'name',
-      'tensor-parallel-size:': 'tp',
-      'gpu-memory-utilization:': 'gmu',
-      'max-model-len:': 'len',
-      'dtype:': 'dtype',
-      'quantization:': 'quant',
-      'trust-remote-code': 'trust',
-      'max-num-seqs:': 'seqs',
-      'enable-prefix-caching': 'prefix',
-      'pipeline-parallel-size:': 'pp',
-      'download-dir:': 'dir',
-      'tokenizer:': 'tok',
-      'enable-auto-tool-choice': 'tools',
-      'tool-call-parser:': 'tcp',
-      'reasoning-parser:': 'rp',
-      'chat-template:': 'template',
-      'seed:': 'seed',
-      'max-num-batched-tokens:': 'batch',
-      'data-parallel-size:': 'dp',
-      'swap-space:': 'swap',
-      'disable-log-requests': 'quiet',
-      'uvicorn-log-level:': 'ull'
-    },
-    { args: flat, status: 2 }
-  );
-  const ref = rest[0] ?? (typeof opts.model === 'string' ? opts.model : 'Qwen/Qwen3-0.6B');
   needGpu(p);
-  const port = Number(opts.port ?? 8000);
-  const gpus = p.host.machine?.gpuCount ?? 0;
-  const parallel = Number(opts.tp ?? 1);
-  const who = `(APIServer pid=${p.pid}) `;
-  const core = `(EngineCore_DP0 pid=${p.pid + 212}) `;
-  p.line(`${logTime(p)}Automatically detected platform cuda.`);
-  await p.sleep(1200);
-  p.line(`${logTime(p, 'api_server.py:1839', who)}vLLM API server version ${version}`);
-  p.line(
-    `${logTime(p, 'utils.py:233', who)}non-default args: {${[
-      ['model_tag', ref],
-      ['host', opts.host],
-      ['port', opts.port && port],
-      ['api_key', opts.key && ['***']],
-      ['model', ref],
-      ['tensor_parallel_size', opts.tp && parallel],
-      ['max_model_len', opts.len && Number(opts.len)]
-    ]
-      .filter(([, v]) => v)
-      .map(([k, v]) => `'${k}': ${typeof v === 'string' ? `'${v}'` : JSON.stringify(v)}`)
-      .join(', ')}}`
-  );
-  if (isListening(p.host, port))
-    throw new Fatal(`${who}OSError: [Errno 98] Address already in use`, 1, false);
-  if (parallel > gpus)
-    throw new Fatal(
-      `${core}ERROR ${stamp(p.host, '%m-%d %H:%M:%S', clock.now())} [core.py:708] EngineCore failed to start.\n${core}ValidationError: 1 validation error for ParallelConfig\n  Value error, World size (${parallel}) is larger than the number of available GPUs (${gpus}) in this node. If this is intentional and you are using:\n- ray, set '--distributed-executor-backend ray'.`,
-      1,
-      false
-    );
-  const fail = (message: string): never => {
-    throw new Fatal(
-      `${who}Traceback (most recent call last):\n${who}  File "/usr/local/lib/python3.14/dist-packages/vllm/entrypoints/cli/main.py", line 73, in main\n${who}    args.dispatch_function(args)\n${who}${message}`,
-      1,
-      false
-    );
-  };
-  const { artifact, path } = await findModel(p, ref, fail);
-  const context = Number(opts.len ?? artifact.contextLength);
-  if (context > artifact.contextLength)
-    fail(
-      `ValidationError: 1 validation error for ModelConfig\n  Value error, User-specified max_model_len (${context}) is greater than the derived max_model_len (max_position_embeddings=${artifact.contextLength} or model_max_length=None in model's config.json).`
-    );
-  p.line(
-    `${logTime(p, 'model.py:547', who)}Resolved architecture: ${artifact.arch}\n${logTime(p, 'model.py:1510', who)}Using max model len ${context}`
-  );
-  await p.sleep(1500);
-  p.line(
-    `${logTime(p, 'core.py:77', core)}Initializing a V1 LLM engine (v${version}) with config: model='${path}', dtype=torch.bfloat16, max_seq_len=${context}, tensor_parallel_size=${parallel}, quantization=${opts.quant ?? 'None'}, seed=${opts.seed ?? 0}`
-  );
-  const started = clock.now();
-  const placed = place(p, artifact, path, {
-    kind: 'vllm',
-    served: typeof opts.name === 'string' ? opts.name.split(' ')[0] : ref,
-    port,
-    apiKey: typeof opts.key === 'string' ? opts.key : p.env.VLLM_API_KEY,
-    context,
-    version
-  });
-  if (typeof placed === 'string')
-    throw new Fatal(
-      `${core}ERROR ${stamp(p.host, '%m-%d %H:%M:%S', clock.now())} [core.py:708] EngineCore failed to start.\n${core}${placed}\n${who}RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}`,
-      1,
-      false
-    );
-  try {
-    p.line(`${logTime(p, 'gpu_model_runner.py:2602', core)}Starting to load model ${path}...`);
-    // About 1.6 GB/s off NVMe, split into 5 GB shards as Hugging Face saves them.
-    const shards = Math.max(1, Math.ceil(artifact.sizeBytes / 5e9));
-    const each = (artifact.sizeBytes / shards / 1.6e9) * 1000;
-    for (let i = 0; i <= shards; i++) {
-      if (i) await p.sleep(each);
-      const spent = (clock.now() - started) / 1000;
-      p.out(
-        `${p.isTty && i ? '\r' : ''}${core}Loading safetensors checkpoint shards: ${String(Math.round((i / shards) * 100)).padStart(3)}% Completed | ${i}/${shards} [00:${String(Math.floor(spent) % 60).padStart(2, '0')}<00:${String(Math.floor((spent / Math.max(1, i)) * (shards - i)) % 60).padStart(2, '0')}, ${(each / 1000).toFixed(2)}s/it]${p.isTty && i < shards ? '' : '\n'}`
-      );
-    }
-    p.line(
-      `${logTime(p, 'default_loader.py:267', core)}Loading weights took ${((clock.now() - started) / 1000).toFixed(2)} seconds\n${logTime(p, 'gpu_model_runner.py:2653', core)}Model loading took ${(artifact.sizeBytes / 2 ** 30 / parallel).toFixed(4)} GiB and ${((clock.now() - started) / 1000).toFixed(6)} seconds`
-    );
-    await p.sleep(4000);
-    const room = Math.max(
-      0,
-      (p.host.sku?.vramGb ?? 0) * Number(opts.gmu ?? 0.9) - artifact.sizeBytes / 2 ** 30 / parallel - 1.2
-    );
-    p.line(`${logTime(p, 'gpu_worker.py:298', core)}Available KV cache memory: ${room.toFixed(2)} GiB`);
-    await p.sleep(3500);
-    p.line(
-      `${logTime(p, 'core.py:210', core)}init engine (profile, create kv cache, warmup model) took ${((clock.now() - started) / 1000).toFixed(2)} seconds`
-    );
-    p.line(
-      `${logTime(p, 'api_server.py:1912', who)}Starting vLLM API server 0 on http://${opts.host ?? '0.0.0.0'}:${port}\n${logTime(p, 'launcher.py:42', who)}Available routes are:\n${['/openapi.json, Methods: HEAD, GET', '/health, Methods: GET', '/v1/models, Methods: GET', '/version, Methods: GET', '/v1/chat/completions, Methods: POST', '/v1/completions, Methods: POST'].map((r) => `${logTime(p, 'launcher.py:42', who)}Route: ${r}`).join('\n')}\n${who}INFO:     Started server process [${p.pid}]\n${who}INFO:     Waiting for application startup.\n${who}INFO:     Application startup complete.`
-    );
-    await attend(p, placed, clock.now());
-    p.line(
-      `\n${who}INFO:     Shutting down\n${who}INFO:     Waiting for application shutdown.\n${who}INFO:     Application shutdown complete.\n${who}INFO:     Finished server process [${p.pid}]`
-    );
-  } finally {
-    p.host.stopDaemon(placed.pid);
-  }
+  return refuse(p);
 };
 
 /* ------------------------------------------------------- llama.cpp ------------------------------------------------- */
@@ -582,10 +129,10 @@ const llamaOptions = (p: Proc): ReturnType<typeof options> =>
   });
 const BUILD =
   'version: 5882 (Debian)\nbuilt with cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0 for x86_64-linux-gnu';
-async function llamaModel(
-  p: Proc,
-  opts: Record<string, string | true>
-): Promise<{ artifact: ModelArtifact; path: string }> {
+/** llama-server and llama-cli: they look at the file first, as the real ones do. */
+export const llama: Program = async (p) => {
+  const { opts } = llamaOptions(p);
+  if (opts.version) return p.line(BUILD);
   const ref = opts.m ?? opts.hf;
   if (typeof ref !== 'string')
     throw new Fatal(
@@ -599,145 +146,8 @@ async function llamaModel(
       1,
       false
     );
-  return findModel(p, ref.replace(/:[\w-]+$/, ''), (message) => {
-    throw new Fatal(
-      `llama_model_load: error loading model: ${message}\nmain: exiting due to model loading error`,
-      1,
-      false
-    );
-  });
-}
-
-export const llamaServer: Program = async (p) => {
-  const { opts } = llamaOptions(p);
-  if (opts.version) return p.line(BUILD);
-  const port = Number(opts.port ?? 8080);
-  p.line(
-    `build: 5882 (Debian) with cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0 for x86_64-linux-gnu\nsystem info: n_threads = ${p.host.vcpus / 2}, n_threads_batch = ${p.host.vcpus / 2}, total_threads = ${p.host.vcpus}\n`
-  );
-  if (isListening(p.host, port))
-    throw new Fatal(
-      `main: binding port with default address family\nstart: couldn't bind HTTP server socket, hostname: 127.0.0.1, port: ${port}\nmain: exiting due to HTTP server error`,
-      1,
-      false
-    );
-  p.line(
-    `main: binding port with default address family\nmain: HTTP server is listening, hostname: ${opts.host ?? '127.0.0.1'}, port: ${port}, http threads: ${p.host.vcpus - 1}\nmain: loading model`
-  );
-  const { artifact, path } = await llamaModel(p, opts);
-  const context = Number(opts.c ?? 4096);
-  const placed = place(p, artifact, path, {
-    kind: 'llama.cpp',
-    served: typeof opts.a === 'string' ? opts.a : (path.split('/').pop() ?? path),
-    port,
-    apiKey: typeof opts.key === 'string' ? opts.key : undefined,
-    context,
-    version: 'b5882'
-  });
-  if (typeof placed === 'string')
-    throw new Fatal(
-      `llama_model_load: error loading model: ${placed}\nmain: exiting due to model loading error`,
-      1,
-      false
-    );
-  try {
-    p.line(
-      `llama_model_loader: loaded meta data from ${path}\nprint_info: arch             = ${artifact.arch}\nprint_info: n_ctx_train      = ${artifact.contextLength}\nprint_info: model params     = ${(artifact.params / 1e9).toFixed(2)} B\nload_tensors: loading model tensors, this can take a while... (mmap = true)`
-    );
-    await p.sleep((artifact.sizeBytes / 1.6e9) * 1000);
-    p.line(
-      `load_tensors: offloaded ${opts.g ?? 0} layers to GPU\nllama_context: n_ctx         = ${context}\nsrv          init: initializing slots, n_slots = ${opts.np ?? 1}\nmain: model loaded\nmain: server is listening on http://${opts.host ?? '127.0.0.1'}:${port} - starting the main loop\nsrv  update_slots: all slots are idle`
-    );
-    await attend(p, placed, clock.now());
-    p.line('\nsrv    operator(): operator(): cleaning up before exit...');
-  } finally {
-    p.host.stopDaemon(placed.pid);
-  }
+  return refuse(p);
 };
-
-export const llamaCli: Program = async (p) => {
-  const { opts } = llamaOptions(p);
-  if (opts.version) return p.line(BUILD);
-  const { artifact } = await llamaModel(p, opts);
-  if (typeof opts.p === 'string') {
-    await generate(p, artifact.id, [{ role: 'user', content: opts.p }], opts.n ? Number(opts.n) : undefined);
-    return p.line();
-  }
-  p.line(
-    '== Running in interactive mode. ==\n - Press Ctrl+C to interject at any time.\n - Press Return to return control to the AI.\n'
-  );
-  return converse(p, artifact.id, '> ');
-};
-
-/** Prints a reply as it is produced. Ctrl-C stops the reply, not the program. */
-async function generate(
-  p: Proc,
-  artifactId: string,
-  messages: ChatMessage[],
-  maxTokens?: number
-): Promise<string> {
-  const ml = tryService('ml');
-  if (!ml) throw new Fatal('Error: the model runtime is not available', 1, false);
-  const abort = new AbortController();
-  const off = p.job.trap(SIGNALS.INT, () => abort.abort());
-  p.job.signal.addEventListener('abort', () => abort.abort());
-  let text = '';
-  try {
-    await p.race(
-      ml.generate(artifactId, messages, {
-        maxTokens,
-        signal: abort.signal,
-        onDelta: (t) => {
-          text += t;
-          p.job.whenRunning(() => p.stdout.write(t));
-        }
-      })
-    );
-  } catch (error) {
-    p.job.check();
-    if (!abort.signal.aborted) throw error;
-  } finally {
-    off();
-  }
-  return text;
-}
-async function converse(p: Proc, artifactId: string, prompt: string, system?: string): Promise<number> {
-  const { tty } = p;
-  const messages: ChatMessage[] = system ? [{ role: 'system', content: system }] : [];
-  const history: string[] = [];
-  for (;;) {
-    const line =
-      tty && p.stdin.isTty
-        ? await readline(tty, prompt, { history, job: p.job, complete: () => Promise.resolve(null) })
-        : await p.stdin.readLine();
-    if (line === null || line === '/bye' || line === '/exit') return 0;
-    if (typeof line !== 'string') {
-      p.line('\nUse Ctrl + d or /bye to exit.');
-      continue;
-    }
-    const text = line.trim();
-    if (!text) continue;
-    history.push(text);
-    if (text === '/clear') {
-      messages.splice(system ? 1 : 0);
-      p.line('Cleared session context');
-      continue;
-    }
-    if (text === '/?' || text === '/help') {
-      p.line(
-        'Available Commands:\n  /clear          Clear session context\n  /bye            Exit\n  /?, /help       Help for a command\n'
-      );
-      continue;
-    }
-    if (text.startsWith('/')) {
-      p.line(`Unknown command '${text}'. Type /? for help`);
-      continue;
-    }
-    messages.push({ role: 'user', content: text });
-    messages.push({ role: 'assistant', content: await generate(p, artifactId, messages) });
-    p.line('\n');
-  }
-}
 
 /* --------------------------------------------------------- ollama -------------------------------------------------- */
 
@@ -858,32 +268,6 @@ async function pull(p: Proc, ref: string): Promise<void> {
   p.err('success\n');
 }
 
-async function loaded(p: Proc, model: Local): Promise<string> {
-  const ml = tryService('ml');
-  const [name, tag = ''] = model.name.split(':');
-  const source =
-    model.manifest.from ??
-    (name.startsWith('hf.co/') ? name.slice(6) : FAMILIES[name.split('/').pop() ?? name]);
-  const artifact =
-    source && ml
-      ? await p.race(
-          ml.resolveModel(
-            /^\d/.test(tag) && !name.startsWith('hf.co/')
-              ? source.replace(/\d+(\.\d+)?b/i, tag.split('-')[0].toUpperCase())
-              : source,
-            p.host.volume
-          )
-        )
-      : undefined;
-  if (!artifact)
-    throw new Fatal(
-      'Error: 500 Internal Server Error: unable to load model: llama runner process has terminated: exit status 2',
-      1,
-      false
-    );
-  return artifact.id;
-}
-
 async function ollamaApi(host: Host, request: SimRequest): Promise<SimResponse> {
   const { pathname } = new URL(request.url);
   const all = await models(host);
@@ -910,41 +294,17 @@ async function ollamaApi(host: Host, request: SimRequest): Promise<SimResponse> 
         owned_by: 'library'
       }))
     });
-  const input = JSON.parse(request.body || '{}') as ChatRequest;
-  const wanted = input.model ?? '';
-  const model = all.find((m) => m.name === wanted || m.name === `${wanted}:latest`);
   if (!/^\/(api\/(chat|generate)|v1\/chat\/completions)$/.test(pathname))
     return reply(404, '404 page not found', { 'content-type': 'text/plain' });
-  if (!model) return reply(404, { error: `model '${wanted}' not found` });
-  const ml = tryService('ml');
-  const source =
-    model.manifest.from ??
-    (FAMILIES[model.name.split(':')[0]] || model.name.replace(/^hf\.co\//, '').split(':')[0]);
-  const artifact = await ml?.resolveModel(source, host.volume);
-  if (!artifact)
-    return reply(500, { error: 'unable to load model: llama runner process has terminated: exit status 2' });
-  const messages: ChatMessage[] = input.messages ?? [{ role: 'user', content: input.prompt ?? '' }];
-  const openai = await complete({
-    artifactId: artifact.id,
-    model: model.name,
-    messages,
-    chat: true,
-    stream: pathname.startsWith('/v1') && !!input.stream,
-    maxTokens: input.max_tokens
-  });
-  if (pathname.startsWith('/v1') || openai.status !== 200) return openai;
-  const { content } = (JSON.parse(openai.body) as { choices: { message: { content: string } }[] }).choices[0]
-    .message;
-  const line = {
-    model: model.name,
-    created_at: new Date(clock.now()).toISOString(),
-    ...(pathname.endsWith('chat') ? { message: { role: 'assistant', content } } : { response: content }),
-    done_reason: 'stop',
-    done: true
-  };
-  return reply(200, input.stream === false ? line : `${JSON.stringify(line)}\n`, {
-    'content-type': input.stream === false ? 'application/json; charset=utf-8' : 'application/x-ndjson'
-  });
+  let wanted = '';
+  try {
+    wanted = (JSON.parse(request.body || '{}') as { model?: string }).model ?? '';
+  } catch {
+    return reply(400, { error: 'invalid character in request body' });
+  }
+  if (!all.some((m) => m.name === wanted || m.name === `${wanted}:latest`))
+    return reply(404, { error: `model '${wanted}' not found` });
+  return reply(501, { error: `[mirrorworld] ollama: ${NOT_HERE}` });
 }
 
 export const ollama: Program = async (p) => {
@@ -1078,27 +438,10 @@ export const ollama: Program = async (p) => {
       );
       return 0;
     }
-    case 'run': {
+    case 'run':
       connected();
-      const [ref, ...words] = names;
-      if (!ref) throw new Fatal('Error: requires at least 1 arg(s), only received 0', 1, false);
-      const find = async (): Promise<Local | undefined> =>
-        (await models(p.host)).find((m) => m.name === ref || m.name === `${ref}:latest`);
-      if (!(await find())) await pull(p, ref);
-      const model = await find();
-      if (!model) return 1;
-      const id = await loaded(p, model);
-      const piped = p.stdin.isTty ? '' : await p.stdin.text();
-      const prompt = [words.join(' '), piped].filter(Boolean).join('\n');
-      const system: ChatMessage[] = model.manifest.system
-        ? [{ role: 'system', content: model.manifest.system }]
-        : [];
-      if (prompt) {
-        await generate(p, id, [...system, { role: 'user', content: prompt }]);
-        return p.line('\n');
-      }
-      return converse(p, id, '>>> ', model.manifest.system);
-    }
+      if (!names[0]) throw new Fatal('Error: requires at least 1 arg(s), only received 0', 1, false);
+      return refuse(p);
     case 'stop':
       return connected();
     case undefined:

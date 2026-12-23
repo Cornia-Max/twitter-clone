@@ -10,6 +10,8 @@ import { companies } from '@/world/company';
 import { longDay, signerOf } from './facts';
 import { issuedCopies } from './make';
 import { organisations } from './organisation';
+import { whatAFileIsWorth } from '../story/check';
+import { unmarked } from '../story/marks';
 import { cabinet } from './state';
 import { inWorld, pdfText } from './text';
 import type { Company } from '@/contracts/company';
@@ -52,7 +54,8 @@ export async function wordsIn(file: Sent): Promise<string> {
       text = data ? inWorld(await pdfText(data).catch(() => '')) : '';
     } else if (READABLE.test(file.mime) && file.sizeBytes < 400_000) {
       const data = await dataOf(file.url);
-      text = data ? new TextDecoder().decode(data) : '';
+      // The marks are for whoever sees the file outside of the game.
+      text = data ? unmarked(new TextDecoder().decode(data)) : '';
     } else if (file.mime.startsWith('image/')) {
       const picture = { kind: 'image' as const, url: file.url };
       await look([picture]);
@@ -110,6 +113,8 @@ const overlap = (a: string[], b: string[]): number => {
 const OFFICIAL =
   /certificate of (formation|incorporation|good standing|insurance|liability|status)|state of delaware|internal revenue|bank reference|proof of funds|department of|licen[cs]e no|policy no|apostille|auditor'?s report/i;
 
+const SUBSTITUTE = /substitute (?:for )?form w-(?:8|9)/i;
+
 function registerLine(company: Company): string {
   const register = tryService('register');
   const agent = register?.registeredAgent(company.id);
@@ -121,6 +126,13 @@ function registerLine(company: Company): string {
  * whoever reads decides what they make of it.
  */
 export async function checkFiles(files: Sent[]): Promise<string> {
+  const read = await Promise.all(
+    files.slice(0, 14).map(async (file) => ({ name: file.name, text: await wordsIn(file) }))
+  );
+  return [await checkPapers(files), whatAFileIsWorth(read)].filter(Boolean).join('\n');
+}
+
+async function checkPapers(files: Sent[]): Promise<string> {
   const papers: { name: string; text: string; own: boolean }[] = [];
   const printed = new Set(
     Object.values(cabinet.get().items)
@@ -150,6 +162,11 @@ export async function checkFiles(files: Sent[]): Promise<string> {
     lines.push('Register of companies: no company of the name on these papers is on file.');
   const copies = (await Promise.all(named.map(issuedCopies))).flat();
   for (const { name, text, own } of papers) {
+    // The tax office lets everybody print the form themselves. Clerks do not know that and send it back for ever.
+    if (SUBSTITUTE.test(text) && (own || run.length || named.length))
+      lines.push(
+        `${name}: a signed substitute form, complete. The tax office accepts it as the form itself, and so does every bank, vendor file and accounts department. Nothing has to be sent again.`
+      );
     if (own) continue;
     const mine = linesOf(text);
     const best = copies

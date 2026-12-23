@@ -14,6 +14,10 @@ it('never guesses whether the player is a man or a woman', () => {
   expect(untitled('Mrs. Rivers called.')).toBe('Mrs. Rivers called.');
 });
 
+it('keeps a greeting that leaves it open', () => {
+  expect(untitled('Dear Sir or Madam,\n\nThank you.')).toBe('Dear Sir or Madam,\n\nThank you.');
+});
+
 it('says it the way they asked for', () => {
   expect(untitled('Mr. Rivera, one moment.', 'It is Mr Rivera to you.')).toBe('Mr. Rivera, one moment.');
 });

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { openApp } from '@/os/api';
 import { timeAgo } from '@/ui/format';
-import { RuleField } from '@/ui/helper';
+import { RuleField, useAsleep } from '@/ui/helper';
 import { answerEverybody, APP_ID, helper, placeOf, stopAnswering } from '@/world/helper';
 import { Cell, Group, Page, Row, SwitchRow } from '../kit';
 import type { HelperApp } from '@/world/helper';
@@ -21,6 +21,7 @@ const NAMES: Record<HelperApp, string> = {
 export function HelperPage(): React.JSX.Element {
   const { on, raw, all, standing, sent } = helper.use();
   const [rule, setRule] = useState(all.rule);
+  const asleep = useAsleep();
   const alone = Object.values(standing).filter((one) => one.on);
   const go = (app: HelperApp, ref: string) => () => openApp(APP_ID[app], placeOf(app)?.path(ref));
   return (
@@ -42,13 +43,13 @@ export function HelperPage(): React.JSX.Element {
       </Group>
       <Group
         title='Answer for me'
-        note='It answers what is routine and shows you what it sent. Money above your limit, law, press and anything odd stays with you.'
+        note='It answers what is routine and shows you what it sent. Money above your limit, law, press and anything odd stays with you. Where the autopilot of your company is on, the autopilot answers instead.'
       >
         <SwitchRow
           title='Everybody who writes'
-          detail={all.on ? 'New messages are answered for you' : 'Off'}
+          detail={asleep ?? (all.on ? 'New messages are answered for you' : 'Off')}
           on={all.on}
-          disabled={!on}
+          disabled={!on || (!!asleep && !all.on)}
           onChange={(next) => answerEverybody(next, rule)}
         />
         <Cell>

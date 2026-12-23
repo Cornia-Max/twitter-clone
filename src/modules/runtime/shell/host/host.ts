@@ -169,7 +169,6 @@ export class Host {
       {
         owner: (path) => this.ownerOf(path),
         bootedAt: () => this.bootedAt,
-        nominal: (volume, path) => this.nominalSize(volume, path),
         free: (path) => this.free(path)
       }
     );
@@ -434,7 +433,34 @@ export class Host {
   hasPip(name: string): boolean {
     return normalizeDist(name) in this.pipPackages();
   }
-  pipPackages(): Record<string, string> {
+  /** The environment behind a directory that keeps its packages to itself. */
+  venv(root: string | null | undefined): string | null {
+    return root && this.record.venvs?.[root] ? root : null;
+  }
+  /** A command that pip has put into the bin/ of an environment. */
+  isVenvCommand(path: string): boolean {
+    const [, root, name] = /^(.*)\/bin\/([^/]+)$/.exec(path) ?? [];
+    return !!this.venv(root) && !!PIP_COMMANDS[name];
+  }
+  /** Versions by distribution; an empty one takes it away. */
+  setPip(versions: Record<string, string>, root?: string | null): void {
+    const at = this.venv(root);
+    this.update((r) => {
+      const list = at ? r.venvs?.[at] : r.pip;
+      if (!list) return;
+      for (const [name, version] of Object.entries(versions))
+        if (at && !version) delete list[normalizeDist(name)];
+        else list[normalizeDist(name)] = version;
+    });
+  }
+  /** Installed by the player, oldest first; the rest came with the image. */
+  addedPip(root?: string | null): string[] {
+    const at = this.venv(root);
+    return Object.keys((at ? this.record.venvs?.[at] : null) ?? this.record.pip);
+  }
+  pipPackages(root?: string | null): Record<string, string> {
+    const at = this.venv(root);
+    if (at) return { ...this.record.venvs?.[at] };
     const base =
       this.kind === 'phone'
         ? BASE_PIP.phone
@@ -553,7 +579,7 @@ export class Host {
       user: this.user,
       command: load.label.includes(' ') ? load.label : `python3 ${load.label}`,
       tty: '?',
-      startedAt: tryService('ml')?.job(load.workId)?.startedAt ?? boot,
+      startedAt: boot,
       cpu: 60 + load.gpuUtil * 220,
       memoryMb: Math.min(this.ramGb * 300, 3000 + load.vramGb * 220),
       state: 'Rl',
@@ -588,12 +614,7 @@ export class Host {
     if (!entry && !group) return 'No such process';
     if (signal === 0) return null;
     if (entry?.system) return this.uid === 0 ? null : 'Operation not permitted';
-    if (entry?.workId) {
-      const ml = tryService('ml');
-      if (ml?.job(entry.workId)) ml.cancel(entry.workId);
-      else tryService('inference')?.remove(entry.workId);
-      tryService('compute')?.detach(this.machineId as Id, entry.workId);
-    }
+    if (entry?.workId) tryService('compute')?.detach(this.machineId as Id, entry.workId);
     if (entry?.daemon) this.stopDaemon(entry.daemon.pid);
     const own = entry?.job ?? group;
     let whole = own;
@@ -610,9 +631,6 @@ export class Host {
     return full;
   }
   stopDaemon(pid: number): void {
-    const daemon = this.record.daemons.find((d) => d.pid === pid);
-    if (!daemon) return;
-    if (daemon.data.endpointId) tryService('inference')?.remove(daemon.data.endpointId);
     this.update((r) => void (r.daemons = r.daemons.filter((d) => d.pid !== pid)));
   }
 
@@ -680,7 +698,14 @@ export class Host {
       ].map((volume) => this.stored(volume))
     );
     const packages =
-      (Object.keys(this.record.packages).length * 9 + Object.keys(this.record.pip).length * 60) * 1024 * 1024;
+      (Object.keys(this.record.packages).length * 9 +
+        [this.record.pip, ...Object.values(this.record.venvs ?? {})].reduce(
+          (sum, list) => sum + Object.keys(list).length,
+          0
+        ) *
+          60) *
+      1024 *
+      1024;
     if (this.kind === 'phone')
       return [
         {
@@ -738,8 +763,7 @@ export class Host {
   private async stored(volume: string): Promise<number> {
     const attrs = attrsOf(volume);
     return (await vfs.tree(volume)).reduce(
-      (sum, { type, path, size }) =>
-        type === 'dir' ? sum : sum + (attrs[path]?.size ?? this.nominalSize(volume, path) ?? size),
+      (sum, { type, path, size }) => (type === 'dir' ? sum : sum + (attrs[path]?.size ?? size)),
       0
     );
   }
@@ -761,18 +785,6 @@ export class Host {
     const disks = (await this.disks()).sort((a, b) => b.at.length - a.at.length);
     const disk = disks.find(({ at }) => at === '/' || path === at || path.startsWith(`${at}/`)) ?? disks[0];
     return Math.max(0, disk.size - disk.used);
-  }
-
-  private nominalSize(volume: string, path: string): number | undefined {
-    if (!/\.(safetensors|bin|gguf|pth?|ckpt)$/.test(path)) return undefined;
-    const artifact = tryService('ml')
-      ?.artifacts()
-      .find(
-        (a) => a.volume === volume && (a.path === path || path.startsWith(`${a.path.replace(/\/$/, '')}/`))
-      );
-    if (!artifact || artifact.realWeights) return undefined;
-    const shard = /-of-0*(\d+)\./.exec(path);
-    return Math.round(artifact.sizeBytes / (shard ? Number(shard[1]) : 1));
   }
 
   uptimeMs(): Ms {
@@ -905,6 +917,32 @@ const BASE_PIP: Record<'phone' | 'minimal' | 'image' | 'notebook', Record<string
     seaborn: '0.13.2',
     wandb: '0.23.1',
     tensorboard: '2.19.0',
-    openai: '2.9.0'
+    openai: '2.9.0',
+    'typing-extensions': '4.15.0',
+    fastapi: '0.168.1',
+    starlette: '1.10.0',
+    uvicorn: '0.58.0',
+    pydantic: '2.14.4',
+    'pydantic-core': '2.50.5',
+    'annotated-types': '0.8.0',
+    'annotated-doc': '0.0.7',
+    'typing-inspection': '0.4.5',
+    anyio: '4.16.0',
+    sniffio: '1.3.1',
+    h11: '0.16.0',
+    httpx: '0.29.0',
+    httpcore: '1.0.9',
+    'python-multipart': '0.0.34',
+    flask: '3.1.3',
+    werkzeug: '3.1.9',
+    itsdangerous: '2.2.0',
+    blinker: '1.9.0',
+    click: '8.5.1',
+    beautifulsoup4: '4.13.5',
+    soupsieve: '4.1.5',
+    lxml: '6.2.1',
+    statsmodels: '0.15.0',
+    plotly: '5.24.1',
+    nltk: '3.10.4'
   }
 };

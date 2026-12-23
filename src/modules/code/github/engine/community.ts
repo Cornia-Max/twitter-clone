@@ -9,6 +9,7 @@ import { actorCard, noteAbout, rememberActor } from '@/world/actors';
 import { paced } from '@/world/buzz';
 import { worldBrief } from '@/world/brief';
 import { publishHeadline } from '@/world/headlines';
+import { record } from '@/world/journal';
 import { playerName } from '@/world/player';
 import { compact, plural } from '@/ui/format';
 import { gitStore } from '../../git/store';
@@ -217,6 +218,15 @@ function announce(key: RepoKey): void {
   if (!repo?.verdict || repo.announced || repo.parent) return;
   patchRepo(key, (r) => void (r.announced = true));
   const { interest } = repo.verdict;
+  // Thousands of repositories open every hour. Nobody talks about one that is of no use to them.
+  if (interest < 0.3 && reputation() < 25)
+    return void record({
+      text: `Published ${fullNameOf(repo)} on GitHub: ${repo.description || 'no description'}`,
+      public: true,
+      weight: 0.15,
+      mine: true,
+      key: `gh.published:${key}`
+    });
   publishHeadline({
     title: `${playerName()} published ${fullNameOf(repo)} on GitHub`,
     facts: `${repo.description || 'The repository has no description.'} ${plural(totalAt(repo.growth, 'stars', clock.now()), 'star')} so far.`,

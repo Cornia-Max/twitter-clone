@@ -12,7 +12,9 @@ import { GITIGNORE, licenseText } from '../data/templates';
 import { getApi } from '../data/client';
 import { me, signature, SERVICE } from './account';
 import { runs } from './actions/runs';
+import { scanHistory } from './commits';
 import { launch, newGrowth, stop, totalAt } from './growth';
+import { forgetProtection } from './protection';
 import { fullNameOf, findRepo, github, keyOf, patchRepo, threads } from './state';
 import type { FileInput } from '../../git/write';
 import type { Me } from './account';
@@ -164,6 +166,16 @@ export async function createRepo(input: {
   return { ok: true, repo: github.get().repos[repo.key] };
 }
 
+/** An empty public repository of somebody else in this world. Nobody sees it before `keepRepo`. */
+export async function draftRepoOf(owner: string, name: string, description: string): Promise<RepoRecord> {
+  const at = clock.now();
+  const repo: RepoRecord = { ...blank({ owner, name, at }), description, publicSince: at };
+  await freshVolume(repo.volume);
+  await vfs.write(repo.volume, '/.git/HEAD', `ref: refs/heads/${repo.defaultBranch}\n`);
+  return repo;
+}
+export const keepRepo = (repo: RepoRecord): void => github.set((s) => void (s.repos[repo.key] = repo));
+
 const hasFiles = async ({ volume, defaultBranch }: RepoRecord): Promise<boolean> =>
   !!(await gitStore(volume).ref(`refs/heads/${defaultBranch}`));
 
@@ -193,7 +205,10 @@ export function setVisibility(key: RepoKey, isPrivate: boolean): void {
       delete r.publicSince;
     }
   });
-  if (!isPrivate) void hasFiles(repo).then((full) => startPublic(key, full));
+  if (!isPrivate) {
+    void hasFiles(repo).then((full) => startPublic(key, full));
+    void scanHistory(key);
+  }
 }
 
 export function setArchived(key: RepoKey, archived: boolean): void {
@@ -246,6 +261,7 @@ export async function deleteRepo(key: RepoKey): Promise<void> {
   runs.set((s) => void (s.list = s.list.filter((run) => run.repo !== key)));
   await inTurn(repo.volume, () => vfs.removeVolume(repo.volume));
   forgetStore(repo.volume);
+  forgetProtection(repo.volume);
   record({ text: `Deleted the repository ${fullNameOf(repo)} from GitHub`, weight: 0.3, mine: true });
 }
 

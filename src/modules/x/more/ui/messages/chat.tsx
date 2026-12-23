@@ -11,6 +11,7 @@ import { hasPayCards, openShareWallet, PayCards, realNumberIn } from '@/ui/pay';
 import { HelperPanel, useHelperOn } from '@/ui/helper';
 import { useActor } from '@/world/actors';
 import { openGap } from '@/world/helper';
+import { makeItTrue } from '@/world/story/open';
 import {
   acceptRequest,
   block,
@@ -426,6 +427,12 @@ function Bubble({
                     .then(() => toast('Copied to clipboard'))
                     .catch(() => toast('Your browser did not allow copying.'))
               },
+              mine &&
+                !!message.text && {
+                  label: 'Make it true',
+                  icon: <Icon name='check' size={18} />,
+                  onSelect: () => makeItTrue(message.text)
+                },
               !mine &&
                 !!from && {
                   label: 'Report message',

@@ -267,7 +267,7 @@ Your first comment has number ${existing.length + 1}. ${wishes(wanted, past || r
     quotes
   );
   putPosts(written.map(({ reply }) => reply));
-  for (const { reply, picture } of written) if (picture) makePiece(reply.id, { picture });
+  for (const { reply, picture, gif } of written) if (picture || gif) makePiece(reply.id, { picture, gif });
   return written.length;
 }
 
@@ -316,16 +316,16 @@ export function arrange(
   people: Map<string, Actor>,
   round: number | 'past',
   quotes = false
-): { reply: StoredPost; picture?: string }[] {
+): ({ reply: StoredPost } & Pick<Extras, 'picture' | 'gif'>)[] {
   const now = clock.now();
   const age = Math.max(MINUTE, now - post.createdAt);
   const crowd = readersOf(post);
   const live = age < FRESH;
   const known: (StoredPost | undefined)[] = [...existing];
-  const written: { reply: StoredPost; picture?: string }[] = [];
+  const written: ({ reply: StoredPost } & Pick<Extras, 'picture' | 'gif'>)[] = [];
   for (const [i, entry] of replies.entries()) {
     const actor = entry && people.get(entry.by);
-    if (!entry || !actor || !(entry.text.trim() || entry.media || entry.picture)) {
+    if (!entry || !actor || !(entry.text.trim() || entry.media || entry.picture || entry.gif)) {
       known.push(undefined);
       continue;
     }
@@ -348,7 +348,7 @@ export function arrange(
     if (entry.point) reply.point = entry.point;
     Object.assign(reply, votesOn(entry.poll, createdAt, Math.max(20, crowd * 0.01)));
     if (entry.spam) reply.status = 'limited';
-    if (entry.picture) reply.making = true;
+    if (entry.picture || entry.gif) reply.making = true;
     reply.waves = [
       bystanderWave({
         actor: { reach: audienceOf(actor) },
@@ -361,7 +361,7 @@ export function arrange(
       })
     ];
     known.push(reply);
-    written.push({ reply, picture: entry.picture });
+    written.push({ reply, picture: entry.picture, gif: entry.gif });
   }
   return written;
 }

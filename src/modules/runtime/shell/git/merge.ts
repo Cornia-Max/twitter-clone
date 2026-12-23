@@ -28,7 +28,9 @@ export function mergeText(
   base: string,
   ours: string,
   theirs: string,
-  labels: [ours: string, theirs: string]
+  labels: [ours: string, theirs: string],
+  /** Takes this side where both changed the same lines, instead of leaving a conflict. */
+  favor?: 'ours' | 'theirs'
 ): { text: string; conflicts: number } {
   const old = splitLines(base);
   const [a, b] = [changes(old, splitLines(ours)), changes(old, splitLines(theirs))];
@@ -65,6 +67,7 @@ export function mergeText(
     const [x, y] = [side(mine, from, to), side(other, from, to)];
     if (!other.length) out.push(...x);
     else if (!mine.length || x.join('\n') === y.join('\n')) out.push(...y);
+    else if (favor) out.push(...(favor === 'ours' ? x : y));
     else {
       conflicts++;
       out.push(`<<<<<<< ${labels[0]}`, ...x, '=======', ...y, `>>>>>>> ${labels[1]}`);

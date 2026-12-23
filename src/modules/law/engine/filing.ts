@@ -1,11 +1,14 @@
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { cancelTask } from '@/kernel/scheduler';
+import { homeOf } from './cast';
 import { change, enter, meet, openDeadlines, opponentOf, other } from './docket';
 import { closeCase } from './judgment';
 import { attachEntry, postLetter, postNotice } from './post';
 import { report } from './news';
 import { getActor } from '@/world/actors';
 import { deliverEmail } from '@/world/comms';
+import { record } from '@/world/journal';
+import { playerName } from '@/world/player';
 import { caseOf, courtOf } from './state';
 import { plan, planned, setDate, stepKey } from './steps';
 import type { Id, Ms } from '@/contracts/common';
@@ -39,7 +42,10 @@ export function objection(file: LegalCase, side: Side, type: FilingType): string
         ? null
         : 'There is no motion waiting for a response.';
     case 'documents':
-      return due.some(({ kind }) => kind === 'documents') ? null : 'Nobody is waiting for documents.';
+      // An authority reads what comes too late as well.
+      return file.track === 'authority' || due.some(({ kind }) => kind === 'documents')
+        ? null
+        : 'Nobody is waiting for documents.';
     case 'appeal':
       if (!file.judgment) return 'There is no judgment to appeal.';
       if (file.judgment.winner === side) return 'Only the losing side can appeal.';
@@ -73,6 +79,39 @@ export const KIND: Record<FilingType, CaseEntry['kind']> = {
 /** Letters and requests between the parties do not go on the docket; everything addressed to the court does. */
 const UNFILED: FilingType[] = ['letter', 'request', 'documents'];
 
+/** How long somebody has to answer questions, from an authority or from the other side. */
+const requestDays = (file?: LegalCase): number => (!file || file.track === 'authority' ? 21 : 30);
+
+/** The day until which a request that goes out now has to be answered, as letters write it. */
+export const answerBy = (file?: LegalCase): string =>
+  new Date(clock.now() + requestDays(file) * DAY).toLocaleDateString(
+    homeOf().countryCode === 'US' ? 'en-US' : 'en-GB',
+    { dateStyle: 'long' }
+  );
+
+/** Whoever telephones or writes for the other side knows what has reached its lawyer. */
+export function tellOpponent(file: LegalCase, what: string, at: Ms, id: Id): void {
+  const { actorId, counsel } = opponentOf(file);
+  const who = [actorId, counsel?.actorId].filter((one) => one !== undefined);
+  const number = file.entries.find((entry) => entry.id === id)?.number;
+  record({
+    text: `${playerName()} ${number ? `filed document ${number}` : 'wrote'} in ${file.docket || file.title}. ${what}`,
+    who,
+    weight: 0.4,
+    at,
+    key: `case:${file.id}:${id}`
+  });
+}
+
+/** Numbered questions, each on its own line, also when they were written in one go. */
+const asList = (text: string): string => {
+  const line = /(^|\s)1[.)]\s/.exec(text);
+  if (!line) return text;
+  const from = line.index + line[1].length;
+  const before = text.slice(0, from).trimEnd();
+  return `${before}${before && '\n\n'}${text.slice(from).replace(/[ \t]+(?=\d{1,2}[.)]\s+[A-Z])/g, '\n')}`;
+};
+
 export function submit(
   caseId: Id,
   side: Side,
@@ -82,7 +121,8 @@ export function submit(
   if (!file) return { ok: false, message: 'No such case.' };
   const problem = objection(file, side, filing.type);
   if (problem) return { ok: false, message: problem };
-  const { type, title, text, replyTo, exhibits, at = clock.now() } = filing;
+  const { type, title, replyTo, exhibits, at = clock.now() } = filing;
+  const text = type === 'request' ? asList(filing.text) : filing.text;
   const mine = side === file.playerIs;
   const urgent = file.track === 'urgent';
   const authority = file.track === 'authority';
@@ -132,7 +172,7 @@ export function submit(
         kind: 'documents',
         side: other(side),
         what: `Produce documents: ${title}`,
-        dueAt: at + (authority ? 21 : 30) * DAY,
+        dueAt: at + requestDays(file) * DAY,
         setAt: at,
         entryId: entry.id
       });
@@ -150,8 +190,8 @@ export function submit(
   if (mine) {
     // The clerk confirms every filing; the other side reads it and thinks about it.
     if (entry.number) postNotice(now, entry, at);
-    if (now.stage !== 'closed' && type !== 'evidence')
-      nudge(caseId, at, `The player's side has just sent: ${title}.`);
+    tellOpponent(now, `${title}: "${text}"`, at, entry.id);
+    if (now.stage !== 'closed') nudge(caseId, at, `The player's side has just sent: ${title}.`);
   } else notifyPlayer(now, entry, at);
   return { ok: true, entry };
 }
@@ -199,7 +239,8 @@ export function senderOf(
   const lawyer = party.counsel?.actorId ? getActor(party.counsel.actorId) : undefined;
   const actor = lawyer ?? (party.actorId ? getActor(party.actorId) : undefined);
   if (!actor) return null;
-  const address = actor.handles.email;
+  // An authority is written to where its files are kept.
+  const address = file.track === 'authority' ? courtOf(file).registry : actor.handles.email;
   const email = address?.includes('@') ? address : address ? `legal@${address}` : null;
   if (!email) return null;
   return {
@@ -226,7 +267,7 @@ export function writeToPlayer(file: LegalCase, text: string, at: Ms, about?: Cas
   deliverEmail({
     from: sender.from,
     actorId: sender.actorId,
-    subject: file.docket ? `${file.title}, ${file.docket}` : file.title,
+    subject: [file.track === 'authority' ? file.cause : file.title, file.docket].filter(Boolean).join(', '),
     text,
     ...(about && { attachments: [attachEntry(file, about)] }),
     category: 'primary',
