@@ -9,6 +9,7 @@ import { Fatal, options } from '../host/proc';
 import { globToRegex } from '../lang/glob';
 import { bodyBytes } from './net';
 import { repoCommand } from './hub-repos';
+import { keepHubToken, listTokens, logout, switchToken, tokenPath } from './hub-tokens';
 import { said, table, tqdm } from './util';
 import type { Proc, Program } from '../host/proc';
 import type { HubFile, HubService, RepoType, SpaceSdk } from '@/contracts/hub';
@@ -25,7 +26,6 @@ const USAGE: Partial<Record<string, string>> = {
     'Usage: hf repo-files delete [OPTIONS] REPO_ID PATTERNS...\n\n  Delete files from a repo on the Hub.\n\nOptions:\n  --repo-type [model|dataset|space]\n  --revision TEXT\n  --commit-message TEXT\n  --create-pr\n  --token TEXT\n\nExamples:\n  $ hf repo-files delete my-cool-model file.txt "*.json" folder/'
 };
 
-const tokenPath = (p: Proc): string => `${p.env.HF_HOME ?? `${p.host.home}/.cache/huggingface`}/token`;
 export const hubToken = async (p: Proc): Promise<string | null> =>
   p.env.HF_TOKEN ??
   p.env.HUGGING_FACE_HUB_TOKEN ??
@@ -104,13 +104,13 @@ async function login(p: Proc, given: string | null, forGit = false): Promise<num
     await p.fs.save(store, [...others, `https://hf_user:${token}@huggingface.co`, ''].join('\n'));
     p.line('Token has been saved in your configured git credential helpers (store).');
   }
-  await p.fs.save(tokenPath(p), token);
+  const name = user.name ?? user.username;
+  await keepHubToken(p, name, token);
   const inTheWay = ['HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN'].find(
     (name) => p.env[name] && p.env[name] !== token
   );
-  await p.fs.chmod(tokenPath(p), 0o600);
   p.line(
-    `Token is valid (permission: ${user.role}).\nThe token \`${user.name ?? user.username}\` has been saved to ${dirname(tokenPath(p))}/stored_tokens\nYour token has been saved to ${tokenPath(p)}\nLogin successful.\nThe current active token is: \`${user.name ?? user.username}\``
+    `Token is valid (permission: ${user.role}).\nThe token \`${name}\` has been saved to ${dirname(tokenPath(p))}/stored_tokens\nYour token has been saved to ${tokenPath(p)}\nLogin successful.\nThe current active token is: \`${name}\``
   );
   if (inTheWay)
     p.line(
@@ -583,10 +583,9 @@ export const hf: Program = async (p) => {
         return login(p, typeof opts.token === 'string' ? opts.token : null, !!opts.git);
       }
       if (action === 'logout') {
-        if (!(await p.fs.exists(tokenPath(p)))) return p.line('Not logged in!');
-        await p.fs.rm(tokenPath(p));
-        return p.line('Successfully logged out from all access tokens.');
+        return logout(p, more);
       }
+      if (action === 'switch') return switchToken(p, more);
       if (action === 'token') {
         // For scripts: TOKEN=$(hf auth token)
         const token = await hubToken(p);
@@ -609,12 +608,7 @@ export const hf: Program = async (p) => {
         const orgs = (await hubHere(p))?.whoami()?.orgs ?? [];
         return p.line(`${user.username}${orgs.length ? `\norgs:  ${orgs.join(',')}` : ''}`);
       }
-      if (action === 'list')
-        return p.line(
-          (await hubToken(p))
-            ? `  name    token\n- ------- ----------\n* ${(await identity(p))?.username ?? 'default'}  hf_****${(await hubToken(p))?.slice(-4)}`
-            : 'No access tokens found.'
-        );
+      if (action === 'list' || action === 'ls') return listTokens(p);
       break;
     }
     case 'download': {
@@ -799,7 +793,7 @@ export const hf: Program = async (p) => {
     case undefined:
     case '--help':
       return p.line(
-        'Usage: hf [OPTIONS] COMMAND [ARGS]...\n\n  Hugging Face Hub CLI\n\nCommands:\n  auth        Manage authentication (login, logout, token, whoami).\n  cache       Manage local cache directory.\n  download    Download files from the Hub.\n  endpoints   Manage Hugging Face Inference Endpoints.\n  repo        Manage repos on the Hub (create, delete, move, settings, list, branch, tag).\n  repo-files  Manage files in a repo on the Hub (delete).\n  upload      Upload a file or a folder to the Hub.\n  env         Print information about the environment.\n  version     Print information about the hf version.'
+        'Usage: hf [OPTIONS] COMMAND [ARGS]...\n\n  Hugging Face Hub CLI\n\nCommands:\n  auth        Manage authentication (login, logout, switch, list, token, whoami).\n  cache       Manage local cache directory.\n  download    Download files from the Hub.\n  endpoints   Manage Hugging Face Inference Endpoints.\n  repo        Manage repos on the Hub (create, delete, move, settings, list, branch, tag).\n  repo-files  Manage files in a repo on the Hub (delete).\n  upload      Upload a file or a folder to the Hub.\n  env         Print information about the environment.\n  version     Print information about the hf version.'
       );
   }
   throw new Fatal(

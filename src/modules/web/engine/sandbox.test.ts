@@ -103,6 +103,18 @@ describe('function runtime', () => {
     expect(JSON.parse(body)).toEqual({ sid: 'sid=abc' });
   });
 
+  it('sends along what cookies().set() of next/headers left, also with a redirect', async () => {
+    const { invoke } = worker(`export function GET(request) {
+      if (!request.nextUrl.searchParams.has('out')) request.__mwSet.push('sid=' + request.cookies.get('old').value + '; Path=/');
+      else throw Object.assign(new Error('go'), { digest: 'NEXT_REDIRECT;/sign-in' });
+      return Response.json({ ok: true }, { headers: { 'set-cookie': 'a=1' } });
+    }`);
+    const kept = response(await invoke({ headers: { cookie: 'old=abc' } }));
+    expect(kept.headers['set-cookie']).toBe('a=1\nsid=abc; Path=/');
+    const gone = response(await invoke({ url: 'https://a.vercel.app/api/x?out' }));
+    expect(gone).toMatchObject({ status: 307, headers: { location: '/sign-in' } });
+  });
+
   it('runs Node style handlers with query, body, cookies and helpers', async () => {
     const { invoke } = worker(`export default function handler(req, res) {
       res.setHeader('Set-Cookie', ['a=1', 'b=2']);

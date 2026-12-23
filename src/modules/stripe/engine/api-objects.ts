@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { flows, getMerchant, isRecurring, linkUrl, stripe } from './state';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type {
+  Address,
   Coupon,
   Customer,
   Dispute,
@@ -196,6 +197,15 @@ export const apiLink = (l: Link): JsonObject => ({
   url: linkUrl(l)
 });
 
+const addressJson = ({ line1, line2, city, state, zip, country }: Address): JsonObject => ({
+  city: orNull(city || undefined),
+  country,
+  line1,
+  line2: orNull(line2),
+  postal_code: orNull(zip || undefined),
+  state: orNull(state || undefined)
+});
+
 export const sessionUrl = (s: Pick<Session, 'id'>): string => `https://checkout.stripe.com/c/pay/${s.id}`;
 export const apiSession = (s: Session): JsonObject => {
   const customer = s.customerId ? flows.get().customers[s.customerId] : undefined;
@@ -211,7 +221,11 @@ export const apiSession = (s: Session): JsonObject => {
     cancel_url: orNull(s.cancelUrl),
     client_reference_id: orNull(s.clientReferenceId),
     client_secret: s.uiMode === 'embedded_page' ? `${s.id}_secret_${s.id.slice(-24)}` : null,
-    collected_information: null,
+    collected_information: s.shipping
+      ? {
+          shipping_details: { name: s.shipping.name, address: addressJson(s.shipping.address) }
+        }
+      : null,
     consent: null,
     consent_collection: null,
     created: seconds(s.createdAt),
@@ -254,7 +268,7 @@ export const apiSession = (s: Session): JsonObject => {
     phone_number_collection: { enabled: false },
     recovered_from: null,
     setup_intent: null,
-    shipping_address_collection: null,
+    shipping_address_collection: s.shipsTo ? { allowed_countries: s.shipsTo } : null,
     shipping_cost: null,
     shipping_options: [],
     status: s.status,

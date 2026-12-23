@@ -295,16 +295,22 @@ function noteOffer({
   });
 }
 
+/** When a brand last looked at an account. */
+const looked = new Map<Id, Ms>();
+
 /** Looks twice a day whether some brand has noticed the account. */
 export function scoutBrands(accountId: Id, at: Ms): void {
+  // Whoever skips two weeks finds the few offers that count, and everything else that happened does not wait behind them.
+  if (!clock.speed() && Math.abs(at - (looked.get(accountId) ?? 0)) < 4 * DAY) return;
   const impressions = organicViews(accountId, at - 28 * DAY, at);
   const rate = brandsPerDay(impressions, standingOf(accountId).buzz);
-  if (rng(`brands:${accountId}:${Math.floor(at / (12 * HOUR))}`).chance(1 - Math.exp(-rate / 2)))
-    schedule(
-      'x.brands',
-      { accountId },
-      { at: at + chaos.float(5, 300) * MINUTE, key: `x.brands:${accountId}` }
-    );
+  if (!rng(`brands:${accountId}:${Math.floor(at / (12 * HOUR))}`).chance(1 - Math.exp(-rate / 2))) return;
+  looked.set(accountId, at);
+  schedule(
+    'x.brands',
+    { accountId },
+    { at: at + chaos.float(5, 300) * MINUTE, key: `x.brands:${accountId}` }
+  );
 }
 
 /* ------------------------------------------------------ contracts ------------------------------------------------ */

@@ -568,7 +568,8 @@ export interface UsageRecord {
 /** Machines handed over under a reservation, as one cluster of nodes with eight GPUs each. */
 export interface ClusterOrder {
   clusterId: Id;
-  provider: CloudProvider;
+  /** A cloud with a console here, or the address of any other company that rents out machines. */
+  provider: string;
   skuId: string;
   gpuCount: number;
   /** Of the nodes: 'atlas' makes 'atlas-001'. */
@@ -587,6 +588,8 @@ export interface CloudService {
   closeCluster(clusterId: Id, reason: string): void;
   /** Lets every SSH key saved at the provider into all nodes. */
   shareKeys(clusterId: Id): void;
+  /** Puts one more public key on every node. What is wrong with it, when it is none. */
+  letIn(clusterId: Id, publicKey: string): string | null;
   /** Balance right now, to the second. */
   balanceCents(provider?: CloudProvider): number;
   /** What everything currently running costs per hour. */

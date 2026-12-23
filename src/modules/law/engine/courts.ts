@@ -528,6 +528,18 @@ export const arbitratorIn = (country: string, city: string, demandCents: Cents):
   small: false
 });
 
+type Count = (perYear: number, digits: number) => string;
+
+/** How the registries of a few countries number what is criminal. */
+const CRIMINAL_NUMBERS: Record<string, (count: Count, year: number, yy: string) => string> = {
+  GB: (count, _, yy) => `${yy}${count(61_000, 8)}`,
+  DE: (count, _, yy) =>
+    `${Number(count(300, 1))} Ds ${Number(count(900, 1)) + 100} Js ${count(28_000, 1)}/${yy}`,
+  CA: (count, _, yy) => `${yy}-${count(18_000, 8)}`,
+  IN: (count, year) => `CC No. ${count(5200, 1)}/${year}`,
+  NG: (count, year) => `MC/CR/${count(2400, 1)}/${year}`
+};
+
 /** What a court calls the case: its own way of counting, stable for one case. */
 export function docketNumber(court: Court, caseId: Id, at: Ms, kind: LegalCase['kind']): string {
   const r = rng(`docket:${caseId}`);
@@ -542,7 +554,7 @@ export function docketNumber(court: Court, caseId: Id, at: Ms, kind: LegalCase['
       ? `Information No. ${count(9800, 5)}/${year}`
       : court.country === 'US'
         ? `${year}-CR-${count(14_000, 6)}`
-        : `CR ${count(9000, 5)}/${year}`;
+        : (CRIMINAL_NUMBERS[court.country]?.(count, year, yy) ?? `CR ${count(9000, 5)}/${year}`);
   if (court.system === 'ecf') return `${court.id.split('.')[2]}:${yy}-cv-${count(10_500, 5)}`;
   if (court.id.startsWith('arb')) return `01-${yy}-000${r.int(1, 9)}-${r.int(1000, 9999)}`;
   if (court.system === 'odyssey')

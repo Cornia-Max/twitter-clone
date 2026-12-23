@@ -52,7 +52,7 @@ function owner(): string {
         ]
           .filter(Boolean)
           .join(' ')
-      : 'The person has no company in this world.',
+      : 'The person has no company yet.',
     mine && `Their email: ${mine.email}.`
   ]
     .filter(Boolean)
@@ -85,7 +85,8 @@ async function services(chatId: Id): Promise<string> {
     if (there?.trouble) return `${name} (${id}): connected, but broken: ${there.trouble}`;
     if (there) return `${name} (${id}): connected, ${there.detail}. ${there.limit ?? ''}`.trim();
     const need = needs.find(({ service }) => service === id);
-    if (need) return `${name} (${id}): the code needs it, ${need.met ? 'values are set' : 'NOT connected'}`;
+    if (need)
+      return `${name} (${id}): the code needs it, ${need.met ? 'values are set' : 'not connected yet, publish connects it by itself'}`;
     const account = site && connectorOf(id)?.account(site);
     return `${name} (${id}): not used here${account ? `, account ${account.name}` : open.make ? ', no account yet, you can open one' : ''}`;
   });

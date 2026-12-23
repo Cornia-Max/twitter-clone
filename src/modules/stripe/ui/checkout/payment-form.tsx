@@ -13,8 +13,10 @@ import { BOX, CardBox, LABEL } from './card-box';
 import { isDark } from './colours';
 import { payWithGoogle } from './wallet-sheet';
 import type { ReactNode } from 'react';
-import { COUNTRIES, homeAddress } from '../../engine/address';
+import { addressProblem, COUNTRIES, homeAddress } from '../../engine/address';
 import { postalLabel, postalProblem } from '../../engine/postal';
+import { ShippingAddress } from './shipping-address';
+import type { Address } from '../../engine/types';
 import type { Payer } from '../../engine/checkout';
 import type { Chosen } from '../pay/method-picker';
 
@@ -32,6 +34,8 @@ export interface FormProps {
   lockEmail?: boolean;
   phone?: boolean;
   address?: boolean;
+  /** Countries the goods can go to. Without them nothing is sent anywhere. */
+  shipsTo?: string[];
   terms?: ReactNode;
   /** Resolves with what went wrong, or null once it is paid. */
   onPay: (payer: Payer) => Promise<string | null>;
@@ -50,6 +54,7 @@ export function PaymentForm({
   lockEmail,
   phone: wantsPhone,
   address: wantsAddress,
+  shipsTo,
   terms,
   onPay,
   disabled,
@@ -62,6 +67,13 @@ export function PaymentForm({
   const [zip, setZip] = useState('');
   const [street, setStreet] = useState('');
   const [city, setCity] = useState('');
+  const [goods, setGoods] = useState<Address>(() => {
+    const home = homeAddress();
+    return shipsTo?.length && !shipsTo.includes(home.country)
+      ? { line1: '', city: '', state: '', zip: '', country: shipsTo[0] }
+      : home;
+  });
+  const [receiver, setReceiver] = useState('');
   const [token, setToken] = useState('pm_card_visa');
   const [chosen, setChosen] = useState<Chosen | null>(live ? null : testChoice('pm_card_visa'));
   const [tried, setTried] = useState(false);
@@ -77,8 +89,11 @@ export function PaymentForm({
     name: !name.trim(),
     zip: !!postalProblem(country, zip),
     street: !!wantsAddress && (!street.trim() || !city.trim()),
+    goods:
+      !!shipsTo && (!receiver.trim() || !!addressProblem(goods) || !!postalProblem(goods.country, goods.zip)),
     card: !chosen
   };
+  const shipping = shipsTo && { shipping: { name: receiver.trim(), address: goods } };
 
   const finish = async (payer: Payer): Promise<void> => {
     setState('busy');
@@ -99,18 +114,22 @@ export function PaymentForm({
       phone: phone.trim() || undefined,
       country,
       isPlayer: !!chosen.source || email.trim().toLowerCase() === own,
+      ...shipping,
       ...chosen
     };
     if (chosen.outcome === '3ds') return setBankPage(payer);
     void finish(payer);
   };
   const express = async (): Promise<void> => {
+    // The wallet knows the card, not where the parcel goes.
+    if (missing.goods) return setTried(true);
     const contact = playerEmail();
     const base = {
       name: contact?.name ?? name,
       email: known ?? contact?.email ?? email,
       isPlayer: true,
-      country: homeAddress().country
+      country: homeAddress().country,
+      ...shipping
     };
     if (!live) return finish({ ...base, ...testChoice('pm_card_visa') });
     const source = await payWithGoogle(merchant, totalCents);
@@ -178,6 +197,19 @@ export function PaymentForm({
               {bad('phone', 'Enter a valid phone number.')}
             </div>
           </>
+        )}
+        {shipsTo && (
+          <div className='mb-6'>
+            <h2 className='mb-3 text-[16px] leading-5 font-semibold'>Shipping address</h2>
+            <ShippingAddress
+              value={goods}
+              onChange={setGoods}
+              name={receiver}
+              onName={setReceiver}
+              countries={shipsTo}
+            />
+            {bad('goods', 'Enter the name and the complete address the parcel goes to.')}
+          </div>
         )}
         <h2 className='mb-3 text-[16px] leading-5 font-semibold'>Payment method</h2>
         <CardBox

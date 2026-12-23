@@ -1,4 +1,5 @@
 import { bus } from '@/kernel/bus';
+import { clock } from '@/kernel/clock';
 import { cancelTask } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { getAgreement } from '@/world/agreements';
@@ -8,10 +9,11 @@ import { complain, hearsComplaints, startAuthorities } from './authorities';
 import { startClerk } from './clerk';
 import { startCounsel } from './counsel';
 import { startCourse } from './course';
+import { startDuties } from './duties';
 import { defence, defenders, retain } from './defence';
 import { isPublic } from './docket';
 import { grievancesOf } from './grievance';
-import { startHearings } from './hearing';
+import { setHearing, startHearings } from './hearing';
 import { startInspections } from './inspection';
 import { startJobs } from './jobs';
 import { closeCase } from './judgment';
@@ -19,7 +21,7 @@ import { open, pickCourt, startService } from './open';
 import { startPowers } from './powers';
 import { startSettlements } from './settle';
 import { courtTitle } from './courts';
-import { allCases, roleOf } from './state';
+import { allCases, caseOf, roleOf } from './state';
 import { startStays } from './stay';
 import type { Agreement } from '@/contracts/agreements';
 import type { Unsubscribe } from '@/contracts/common';
@@ -58,6 +60,12 @@ export function startLaw(): Unsubscribe[] {
     defence,
     roleOf,
     hearsComplaints,
+    adjourn: (caseId, at, why) => {
+      const file = caseOf(caseId);
+      if (!file || file.judgment || file.stage === 'closed') return undefined;
+      setHearing(caseId, at, clock.now(), why);
+      return caseOf(caseId)?.hearingAt;
+    },
     venueFor: (actorId, kind, demandCents) =>
       courtTitle(pickCourt({ actorId, kind, demandCents, cause: kind }).court)
   });
@@ -78,6 +86,7 @@ export function startLaw(): Unsubscribe[] {
   return [
     ...startCourse(),
     ...startHearings(),
+    ...startDuties(),
     ...startService(),
     ...startSettlements(),
     ...startInspections(),

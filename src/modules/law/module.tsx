@@ -66,6 +66,12 @@ const definition: ModuleDef = {
       component: pages(() => import('./ui/portals/govuk'))
     },
     {
+      hosts: ['parishcourt.gov.jm'],
+      title: 'Parish Courts of Jamaica',
+      about: 'Criminal and small civil matters of the Parish Courts: what is listed, and what was decided.',
+      component: pages(() => import('./ui/portals/jamaica'))
+    },
+    {
       hosts: ['supremecourt.gov.jm', 'www.supremecourt.gov.jm'],
       title: 'The Supreme Court of Jamaica',
       about:

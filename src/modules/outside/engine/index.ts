@@ -15,7 +15,7 @@ import { startHosts } from './journey/hosts';
 import { startOffices } from '@/world/offices';
 import { nearest, placesOf, searchPlaces } from './places';
 import { streetsBetween } from './routes';
-import { enterVisit, settleScene, wakeScene } from './scene';
+import { enterVisit, settleScene, startVisit, wakeScene } from './scene';
 import { currentPlace, homePlace, outside, sameTown } from './state';
 import { trafficAt } from './travel';
 import { onArrival, settleTrip, startTrips, travelTime } from './trips';
@@ -58,6 +58,7 @@ export function startOutside(): Unsubscribe[] {
       return here;
     },
     takeAlong,
+    begin: startVisit,
     around,
     travelTime,
     nearest,

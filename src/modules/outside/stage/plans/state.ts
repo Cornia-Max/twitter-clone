@@ -142,3 +142,57 @@ export const hearing: Draw = (r) => {
     describe: `A hearing room of about ${Math.round(w)} by ${Math.round(d)} metres: a long table with five seats for the committee, a small table with a microphone and water for the witness opposite, two flags, and benches for the public and the press.`
   };
 };
+
+/** Where somebody is locked up: benches along the walls, a table, a window one cannot look out of. */
+export const cell: Draw = (r) => {
+  const w = r.float(5.2, 6.4);
+  const d = r.float(5, 6);
+  const look = style(r, 'plain', ['concrete', 'terrazzo'], ['concrete', 'plaster', 'tile']);
+  look.wallTint = r.pick(['#d5d8d2', '#cfd3d4', '#dcd8cb', '#c9cfc6']);
+  look.metal = r.pick(['#6f757a', '#4e5458', '#8a8f92']);
+  look.lampWarmth = r.float(0.15, 0.3);
+  const p = new Planner(r, w, d, r.float(2.8, 3.1), look);
+  p.view = r.float(38, 48);
+  p.door('left', d / 2 - 1, { width: 1, head: 2.1, panes: [1, 1] });
+  p.open({
+    wall: 'back',
+    kind: 'window',
+    at: r.float(-0.6, 0.6),
+    width: r.float(1, 1.4),
+    sill: 2,
+    head: 2.55,
+    panes: [r.int(6, 8), 1]
+  });
+  const bench = p.must('pew', 0, -d / 2 + 0.42, 0, [Math.min(2.9, w - 1.6), 0.58, 0.95]);
+  for (const [i, dx] of [-0.85, 0, 0.85].entries())
+    p.spot(
+      `bunk-${i + 1}`,
+      `the bench under the window, ${['left end', 'middle', 'right end'][i]}`,
+      'seat',
+      dx,
+      bench.z + 0.03,
+      0,
+      { role: i === 1 ? 'the player' : 'inmate', seat: 0.45, from: [dx, bench.z + 0.65] }
+    );
+  const side = p.must('bench', w / 2 - 0.32, 0.5, -quarter, [1.6, 0.42, 0.45]);
+  p.spot('side', 'the bench along the wall', 'seat', side.x - 0.03, side.z, -quarter, {
+    role: 'inmate',
+    seat: 0.45,
+    from: [side.x - 0.7, side.z]
+  });
+  p.spot(
+    'hatch',
+    'at the door with the hatch, where the officer stands',
+    'stand',
+    -w / 2 + 0.8,
+    d / 2 - 2,
+    quarter,
+    {
+      role: 'officer'
+    }
+  );
+  return {
+    planner: p,
+    describe: `A room somebody is locked in, about ${Math.round(w)} by ${Math.round(d)} metres: bare walls, a bench under a high barred window, another along the wall, a heavy door with a hatch, one lamp that never quite goes out.`
+  };
+};

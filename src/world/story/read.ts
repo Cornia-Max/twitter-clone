@@ -236,14 +236,15 @@ ${files ? `<files_with_it>\n${files}\n</files_with_it>` : ''}`,
     schema: Schema,
     maxTokens: 1800
   });
-  if (answer.problem !== 'none')
-    return { kind: 'no', why: PROBLEMS[answer.problem as keyof typeof PROBLEMS] };
-  // Its no is a no, also without a reason from the list.
+  // Its no is a no. The word it takes from the list beside one is often not the reason, and would send the player looking for
+  // a mistake that is not there.
   if (answer.declined)
     return {
       kind: 'no',
       why: 'Claude does not want to take this down as it stands. Change it, or leave a part out.'
     };
+  if (answer.problem !== 'none')
+    return { kind: 'no', why: PROBLEMS[answer.problem as keyof typeof PROBLEMS] };
   if (answer.question?.text.trim() && answer.question.answers.length > 1 && !draft.asked)
     return {
       kind: 'question',

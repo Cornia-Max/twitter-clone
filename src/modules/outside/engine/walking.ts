@@ -1,3 +1,4 @@
+import { tryService } from '@/kernel/services';
 import { clock } from '@/kernel/clock';
 import { metresBetween } from './geo';
 import { currentPlace, homePlace, outside } from './state';
@@ -253,7 +254,11 @@ class Heap {
 }
 
 /** The player's feet moved. They are at a named place until they are clearly away from it. */
+/** Behind a locked door nobody takes a step outside. */
+const locked = (): boolean => !!tryService('justice')?.held();
+
 export function walkedTo(spot: Spot, heading: number): void {
+  if (locked()) return;
   const place = currentPlace();
   const home = homePlace();
   outside.set((s) => {
@@ -284,6 +289,7 @@ export function walkedTo(spot: Spot, heading: number): void {
 
 /** Through the front door, in or out. */
 export function goIndoors(indoors: boolean): void {
+  if (locked()) return;
   outside.set((s) => {
     s.indoors = indoors;
     if (indoors) {

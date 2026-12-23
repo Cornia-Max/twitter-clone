@@ -187,7 +187,7 @@ export class NextRequest extends Request {
   get cookies() { return jar(this.headers.get('cookie')); }
 }
 const jar = (header) => { const all = Object.fromEntries((header ?? '').split(/;\\s*/).filter(Boolean).map((p) => { const i = p.indexOf('='); return [p.slice(0, i), decodeURIComponent(p.slice(i + 1))]; })); return { get: (n) => (n in all ? { name: n, value: all[n] } : undefined), getAll: () => Object.entries(all).map(([name, value]) => ({ name, value })), has: (n) => n in all }; };
-const line = (name, value, o = {}) => name + '=' + encodeURIComponent(value) + '; Path=' + (o.path ?? '/') + (o.maxAge !== undefined ? '; Max-Age=' + o.maxAge : '') + (o.expires ? '; Expires=' + new Date(o.expires).toUTCString() : '') + (o.httpOnly ? '; HttpOnly' : '') + (o.secure ? '; Secure' : '') + (o.sameSite ? '; SameSite=' + o.sameSite : '');
+export const line = (name, value, o = {}) => name + '=' + encodeURIComponent(value) + '; Path=' + (o.path ?? '/') + (o.maxAge !== undefined ? '; Max-Age=' + o.maxAge : '') + (o.expires ? '; Expires=' + new Date(o.expires).toUTCString() : '') + (o.httpOnly ? '; HttpOnly' : '') + (o.secure ? '; Secure' : '') + (o.sameSite ? '; SameSite=' + o.sameSite : '');
 export class NextResponse extends Response {
   get cookies() { return { set: (n, v, o) => this.headers.append('set-cookie', typeof n === 'object' ? line(n.name, n.value, n) : line(n, v, o)), delete: (n) => this.headers.append('set-cookie', line(n, '', { maxAge: 0 })) }; }
   static json(data, init = {}) { const headers = new Headers(init.headers); if (!headers.has('content-type')) headers.set('content-type', 'application/json'); return new NextResponse(JSON.stringify(data), { ...init, headers }); }
@@ -196,10 +196,25 @@ export class NextResponse extends Response {
 }
 export const after = (task) => { void Promise.resolve(typeof task === 'function' ? task() : task).catch(console.error); };`,
   'next/headers': `
-import { NextRequest } from 'next/server';
+import { line, NextRequest } from 'next/server';
 const request = () => new NextRequest(globalThis.__mwRequest);
 export const headers = async () => request().headers;
-export const cookies = async () => request().cookies;`,
+// Read while the request runs. What is set here is sent along with the answer.
+export const cookies = async () => {
+  const from = globalThis.__mwRequest;
+  const read = new NextRequest(from).cookies;
+  const now = new Map(read.getAll().map((one) => [one.name, one]));
+  const put = (name, value, options) => { now.set(name, { name, value: String(value) }); from.__mwSet?.push(line(name, value, options)); };
+  return {
+    get: (name) => now.get(name),
+    getAll: (name) => [...now.values()].filter((one) => !name || one.name === name),
+    has: (name) => now.has(name),
+    get size() { return now.size; },
+    set(name, value, options) { typeof name === 'object' ? put(name.name, name.value, name) : put(name, value, options); return this; },
+    delete(name) { const key = typeof name === 'object' ? name.name : name; put(key, '', { maxAge: 0 }); now.delete(key); return this; },
+    toString: () => [...now.values()].map((one) => one.name + '=' + encodeURIComponent(one.value)).join('; ')
+  };
+};`,
   'server-only': 'export {};',
   'client-only': 'export {};'
 };

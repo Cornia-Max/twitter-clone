@@ -347,6 +347,20 @@ describe('a scene', () => {
     expect(currentScene()!.lines.at(-1)!.do).toContain('paid $4.50');
   });
 
+  it('takes the money when the player says that they pay', async () => {
+    await walkIn();
+    json.mockResolvedValueOnce(
+      turn({ used: [{ who: 'p1', ability: 'charge_player', amount: 3.5, text: 'banana bread' }] })
+    );
+    await speak('And a slice of banana bread');
+    json.mockResolvedValueOnce(
+      turn({ used: [{ who: 'p1', ability: 'take_payment', amount: null, text: null }] })
+    );
+    await speak('Here you go, I pay');
+    expect(currentScene()!.bill).toBeUndefined();
+    expect(money.get().txns[0]).toMatchObject({ amountCents: -350 });
+  });
+
   it('turns a stranger into somebody who can be reached', async () => {
     await walkIn();
     json.mockResolvedValueOnce(

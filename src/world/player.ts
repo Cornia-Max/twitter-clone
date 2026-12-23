@@ -25,6 +25,10 @@ export function withoutRole(text: string, name = playerName()): string {
   return SPORT.test(loud) ? loud : loud.replace(/[[(]?\bthe player\b[\])]?/gi, name);
 }
 
+/** The same where nobody can be meant but them: in their file, in a record of a court, in what happened around them. */
+export const byTheirName = (text: string): string =>
+  text.replace(/[[(]?\bthe player\b[\])]?/gi, playerName());
+
 /**
  * Fictional-use numbers only: +1 (area) 555-0100 through 555-0199 are reserved and can never ring a real phone. Without
  * a place it is one from where the player lives.

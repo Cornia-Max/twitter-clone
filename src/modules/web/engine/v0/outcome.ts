@@ -83,10 +83,31 @@ async function tryAccounts(
   return items;
 }
 
-function firstPrice(plans: string | undefined): string | undefined {
+/** A buyer needs no account in a shop. */
+async function tryShop(host: string, price: string): Promise<Checked> {
+  const answer = await send(`https://${host}/api/shop/checkout`, { price });
+  const { url, error } = parse(answer);
+  const ok = typeof url === 'string';
+  return {
+    what: 'payments',
+    name: 'Orders',
+    ok,
+    text: ok
+      ? 'The Stripe checkout opens'
+      : typeof error === 'string'
+        ? error
+        : `answered ${answer?.status ?? 'nothing'}`
+  };
+}
+
+function firstPrice(plans: string | undefined, ships: boolean): string | undefined {
   try {
-    const read = JSON.parse(plans ?? '') as { plans?: { prices?: { key: string }[] }[] };
-    return read.plans?.flatMap(({ prices }) => prices ?? [])[0]?.key;
+    const read = JSON.parse(plans ?? '') as {
+      plans?: { ships?: boolean; prices?: { key: string; interval?: string }[] }[];
+    };
+    return read.plans
+      ?.flatMap((plan) => (plan.prices ?? []).map((price) => ({ ...price, goods: !!plan.ships })))
+      .find(({ goods, interval }) => (ships ? goods || interval === 'once' : !goods))?.key;
   } catch {
     return undefined;
   }
@@ -136,12 +157,15 @@ export async function testSite(
   }
   const site = await siteOfChat(chatId);
   const functions = deployment.output?.functions ?? [];
+  const plans = site?.file('/lib/plans.json');
+  const goods = functions.includes('/api/shop/[action]') ? firstPrice(plans, true) : undefined;
+  if (goods) items.push(await tryShop(at, goods));
   if (site && functions.includes('/api/auth/[action]'))
     items.push(
       ...(await tryAccounts(
         project,
         at,
-        functions.includes('/api/billing/[action]') ? firstPrice(site.file('/lib/plans.json')) : undefined
+        functions.includes('/api/billing/[action]') ? firstPrice(plans, false) : undefined
       ))
     );
   const { attached } = wiringOf(project.id);

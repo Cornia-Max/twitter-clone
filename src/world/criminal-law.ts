@@ -15,11 +15,25 @@ export interface CriminalLaw {
   /** What the rules say about being held, in one sentence. */
   hold: string;
   /** Who brings the charge in court. */
-  prosecution: { party: string; office: string; title: string; domain?: string };
+  prosecution: {
+    party: string;
+    office: string;
+    title: string;
+    /** Where the language has another word for a woman. */
+    titleHer?: string;
+    domain?: string;
+  };
   /** The free lawyer: who sends them and what one gets. */
   aid: { name: string; title: string; how: string };
   /** The court for ordinary offences. */
-  court: { name: string; division: string; judge: string; address: string };
+  court: {
+    name: string;
+    division: string;
+    judge: string;
+    address: string;
+    judgeHer?: string;
+    addressHer?: string;
+  };
   /** What the paper with the accusation is called. */
   charge: string;
   /** How somebody gets out until the hearing. */
@@ -28,7 +42,8 @@ export interface CriminalLaw {
   jury: string;
   /** What a court there can do for an ordinary offence. */
   sentences: string;
-  appeal: { court: string; days: number };
+  /** `within` where the law counts otherwise than in days. */
+  appeal: { court: string; days: number; within?: string };
   siren: SirenSound;
   /** The lights on the roof, left and right. */
   lights: [string, string];
@@ -135,14 +150,14 @@ const LAWS: Record<string, CriminalLaw> = {
       name: "Magistrates' Court",
       division: 'Criminal list',
       judge: 'District Judge',
-      address: 'Your Honour'
+      address: 'Judge'
     },
     charge: 'Charge',
     bail: 'Police bail costs no money: released to come to court, sometimes with conditions.',
     jury: 'None in the Magistrates’ Court; serious matters go to the Crown Court with twelve jurors.',
     sentences:
       'No case to answer; not guilty; absolute or conditional discharge; a fine by income with a surcharge and costs; a community order with unpaid work; a suspended sentence; up to six months of custody.',
-    appeal: { court: 'Crown Court', days: 21 },
+    appeal: { court: 'Crown Court', days: 21, within: '15 working days' },
     siren: 'wail',
     lights: [BLUE, BLUE]
   },
@@ -232,13 +247,25 @@ const LAWS: Record<string, CriminalLaw> = {
       'You are provisionally arrested. You are free to say something about the accusation or to say nothing. You may speak to a defence lawyer of your choice at any time, before you are questioned too.',
     holdHours: 40,
     hold: 'By the end of the day after the arrest a judge has to decide or the person goes free.',
-    prosecution: { party: 'Staatsanwaltschaft', office: 'Staatsanwaltschaft', title: 'Staatsanwältin' },
+    prosecution: {
+      party: 'Staatsanwaltschaft',
+      office: 'Staatsanwaltschaft',
+      title: 'Staatsanwalt',
+      titleHer: 'Staatsanwältin'
+    },
     aid: {
       name: 'Anwaltlicher Notdienst',
       title: 'Pflichtverteidiger',
       how: 'The emergency line of the bar finds a defence lawyer; a court-appointed one only when the law requires it.'
     },
-    court: { name: 'Amtsgericht', division: 'Strafrichter', judge: 'Judge', address: 'Your Honour' },
+    court: {
+      name: 'Amtsgericht',
+      division: 'Strafrichter',
+      judge: 'Richter',
+      judgeHer: 'Richterin',
+      address: 'Herr Vorsitzender',
+      addressHer: 'Frau Vorsitzende'
+    },
     charge: 'Anklageschrift',
     bail: 'Whoever has a home is released after the interview without money. Remand needs a reason such as danger of flight.',
     jury: 'No jury: one judge, with two lay judges when more than two years of prison are expected.',
@@ -265,15 +292,30 @@ export function criminalLaw(country: string = getPlayer()?.home.countryCode ?? '
   };
 }
 
+type Presents = string | undefined;
+
+/** What the judge is called and how one speaks to them, by who sits there. */
+export const benchOf = ({ court }: CriminalLaw, presents: Presents): { judge: string; address: string } =>
+  presents === 'feminine'
+    ? { judge: court.judgeHer ?? court.judge, address: court.addressHer ?? court.address }
+    : { judge: court.judge, address: court.address };
+
+export const prosecutorTitle = ({ prosecution }: CriminalLaw, presents: Presents): string =>
+  (presents === 'feminine' && prosecution.titleHer) || prosecution.title;
+
+/** 'within 14 days' */
+export const timeToAppeal = ({ appeal }: CriminalLaw): string => appeal.within ?? `${appeal.days} days`;
+
 /** For whoever plays an officer, a prosecutor or a judge there. */
-export const lawText = (country?: string): string => {
+export const lawText = (country?: string, judge?: Presents, prosecutor?: Presents): string => {
   const law = criminalLaw(country);
+  const bench = benchOf(law, judge);
   return [
     law.hold,
-    `Prosecution: ${law.prosecution.office}, in court the ${law.prosecution.title}.`,
+    `Prosecution: ${law.prosecution.office}, in court the ${prosecutorTitle(law, prosecutor)}.`,
     `Free lawyer: ${law.aid.how}`,
     `Bail: ${law.bail}`,
-    `Court: ${law.court.name}, one speaks to the ${law.court.judge} as "${law.court.address}". Jury: ${law.jury}`,
+    `Court: ${law.court.name}, one speaks to the ${bench.judge} as "${bench.address}". Jury: ${law.jury}`,
     `Possible endings: ${law.sentences}`
   ].join('\n');
 };

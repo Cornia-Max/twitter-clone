@@ -614,6 +614,10 @@ export function startCalendar(): Unsubscribe[] {
     remove: (id) => {
       const [eventId, day] = id.split('@');
       removeEvent(eventId, day, day ? 'this' : 'all');
+    },
+    holiday: (country, at, zone) => {
+      const day = dayAt(at, zone);
+      return holidaysBetween(country, day, day).find((holiday) => holiday.public)?.name;
     }
   });
   return [

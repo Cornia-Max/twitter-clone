@@ -1,6 +1,7 @@
 import { createSlice } from '@/kernel/slice';
 import { belongsToPlayer } from '@/world/lookup';
 import type { Id, Ms } from '@/contracts/common';
+import type { Before } from '../point';
 import type { Kit, Look, SiteInfo } from './kit';
 
 export type StepKind =
@@ -22,9 +23,11 @@ export type StepKind =
 export type Undo = { projectId: Id } & (
   | { do: 'promote'; deploymentId: Id }
   | { do: 'domain'; names: string[] }
+  | { do: 'names'; before: Before }
   | { do: 'env'; name: string; value?: string }
   | { do: 'project'; patch: { framework?: string; root?: string } }
   | { do: 'service'; service: string }
+  | { do: 'connect'; service: string }
 );
 
 export interface Step {
@@ -62,7 +65,16 @@ export interface Outcome {
 }
 
 export type Trouble =
-  'no_key' | 'budget' | 'network' | 'refused' | 'reload' | 'stopped' | 'broken' | 'credits' | 'other';
+  | 'no_key'
+  | 'budget'
+  | 'network'
+  | 'refused'
+  | 'reload'
+  | 'stopped'
+  | 'broken'
+  | 'credits'
+  | 'idle'
+  | 'other';
 
 export interface Message {
   id: Id;
@@ -126,6 +138,8 @@ export interface Chat {
   applied?: boolean;
   /** The conversation went on in the one of a project. */
   movedTo?: Id;
+  /** They began a new one instead: it is not what opens by itself any more. */
+  aside?: boolean;
 }
 
 export const v0 = createSlice('v0', () => ({

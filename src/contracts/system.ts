@@ -64,6 +64,8 @@ export interface CalendarService {
   events(range?: { from: Ms; to: Ms }): CalendarEvent[];
   add(event: Omit<CalendarEvent, 'id'>): CalendarEvent;
   remove(id: Id): void;
+  /** The public holiday that is kept on that day in a country ('JM', 'US', ...), by its name: offices are closed then. */
+  holiday(country: string, at: Ms, timeZone: string): string | undefined;
 }
 
 /** Something physical arrived at the player's door (or loading dock). */

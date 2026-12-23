@@ -67,7 +67,13 @@ class Interpreter {
   ) {
     const { host } = p;
     try {
-      this.session = openPython({ machineId: host.machineId, volume: host.volume, cwd: p.cwd, venv });
+      this.session = openPython({
+        machineId: host.machineId,
+        volume: host.volume,
+        cwd: p.cwd,
+        venv,
+        terminal: true
+      });
     } catch (error) {
       throw new Fatal(`Python cannot start here: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -309,6 +315,17 @@ export const python: Program = async (p) => {
   }
 };
 
+/** A pasted block of several statements is no single one, but complete all the same. */
+const COMPLETE = `def _complete(source):
+    import codeop
+    for how in ('single', 'exec') if '\\n' in source.strip() else ('single',):
+        try:
+            return 'more' if codeop.compile_command(source, '<stdin>', how) is None else 'done'
+        except (SyntaxError, OverflowError, ValueError):
+            pass
+    return 'done'
+`;
+
 /** Read, evaluate, print. Whether a statement is finished is CPython's own decision (codeop). */
 async function prompt(
   p: Proc,
@@ -373,9 +390,9 @@ async function prompt(
     if (!lines.length && !line.trim()) continue;
     lines.push(line);
     const source = lines.join('\n');
-    if (lines.length > 1 || /[:\\([{]\s*(#.*)?$|"""|'''|^\s*@/.test(line)) {
+    if (source.includes('\n') || /[:\\([{]\s*(#.*)?$|"""|'''|^\s*@/.test(line)) {
       const state = await interpreter.ask(
-        `import codeop as _c\ntry:\n    print('more' if _c.compile_command(${JSON.stringify(source)}, '<stdin>', 'single') is None else 'done')\nexcept (SyntaxError, OverflowError, ValueError):\n    print('done')\nfinally:\n    del _c\n`
+        `${COMPLETE}\nprint(_complete(${JSON.stringify(source)}))\ndel _complete\n`
       );
       if (state === 'more') continue;
     }

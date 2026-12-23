@@ -36,6 +36,21 @@ export const keepToken = (next: string, before: string): string => {
     : withToken(next, token);
 };
 
+/**
+ * The script after somebody changed it in the box. The clipboard of a phone's keyboard does not say that it pasted, so what
+ * tells a pasted script from an edited line is how much came at once. `cleared` is the token of a box emptied just before.
+ */
+export function edited(next: string, before: string, cleared = ''): string {
+  if (!before) return cleared && next.length > 1 ? keepToken(next, withToken('', cleared)) : next;
+  let start = 0;
+  while (start < Math.min(next.length, before.length) && next[start] === before[start]) start++;
+  let end = 0;
+  while (end < Math.min(next.length, before.length) - start && next.at(-1 - end) === before.at(-1 - end))
+    end++;
+  // Who takes the line of the token out, or types in it, means it.
+  return next.length - end - start >= 8 ? keepToken(next, before) : next;
+}
+
 /** Tokens in a text that is shown later, the way the Hub itself lists them. */
 export const hideTokens = (text: string): string =>
   text.replace(/hf_[A-Za-z0-9]{12,}/g, (token) => `hf_...${token.slice(-4)}`);

@@ -92,6 +92,10 @@ const Whole = After.extend({
   lines: z.array(z.object({ by: z.enum(['them', 'bot']), text: z.string() }))
 });
 
+/** What the player has allowed themselves, sum included, is their decision and fills no limit of the day. */
+const byTheirWord = ({ orders }: PhoneTalk, promised = 0): boolean =>
+  promised > 0 && promised <= Math.max(0, ...(orders ?? []).map((one) => mostMoney(inDigits(one)) * 100));
+
 export const callMatterId = (id: Id): Id => `call:${id}`;
 /** Where the talk can be read. */
 export const talkPath = ({ number, id }: Pick<PhoneTalk, 'number' | 'id'>): string =>
@@ -128,7 +132,7 @@ export function noteCall(
     doneAt: Math.min(clock.now(), talk.at + talk.seconds * 1000 || clock.now()),
     ...(note && { note }),
     ...(d.promised && { promised: d.promised }),
-    ...(talk.tookOver && { approved: true }),
+    ...((talk.tookOver || byTheirWord(talk, d.promised)) && { approved: true }),
     ...place
   };
   if (from) {
@@ -276,17 +280,27 @@ export async function settleCall(
       const written = (d: z.infer<typeof After>): boolean =>
         d.acts.some(({ act }) => ['mail_them', 'answer', 'invoice'].includes(act.trim()));
       const lines = talk.lines.flatMap(({ by, text }) => (by === 'bot' || by === 'me' ? [text] : []));
-      const promise = lines.findLast((text) => promisesMail(text));
-      if (
+      const promise =
+        !written(said) && own.acts.some(({ id: act }) => act === 'mail_them')
+          ? lines.findLast((text) => promisesMail(text))
+          : undefined;
+      // They were told that they hear from the person: without a question nobody would ever tell the person.
+      const nobodyAsks =
+        !!talk.pending?.length &&
+        !said.ask &&
+        !(line.records || talk.message || talk.tookOver || pilot.accept || orders.length) &&
+        said.kind !== 'police_or_court';
+      const missing = [
         promise &&
-        said.kind !== 'trick' &&
-        own.acts.some(({ id: act }) => act === 'mail_them') &&
-        !written(said)
-      )
+          `You said on the phone: ${quoted(promise)} No act you chose writes to them. Choose "mail_them" with the whole mail, too.`,
+        nobodyAsks &&
+          `You told them that ${playerName()} decides and that they will hear back, but "ask" is null, so ${playerName()} would never know. Put the question into "ask", with what a yes and a no would tell them, and confirm nothing in writing before it is answered.`
+      ].filter(Boolean);
+      if (missing.length && said.kind !== 'trick')
         said = await brain.json({
           ...request,
           schema: After,
-          prompt: `${request.prompt}\n<not_like_this>\nYou said on the phone: ${quoted(promise)} No act you chose writes to them. Choose "mail_them" with the whole mail, too.\n</not_like_this>`
+          prompt: `${request.prompt}\n<not_like_this>\n${missing.join('\n')}\n</not_like_this>`
         });
     }
   } catch (error) {
@@ -323,8 +337,11 @@ export async function settleCall(
     matter: { ...own, theirs: '' },
     act: { id: 'said', area: 'mail' as const, says: true },
     input: {},
-    // Saying that a payment was one's own binds to nothing new.
-    costsUsd: line.records || !agreed ? 0 : Math.max(0, said.costs_usd),
+    // Saying that a payment was one's own binds to nothing new, and neither does the same yes said again.
+    costsUsd:
+      line.records || !agreed || (!orders.length && said.costs_usd * 100 <= agreedWith(talk.actorId))
+        ? 0
+        : Math.max(0, said.costs_usd),
     comesIn: said.comes_in
   };
   changeTalk(id, { state: 'done', who, title, wanted, result, ...(open.length && { open }) });

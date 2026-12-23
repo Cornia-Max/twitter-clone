@@ -112,6 +112,8 @@ export interface RuntimeService {
     cwd: string;
     /** Directory of the virtual environment whose python this is. */
     venv?: string;
+    /** `python3` in a terminal, which may wait for its first line for long and is no notebook even so. */
+    terminal?: boolean;
   }): PythonSession;
 }
 

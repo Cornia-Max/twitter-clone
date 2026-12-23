@@ -3,6 +3,7 @@ import { currentCompany } from '../company';
 import { hurried } from '../pace';
 import { playerName } from '../player';
 import { fileOf, isApproved, isDecided } from './files';
+import { machinesOf } from './machines';
 import type { CustomerFile, Requirement } from '@/contracts/account-desk';
 import type { Actor } from '@/contracts/actors';
 import type { Decision, Matter } from './work';
@@ -68,9 +69,21 @@ export function standing(
   };
 }
 
+/** The order form of the seller, asked of a customer who was never sent one. */
+const OWN_FORM =
+  /\b(signed?|signature|countersigned|completed?|executed)\b.{0,40}\b(order form|service order|contract|agreement|terms|msa|quote|application)\b|\b(order form|service order|contract|agreement|msa)\b.{0,30}\b(signed|signature|countersigned)\b/i;
+export const ownForm = ({ text, kind }: { text: string; kind: string }): boolean =>
+  kind === 'paper' && OWN_FORM.test(text) && !/\b(lease|supplier|existing|current|other|your)\b/i.test(text);
+
 /** "The due date moves to the 29th", "you have until Friday to pay". */
 const MORE_TIME =
   /\b(due|payment|invoice|deadline|pay)\b[^.]{0,60}\b(mov(es?|ed|ing)|extend(s|ed)?|push(es|ed)?|extension|more time)\b|\b(extend(s|ed)?|extension|more time|moves?d?)\b[^.]{0,60}\b(due|payment|invoice|deadline|pay)\b|\buntil [^.]{2,24} to pay\b/i;
+
+const MACHINES = /\b(gpus?|[abh][12]00s?|nodes?|clusters?)\b/i;
+
+/** "Still being priced", "the total will show when it is ready": said without a day, it never comes. */
+const UNFINISHED =
+  /\b(?:still|currently|now) (?:being )?(?:pric|work|calculat|prepar|check)(?:ed|ing)\b|\bnot (?:yet )?(?:finished|ready|priced)\b|\bno (?:total|price|quote) (?:is out |is there )?yet\b|\b(?:when|once|as soon as) (?:it|they|that|the \w+)(?: is| are|'s) (?:ready|priced|finished|done)\b/i;
 
 /** Everything in a decision that cannot stand, in words for one second look. */
 export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote: boolean): string[] {
@@ -113,6 +126,8 @@ export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote
     wrote &&
       unsaid.length > 0 &&
       `checks says nothing about ${unsaid.map(({ one, n }) => `${n}. ${one.text}`).join('; ')}. Read all their messages again: whatever they have said about it is accepted.`,
+    decision.ask.some(ownForm) &&
+      `"${decision.ask.find(ownForm)!.text}" is a paper of your own side: they do not have it and it was not sent, so it is nothing to ask for. Leave it out of ask. Your side sends it through DocuSign once what it needs is known, and tell says so.`,
     possible.some(({ id }) => id === 'move_due_date') &&
       !decision.changes.some(({ abilityId }) => abilityId === 'move_due_date') &&
       MORE_TIME.test(
@@ -124,6 +139,22 @@ export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote
         ].join('. ')
       ) &&
       'More time to pay is only real with move_due_date under changes. Without it everything goes on as on the old day, so either it is there or nobody is told so.',
+    possible.some(({ id }) => id === 'hand_over_machines') &&
+      (decision.status === 'approved' || (isApproved(known) && decision.bookings.length > 0)) &&
+      MACHINES.test(
+        [file?.subject, decision.subject, ...decision.bookings.map(({ what }) => what)].join(' ')
+      ) &&
+      !decision.invoices.length &&
+      !machinesOf(known).length &&
+      !decision.changes.some(({ abilityId }) => abilityId === 'hand_over_machines') &&
+      'Machines are only there on the first day when they were set up: hand_over_machines under changes, with the card, the days and the number, and no line in bookings for them. If they have to pay something first, the invoice for it goes out now.',
+    !decision.promises.length &&
+      !decision.invoices.length &&
+      all.every(({ state }) => state !== 'missing') &&
+      (decision.status === 'unchanged' ? known?.status : decision.status) !== 'review' &&
+      !known?.promises.some(({ status }) => status === 'open') &&
+      UNFINISHED.test([decision.tell, decision.reason, decision.notice, decision.letter?.text].join('. ')) &&
+      'You say that something of yours is still being worked on, and nothing here will ever finish it. Work it out now from what your organisation really charges and name the figures, or say plainly that it will not come and where they get it themselves.',
     needsYes &&
       !isApproved(known) &&
       decision.status !== 'approved' &&
@@ -170,15 +201,31 @@ export function heard(decision: Decision, file: CustomerFile | undefined, said: 
   return {
     ...decision,
     checks: decision.checks.map((one) => {
+      const point = list[Math.round(one.n) - 1];
+      if (one.state !== 'missing' || point?.kind !== 'answer') return one;
       const words = same(one.words ?? '');
-      return one.state === 'missing' &&
-        list[Math.round(one.n) - 1]?.kind === 'answer' &&
-        words.length > 1 &&
-        spoken.includes(words)
-        ? { ...one, state: 'accepted', why: one.words!.trim() }
-        : one;
+      const why =
+        words.length > 1 && spoken.includes(words) ? one.words!.trim() : plainlyThere(point.text, said);
+      return why ? { ...one, state: 'accepted', why } : one;
     })
   };
+}
+
+const STREET =
+  /\b\d{1,5}\s+(?:[\p{L}\d.'-]+\s+){0,4}(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|broadway|plaza|square|court|ct)\b[^\n?!]{0,60}/iu;
+
+/** Where they are and what their business is called is seen without reading between the lines. */
+function plainlyThere(asked: string, said: string): string | undefined {
+  const company = currentCompany();
+  const name = company?.status === 'active' ? company.legalName || company.name : undefined;
+  const wantsName =
+    /\b(business|company|legal|entity|organi[sz]ation)('s)? name\b|\bname of (the|your) (business|company)\b/i;
+  if (/\b(e-?mail|web|ip|wallet)\b/i.test(asked)) return undefined;
+  if (/\baddress\b/i.test(asked)) {
+    const street = STREET.exec(said)?.[0].trim();
+    return street && [wantsName.test(asked) && name, street].filter(Boolean).join(', ');
+  }
+  return wantsName.test(asked) && !/\b(sign|title|and)\b/i.test(asked) ? name : undefined;
 }
 
 const same = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -191,6 +238,7 @@ export function within(decision: Decision, file: CustomerFile | undefined): Deci
     .filter(
       ({ text }, i) =>
         text.trim() &&
+        !ownForm(asked[i]) &&
         !known.some((one) => same(one.text) === same(text)) &&
         asked.findIndex((one) => same(one.text) === same(text)) === i
     )

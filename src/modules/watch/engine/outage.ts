@@ -47,6 +47,24 @@ Never give numbers of users, requests, reports or traffic: nobody outside knows 
 const clockTime = (at: Ms): string =>
   inHomeTime(at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+/**
+ * What does not work at the player's companies, and what works again. The words of a failure stay in posts, news and
+ * memories: without its end next to them people go on talking for days as if it were still going on.
+ */
+export const outageLines = (now: Ms): string[] =>
+  watch
+    .get()
+    .outages.filter(
+      ({ by, from, endedAt }) => from <= now && (!endedAt || now - endedAt < 10 * DAY) && isOurs(by)
+    )
+    .toSorted((a, b) => b.from - a.from)
+    .slice(0, 2)
+    .map(({ name, what, from, endedAt }) =>
+      endedAt && endedAt <= now
+        ? `${name} failed on ${clockTime(from)} for ${duration(Math.max(MINUTE, endedAt - from))} (${oneLine(what)}). That is over: since ${clockTime(endedAt)}, ${duration(Math.max(MINUTE, now - endedAt))} ago, everything works. Whoever mentions it now speaks of the past.`
+        : `${name} does not work right now, for ${duration(Math.max(MINUTE, now - from))} already: ${oneLine(what)}.`
+    );
+
 /** At most so many outages of others a day that people are played for. */
 const OTHERS = 5;
 

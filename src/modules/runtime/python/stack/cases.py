@@ -195,7 +195,8 @@ def an_own_network_becomes_loadable_from_its_script():
             assert 'WIDTH' in str(problem) and 'constants' in str(problem), problem
         else:
             raise AssertionError('took a line that reads the arguments of the training')
-        made = maker.make({'plan': plan | {'constants': 'WIDTH = 2'}, 'config': {}})
+        made = maker.make({'plan': plan | {'constants': 'WIDTH = 2', 'build': 'from train import (\n    Price as Net,\n)\nreturn Net()'}, 'config': {}})
+        assert 'from train' not in made['files'][0]['text'], 'the file is loaded where there is no train.py'
         # (4-2)/2 * 3 + (6-4)/2 * 5 + 1
         assert json.loads(made['text']) == {'price': 9.0} and made['tensors'] == 2, made
         assert [file['path'] for file in made['files']] == ['handler.py'], made['files']
@@ -205,6 +206,32 @@ def an_own_network_becomes_loadable_from_its_script():
         assert 'class Scale' in made['files'][0]['text'] and 'trains' not in made['files'][0]['text']
     finally:
         os.chdir(folder)
+
+
+@check
+def gpus_that_share_a_batch_each_give_a_loss():
+    import warnings
+    nn = torch.nn
+    torch.manual_seed(0)
+    network, batch, labels = nn.Linear(4, 3), torch.randn(6, 4), torch.tensor([0, 1, 2, 0, 1, 2])
+
+    class Model(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.inner = network
+
+        def forward(self, x, y=None):
+            out = self.inner(x)
+            return {'logits': out, 'loss': nn.functional.cross_entropy(out, y, reduction='sum') / 6, 'cache': None}
+    whole = Model()(batch, labels)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        shared = nn.DataParallel(Model(), device_ids=[0, 1])(batch, y=labels)
+    # The Trainer takes the mean over the GPUs and multiplies by their number: with one loss for all it would show twice too much.
+    assert shared['loss'].shape == (2,) and shared['cache'] is None
+    assert abs(shared['loss'].mean().item() * 2 - whole['loss'].item()) < 1e-6
+    assert (shared['logits'] - whole['logits']).abs().max().item() < 1e-6
+    assert nn.DataParallel(Model(), device_ids=[0])(batch, labels)['loss'].dim() == 0
 
 
 results = {}

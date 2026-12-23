@@ -10,7 +10,7 @@ import { journal } from '@/world/journal';
 import { crowd } from '@/world/personas';
 import { player } from '@/world/player';
 import { startActs } from './act';
-import { lookAround, startOutages } from './outage';
+import { lookAround, outageLines, startOutages } from './outage';
 import { publish, startReading } from './read';
 import { answerInPublic } from './respond';
 import { startWaves } from './wave';
@@ -239,6 +239,8 @@ it('something famous that is down is asked about at once, and again when it is o
   await pass(20 * MINUTE);
   const [outage] = watch.get().outages;
   expect(outage.reports).toHaveLength(1);
+  // Nobody has to be told how a company of others is doing.
+  expect(outageLines(clock.now())).toEqual([]);
   expect(asked('watch.down')[0]).toContain('All Systems Operational');
   await pass(2 * HOUR);
   outages[0] = { ...outages[0], endedAt: clock.now() };
@@ -247,6 +249,19 @@ it('something famous that is down is asked about at once, and again when it is o
   expect(watch.get().outages[0].closed).toBe(true);
   expect(asked('watch.down').length).toBeLessThanOrEqual(3);
   expect(asked('watch.down').at(-1)).toContain('It is over');
+});
+
+it('says of a failure at the own company that it is over, once it is', () => {
+  const by = 'player';
+  const from = clock.now() - 3 * DAY;
+  const one = { id: 'own', by, name: 'Trackbeam', domain: 'trackbeam.app', what: 'nobody can log in', from };
+  watch.set((s) => void (s.outages = [{ ...one, said: [], reports: [], rounds: 1 }]));
+  expect(outageLines(clock.now())[0]).toMatch(
+    /^Trackbeam does not work right now, for 3d.* nobody can log in\.$/
+  );
+  watch.set((s) => void (s.outages[0].endedAt = from + 2 * HOUR));
+  expect(outageLines(clock.now())[0]).toMatch(/failed on Dec 12.* for 2h.*That is over.*everything works/);
+  expect(outageLines(clock.now() + 11 * DAY)).toEqual([]);
 });
 
 it('a day that passes is asked about once, with everything promised for it', async () => {

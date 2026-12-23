@@ -1,0 +1,74 @@
+import { readPlans, PLANS_FILE } from '@/world/connect/plans';
+import { parts } from './kit';
+import { sentences } from './writing';
+import type { Kit } from './kit';
+
+/* What the pages say against what the site can do. Visitors hold a site to what it promises, and so do the people of
+   this world. */
+
+interface Code {
+  kits: readonly Kit[];
+  /** Server code that is not part of the ready parts. */
+  server: string;
+  plans: string;
+}
+
+const RULES: { says: RegExp; can: (code: Code) => boolean; but: string }[] = [
+  {
+    says: /\bpaus(?:e|ing)\b[^.]{0,60}\b(?:account|subscription|plan|membership|any ?time|deliver\w+|shipment)|\b(?:subscription|plan|membership|deliver\w+)\b[^.]{0,40}\bpause\b/i,
+    can: ({ kits, server }) => !kits.includes('billing') || /pause/i.test(server),
+    but: 'the account page can change, cancel and keep a plan, but not pause it'
+  },
+  {
+    says: /\b(?:create|get|generate|copy|find|manage|rotate)\b[^.]{0,30}\bapi keys?\b|\bapi keys?\b[^.]{0,40}\b(?:account|dashboard|sign(?:ing)? up)\b/i,
+    can: ({ server }) => /insert into \w*keys?\b/i.test(server),
+    but: 'nothing here makes an API key'
+  },
+  {
+    says: /\btrial\b/i,
+    can: ({ kits, plans, server }) =>
+      !kits.includes('billing') || /"trialDays"\s*:\s*[1-9]/.test(plans) || /trial/i.test(server),
+    but: 'no price in lib/plans.json has "trialDays"'
+  },
+  {
+    says: /\b(?:yearly|annual(?:ly)?)\b[^.]{0,40}\b(?:plan|billing|save|price|pay)|\b(?:save|pay|billed)\b[^.]{0,40}\b(?:yearly|annually|per year)\b/i,
+    can: ({ kits, plans }) =>
+      !kits.includes('billing') || readPlans(plans).some((p) => p.prices.some((x) => x.interval === 'year')),
+    but: 'there is no price for a year in lib/plans.json'
+  },
+  {
+    says: /(?:J\$|€|£|CA\$|A\$|\b(?:euros?|pounds|jamaican dollars)\b)[^.]{0,60}\b(?:account|checkout|pay|charged|billed)\b/i,
+    can: ({ kits }) => !kits.includes('billing') && !kits.includes('shop'),
+    but: 'the checkout only charges US dollars'
+  },
+  {
+    says: /\b(?:sign|log|continue)\b[- ]?(?:in |up )?with (?:google|github|apple|facebook)\b/i,
+    can: ({ server }) => /oauth/i.test(server),
+    but: 'the sign-in works with email and password only'
+  }
+];
+
+/** Sentences on the pages that nothing on the site keeps, with what is missing. */
+export function emptyPromises(files: Map<string, string>, kits: readonly Kit[]): string[] {
+  const ready = parts(kits, '');
+  const own = [...files].filter(
+    ([path, text]) => ready[path] !== text && !(path in ready && path.startsWith('/lib/'))
+  );
+  const code: Code = {
+    kits,
+    server: own
+      .filter(([path]) => /\/api\//.test(path) || path.startsWith('/lib/'))
+      .map(([, text]) => text)
+      .join('\n'),
+    plans: files.get(PLANS_FILE) ?? ''
+  };
+  const found: string[] = [];
+  for (const [path, text] of own) {
+    if (!/\.(tsx|jsx|html?|mdx?)$/.test(path) && path !== PLANS_FILE) continue;
+    for (const sentence of sentences(text))
+      for (const { says, can, but } of RULES)
+        if (says.test(sentence) && !can(code))
+          found.push(`${path.slice(1)} says "${sentence.slice(0, 160)}", but ${but}.`);
+  }
+  return found.slice(0, 6);
+}

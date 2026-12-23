@@ -86,7 +86,7 @@ export function wantedGifs(entries: (Partial<Wanted> | undefined)[]): (Wanted | 
   });
 }
 
-/** Nobody waits longer for a picture before posting. */
+/** Nobody sits longer over a picture before posting, however fast the days pass in the meantime. */
 const PATIENCE = 4 * MINUTE;
 /** More than this at once would eat the day's budget. */
 const EASELS = 3;
@@ -97,16 +97,16 @@ const move = (post: StoredPost, by: Ms): void => {
 };
 
 /**
- * The post goes out together with its picture, as soon as that is ready, or without one when it takes too long.
+ * The post goes out together with its picture as soon as that is ready, or without one when it takes too long. Until then
+ * nobody sees it (`making`).
  * Accounts that exist draw in the look of their own real pictures (`src/world/pictures`).
  */
 export function illustrate(postId: Id, brief: string | undefined): void {
   const post = storedPost(postId);
   if (!brief?.trim() || !post || post.media.length || !brainAvailable('ambient')) return;
   if (pendingTasks('x.art').length + drawing.size >= EASELS) return;
-  if (post.createdAt < clock.now() + PATIENCE)
-    patchPost(postId, (draft) => move(draft, clock.now() + PATIENCE - draft.createdAt));
-  schedule('x.art', { postId, brief: brief.slice(0, 900) }, { in: SECOND, key: `x.art:${postId}` });
+  patchPost(postId, (draft) => void (draft.making = true));
+  schedule('x.art', { postId, brief }, { in: SECOND, key: `x.art:${postId}` });
 }
 
 /** "picture: …" at the end of what somebody writes is what they want to show with it. */
@@ -123,25 +123,7 @@ export function splitPicture(text: string): { text: string; picture?: string } {
   };
 }
 
-async function make(postId: Id, brief: string): Promise<void> {
-  const post = storedPost(postId);
-  // Whoever has read it without a picture would wonder.
-  if (!post || post.media.length || clock.now() - post.createdAt > 5 * MINUTE) return;
-  drawing.add(postId);
-  const art = await draw({
-    brief: post.text ? `${brief}\nThe picture goes with this post on X: "${post.text.slice(0, 400)}"` : brief,
-    by: actorOfAccount(accountById(post.authorId)),
-    task: 'x.art',
-    lane: 'ambient'
-  }).finally(() => drawing.delete(postId));
-  patchPost(postId, (draft) => {
-    const out = clock.now() - draft.createdAt;
-    if (art && out < 2 * MINUTE) draft.media = [art];
-    if (out < 0) move(draft, out);
-  });
-}
-
-/* ------------------------------------------------ what hangs on a comment ------------------------------------------ */
+/* ------------------------------------------- what hangs on a post or a comment ------------------------------------ */
 
 /** The comment appears together with what it shows: until then nobody sees it (`making`). */
 export const makePiece = (postId: Id, piece: Piece): void =>
@@ -156,9 +138,17 @@ const playersWords = (post: StoredPost): string =>
     .flatMap((one) => (one && isMine(one.authorId) ? one.text : []))
     .join('\n');
 
+/** What is not there in time is left out. */
+async function inTime<T>(work: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(resolve, PATIENCE, null)));
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 async function attach(
   { postId, picture, shot, gif }: { postId: Id } & Piece,
-  task: Pick<Task, 'at' | 'since'>
+  task: Pick<Task, 'at' | 'since'>,
+  lane: Lane = 'react'
 ): Promise<void | { retryIn: Ms }> {
   const post = storedPost(postId);
   if (!post?.making) return undefined;
@@ -170,16 +160,16 @@ async function attach(
   const by = actorOfAccount(accountById(post.authorId));
   const made = late
     ? null
-    : await (
+    : await inTime<MediaItem | null | undefined>(
         gif
           ? chooseGif({ ...gif, said: playersWords(post) })
           : shot
             ? screenshotOf(shot, by)
             : draw({
-                brief: `${picture?.slice(0, 900) ?? ''}${post.text ? `\nIt goes with this comment on X: "${post.text.slice(0, 300)}"` : ''}`,
+                brief: `${picture?.slice(0, 900) ?? ''}${post.text ? `\nIt goes with this ${post.replyToId ? 'comment' : 'post'} on X: "${post.text.slice(0, 400)}"` : ''}`,
                 by,
                 task: 'x.art',
-                lane: 'react'
+                lane
               })
       )
         .catch((error: unknown) => {
@@ -195,8 +185,9 @@ async function attach(
   patchPost(postId, (draft) => {
     delete draft.making;
     if (made) draft.media = [made];
-    if (draft.createdAt > task.at && draft.createdAt < clock.now())
-      move(draft, clock.now() - draft.createdAt);
+    // It is said now. Only what days have passed over since keeps the moment it was meant for.
+    const since = clock.now() - draft.createdAt;
+    if (since > 0 && since < PIECE_TIME) move(draft, since);
   });
   return undefined;
 }
@@ -237,6 +228,6 @@ async function screenshotOf(url: string, by: Actor | undefined): Promise<MediaIt
 }
 
 export const startPictures = (): Unsubscribe[] => [
-  onTask('x.art', ({ postId, brief }) => make(postId, brief)),
+  onTask('x.art', ({ postId, brief }, task) => attach({ postId, picture: brief }, task, 'ambient')),
   onTask('x.piece', attach)
 ];

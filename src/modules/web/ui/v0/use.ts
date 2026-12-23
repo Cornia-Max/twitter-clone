@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { clock, DAY } from '@/kernel/clock';
 import { vfs } from '@/kernel/vfs';
+import { useAccount } from '@/world/accounts';
 import { siteOf, useWiring } from '@/world/connect';
 import { textsOf } from '../../engine/v0/project';
 import { v0 } from '../../engine/v0/state';
@@ -17,6 +19,22 @@ export const useChatOf = (projectId: Id | undefined): Chat | undefined =>
   v0.use((s) => ({
     chat: projectId ? Object.values(s.chats).find((one) => one.projectId === projectId) : undefined
   })).chat;
+/**
+ * The conversation on the pages that belong to no project: the one that was opened, and after a reload the newest that
+ * nobody put aside. One about a project is only still on their mind for a day.
+ */
+export function useLooseChat(chatId: Id | undefined): Chat | undefined {
+  const accountId = useAccount('vercel')?.id;
+  return v0.use((s) => {
+    const opened = chatId ? s.chats[s.chats[chatId]?.movedTo ?? chatId] : undefined;
+    const newest = Object.values(s.chats)
+      .filter((one) => one.accountId === accountId && one.messages.length && !one.movedTo)
+      .sort((a, b) => b.at - a.at)[0];
+    const onTheirMind =
+      newest && !newest.aside && (!newest.projectId || clock.now() - newest.at < DAY) ? newest : undefined;
+    return { chat: opened ?? onTheirMind };
+  }).chat;
+}
 export const useChats = (accountId: Id | undefined): Chat[] =>
   v0
     .use((s) =>

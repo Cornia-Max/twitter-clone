@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { FileCode2, Upload, X } from 'lucide-react';
 import { vfs } from '@/kernel/vfs';
 import { openUrl, toast } from '@/os/api';
 import { count } from '@/ui/format';
 import { pickFile } from '@/ui/file-picker';
 import { startupProblem } from '../../engine/deploy';
-import { keepToken, tokenIn, withToken } from '../../engine/hf-token';
+import { edited, keepToken, tokenIn, withToken } from '../../engine/hf-token';
 import { STARTUP_LIMIT } from '../../engine/startup';
 import { Field, Input, inputClass, Modal, Outline, Primary, Tabs } from '../kit/controls';
 import { useMarket } from '../hooks';
@@ -130,6 +130,7 @@ function LongScript({ script }: { script: string }): React.JSX.Element {
 export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element {
   const { script, scriptName } = draft.use((s) => s);
   const [examples, setExamples] = useState(false);
+  const cleared = useRef('');
   if (!offer.vm.startupScripts) return <NoScripts offer={offer} />;
   const upload = async (): Promise<void> => {
     const file = await pickFile({ accept: '.sh,.yaml,.yml,.txt', title: 'Upload Script' });
@@ -171,9 +172,8 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
           className={`${inputClass} h-auto resize-y py-2.5 font-mono text-xs leading-5`}
           onChange={(event) => {
             const next = event.target.value;
-            // Only a pasted script leaves the token out by accident. Who edits the line itself means it.
-            const pasted = (event.nativeEvent as InputEvent).inputType === 'insertFromPaste';
-            patch({ script: pasted ? keepToken(next, script) : next, scriptName: '' });
+            patch({ script: edited(next, script, cleared.current), scriptName: '' });
+            cleared.current = next ? '' : tokenIn(script);
           }}
         />
       )}

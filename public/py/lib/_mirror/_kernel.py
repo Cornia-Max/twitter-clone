@@ -450,6 +450,18 @@ def _display(value):
     builtins._ = value
 
 
+def _parts(code, filename):
+    """Since 3.13 the prompt takes a pasted block: all of it runs, and what the last line is worth is shown."""
+    import ast
+    try:
+        body = ast.parse(code, filename).body
+    except (SyntaxError, ValueError):
+        body = []
+    if len(body) < 2:
+        return [(code, 'single')]
+    return [(ast.Module(body[:-1], []), 'exec'), (ast.Interactive(body[-1:]), 'single')]
+
+
 def _statement(code, request):
     """One input of the REPL, or anything else that shares this session's names."""
     filename = request['filename']
@@ -460,10 +472,10 @@ def _statement(code, request):
     single = filename == '<stdin>'
     flags = 0x2000  # ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
     try:
-        compiled = compile(code, filename, 'single' if single else 'exec', flags=flags, dont_inherit=True)
-        value = eval(compiled, _main.__dict__)
-        if isinstance(value, types.CoroutineType):
-            _patches.wait_for(value)
+        for part, how in _parts(code, filename) if single else [(code, 'exec')]:
+            value = eval(compile(part, filename, how, flags=flags, dont_inherit=True), _main.__dict__)
+            if isinstance(value, types.CoroutineType):
+                _patches.wait_for(value)
         return {'ok': True}
     except SystemExit as stop:
         # Also a clean exit ends the session, so it is not reported as success.

@@ -28,8 +28,11 @@ declare module '@/kernel/services' {
       addressOf(path: string): string;
       /** Only its owner can open it again. */
       restrict(path: string): void;
-      /** The file behind an address of drive.google.com or of a notebook in Colab, and whether strangers can open it. */
-      fileAt(url: string): { path: string; open: boolean } | undefined;
+      /**
+       * The file behind an address of drive.google.com or of a notebook in Colab, and whether strangers can open it. What
+       * somebody else shared with the player lies in a volume of its own.
+       */
+      fileAt(url: string): { volume: string; path: string; open: boolean } | undefined;
     };
   }
 }

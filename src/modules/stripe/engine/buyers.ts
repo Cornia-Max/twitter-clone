@@ -1,5 +1,6 @@
 import { clock } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
+import { countryName } from './address';
 import { itemsTotal } from './api-objects';
 import { personaCard } from './cards';
 import { completeSession, itemsLabel, linkByUrl, sessionForLink, successUrlOf } from './checkout';
@@ -8,7 +9,7 @@ import { sold } from './sold';
 import { flows, paymentOf, stripe } from './state';
 import type { BillingPrice, BillingService, Buyer, CheckoutPage } from '@/contracts/billing';
 import type { Ms } from '@/contracts/common';
-import type { Payment, Price, Session, TestOutcome } from './types';
+import type { Address, Payment, Price, Session, TestOutcome } from './types';
 
 /** People of this world in front of a payment page, with a card of their own. */
 
@@ -78,6 +79,72 @@ export const countryOf = (buyer: Pick<Buyer, 'seed' | 'country'>): string =>
 const cardOf = (buyer: Buyer, at: Ms): ReturnType<typeof personaCard> =>
   personaCard(buyer.seed, countryOf(buyer), new Date(at).getFullYear());
 
+/** Where people live, by country: town, region, code. */
+const TOWNS: Record<string, [string, string, string][]> = {
+  US: [
+    ['Columbus', 'OH', '43215'],
+    ['Portland', 'OR', '97214'],
+    ['Austin', 'TX', '78704'],
+    ['Pittsburgh', 'PA', '15222'],
+    ['Madison', 'WI', '53703'],
+    ['Tucson', 'AZ', '85719'],
+    ['Durham', 'NC', '27701'],
+    ['Oakland', 'CA', '94610']
+  ],
+  GB: [
+    ['Leeds', '', 'LS6 2AB'],
+    ['Bristol', '', 'BS6 5JG'],
+    ['Glasgow', '', 'G12 8QH']
+  ],
+  CA: [
+    ['Toronto', 'ON', 'M6J 1H4'],
+    ['Halifax', 'NS', 'B3K 3B2']
+  ],
+  DE: [
+    ['Leipzig', '', '04275'],
+    ['Köln', '', '50674']
+  ],
+  AU: [
+    ['Melbourne', 'VIC', '3065'],
+    ['Brisbane', 'QLD', '4101']
+  ],
+  IN: [
+    ['Pune', 'MH', '411004'],
+    ['Bengaluru', 'KA', '560038']
+  ],
+  NL: [['Utrecht', '', '3512 JC']],
+  BR: [['Curitiba', 'PR', '80420-090']]
+};
+const STREETS: Record<string, string[]> = {
+  DE: ['Lindenstraße', 'Gartenstraße', 'Schulstraße'],
+  NL: ['Kerkstraat', 'Molenweg'],
+  BR: ['Rua das Flores', 'Rua do Sol']
+};
+const ANY_STREET = [
+  'Cedar Street',
+  'Mill Road',
+  'Park Avenue',
+  'Church Street',
+  'Hillside Road',
+  'Station Road'
+];
+
+/** Everybody has one home and keeps it. */
+export function addressOf(buyer: Pick<Buyer, 'seed' | 'country'>): Address {
+  const country = countryOf(buyer);
+  const r = rng(`home:${buyer.seed}`);
+  const [city, state, zip] = r.pick(TOWNS[country] ?? [['', '', '']]);
+  const street = r.pick(STREETS[country] ?? ANY_STREET);
+  const number = r.int(2, 240);
+  return {
+    line1: STREETS[country] ? `${street} ${number}` : `${number} ${street}`,
+    city,
+    state,
+    zip,
+    country
+  };
+}
+
 /** Who the customer is stays known, so that the same person writes, cancels or complains later. */
 export function introduce(customerId: string | undefined, { seed, via }: Buyer): void {
   if (customerId)
@@ -108,8 +175,11 @@ export function payAt(
     email: buyer.email,
     country: countryOf(buyer),
     card: cardOf(buyer, at),
+    ...(session.shipsTo && { shipping: { name: buyer.name, address: addressOf(buyer) } }),
     at
   };
+  if (session.shipsTo && !session.shipsTo.includes(payer.country))
+    return refuse(`This shop does not send to ${countryName(payer.country)}.`);
   const { first, triesAgain } = luck(buyer);
   if (first) {
     const { ok, payment } = completeSession(session.id, { ...payer, outcome: first });

@@ -1,3 +1,4 @@
+import { tryService } from '@/kernel/services';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { cancelTask } from '@/kernel/scheduler';
 import { homeOf } from './cast';
@@ -206,7 +207,9 @@ function startAppeal(caseId: Id, entry: CaseEntry, at: Ms): void {
     'moved'
   );
   const court = courtOf(file);
-  plan(caseId, 'appeal', at + (court.small ? 28 : 63) * DAY, { entryId: entry.id });
+  // Somebody who sits in prison is heard first.
+  const wait = file.kind !== 'criminal' ? (court.small ? 28 : 63) : tryService('justice')?.held() ? 5 : 20;
+  plan(caseId, 'appeal', at + wait * DAY, { entryId: entry.id });
   report(
     file,
     `${file[entry.by as Side].name} appeals ruling in ${file.title}`,

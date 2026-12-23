@@ -4,9 +4,10 @@ import { startAfter } from './after';
 import { publicLines, throughTheDoor } from './door';
 import { ABOUT_IT, touches } from './match';
 import { stories } from './state';
-import { startTips } from './tip';
+import { NOT_PRINTED, startTips } from './tip';
 import { same, startSides } from './who';
 import type { Unsubscribe } from '@/contracts/common';
+import type { Story } from './state';
 
 /*
  * What the player says is true in this world. ./read takes it down, ./door lets everybody know what they can know, ./after
@@ -35,6 +36,8 @@ export { readStory } from './read';
 export type { Outcome } from './read';
 export { editStory, EMPTY, holds, isOut, stories, storyOf } from './state';
 export type { Came, Counted, Draft, Fact, Known, Party, Proof, Reading, Story } from './state';
+/** A newspaper had it and kept it to itself. */
+export const keptQuiet = (story: Story): boolean => story.came.some(({ text }) => text.includes(NOT_PRINTED));
 export { broughtProof, finished, FOLDER, KINDS, notInProof, saveProof, writeProof } from './write';
 
 export function startStories(): Unsubscribe {

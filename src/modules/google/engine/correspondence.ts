@@ -616,11 +616,13 @@ onTask('gmail.reply', async ({ threadId, inReplyTo, from, text, actorId, actions
   const original = getMail(inReplyTo);
   const actor = actorId ? getActor(actorId) : undefined;
   if (!original) return;
+  // Something happened after a mail of theirs: they write to whoever got that one, not to themselves.
+  const theirs = !isSent(original);
   receive({
     from,
-    to: original.from,
+    to: theirs ? original.to[0] : original.from,
     subject: replySubject(original.subject || '(no subject)'),
-    text: `${text}\n\n${quoteText(original)}`,
+    text: theirs ? text : `${text}\n\n${quoteText(original)}`,
     threadId,
     actorId,
     provenance: actor?.real || (!actor && !!deskFor(from.email)) ? 'simulated' : 'fictional',

@@ -4,7 +4,7 @@ import { pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { localTime } from '@/world/orgs';
 import { homeOf } from './cast';
-import { courtDay, setDeadline } from './docket';
+import { courtDay, isShut, setDeadline } from './docket';
 import { caseOf } from './state';
 import type { Id, Ms } from '@/contracts/common';
 import type { Task, TaskMap } from '@/kernel/scheduler';
@@ -22,7 +22,8 @@ export type Step =
   | 'decide'
   | 'appeal'
   | 'collect'
-  | 'counsel';
+  | 'counsel'
+  | 'duty';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -51,8 +52,8 @@ export function plan(
 function atTheDesk(at: Ms, seed: string): Ms {
   if (at < clock.now() + 2 * HOUR) return at;
   const { timezone } = homeOf();
-  const { hour, weekday } = localTime(timezone, at);
-  if (weekday > 0 && weekday < 6 && hour >= 8.5 && hour < 18) return at;
+  const { hour } = localTime(timezone, at);
+  if (!isShut(at, timezone) && hour >= 8.5 && hour < 18) return at;
   return courtDay(hour >= 18 ? at + DAY : at, rng(seed).float(8.6, 14), timezone);
 }
 

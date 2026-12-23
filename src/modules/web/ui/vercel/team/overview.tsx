@@ -309,8 +309,8 @@ export function Overview(): React.JSX.Element {
           next month or until you upgrade.
         </Note>
       )}
-      <div className='mt-6 grid gap-8 @4xl:grid-cols-[320px_minmax(0,1fr)]'>
-        <div className='order-2 grid content-start gap-8 @4xl:order-1'>
+      <div className='mt-6 grid grid-cols-[minmax(0,1fr)] gap-8 @4xl:grid-cols-[320px_minmax(0,1fr)]'>
+        <div className='order-2 grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-8 @4xl:order-1'>
           <UsageCard />
           <RecentCard projects={projects} />
         </div>
@@ -335,7 +335,7 @@ export function Overview(): React.JSX.Element {
               ))}
             </Card>
           ) : (
-            <div className='grid gap-4 @2xl:grid-cols-2'>
+            <div className='grid grid-cols-[minmax(0,1fr)] gap-4 @2xl:grid-cols-2'>
               {found.map((project) => (
                 <ProjectCard key={project.id} project={project} list={false} />
               ))}

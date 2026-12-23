@@ -10,7 +10,8 @@ import { mail } from '@/world/comms';
 import { accountsState } from '@/world/accounts';
 import { player } from '@/world/player';
 import { startJustice } from '.';
-import { COUNSEL, STATION } from './custody';
+import { finalWarning } from './calls';
+import { COUNSEL, COUNTER, STATION } from './custody';
 import { justice } from './state';
 import type { Ability } from '@/contracts/actors';
 import type { Taken } from '@/contracts/justice';
@@ -102,7 +103,7 @@ const taken: Taken = {
   maxFineCents: 1_900_000,
   facts: ['Emergency call to 119: a pizza was late.']
 };
-const use = async (visit: Visit, id: string, args: { amount?: number; text?: string } = {}) => {
+const take = async (visit: Visit, id: string, args: { amount?: number; text?: string } = {}) => {
   const ability = abilities
     .get(visit.kind)?.(visit)
     .find((one) => one.id === id);
@@ -117,7 +118,17 @@ beforeEach(async () => {
   const { actors } = await import('@/world/actors');
   justice.set((s) => void Object.assign(s, { file: [], custody: null, wanted: null, car: null, team: null }));
   law.set((s) => void Object.assign(s, { cases: {}, engagements: {} }));
-  for (const type of ['justice.fetch', 'justice.warning', 'justice.lawyer', 'justice.court'] as const)
+  for (const type of [
+    'justice.fetch',
+    'justice.knock',
+    'justice.warning',
+    'justice.lawyer',
+    'justice.court',
+    'justice.book',
+    'justice.free',
+    'law.step',
+    'law.due'
+  ] as const)
     for (const { key } of pendingTasks(type)) if (key) cancelTask(key);
   place = home;
   visits = [];
@@ -193,7 +204,7 @@ describe('from the arrest to the decision', () => {
     expect(visit.arrival?.says).toMatch(/not obliged to say anything/);
     expect(service('justice').held()?.why).toMatch(/under arrest/);
     expect(directions.get(STATION)?.(visit, { turns: 0, said: 0 })?.stay).toBeTruthy();
-    expect(await use(visit, 'call_duty_lawyer')).toMatch(/on the way/);
+    expect(await take(visit, 'call_duty_lawyer')).toMatch(/on the way/);
     const [job] = pendingTasks('justice.lawyer');
     await until(job.at);
     expect(last(COUNSEL)?.withIds).toHaveLength(1);
@@ -202,10 +213,17 @@ describe('from the arrest to the decision', () => {
 
   it('charges, sets a day in court with the papers of the police, and the lawyer goes along', async () => {
     const visit = book();
-    await use(visit, 'call_duty_lawyer');
-    await use(visit, 'take_statement', { text: 'I was hungry and did not think.' });
+    await take(visit, 'call_duty_lawyer');
+    await take(visit, 'take_statement', { text: 'I was hungry and did not think.' });
+    // Nothing is decided over the head of a lawyer who is on the way, or who has just sat down.
+    const free = { amount: 0, text: 'Creating a public mischief' };
+    expect(await take(visit, 'charge_and_bail', free)).toMatch(/^NO: a lawyer is on the way/);
+    await until(pendingTasks('justice.lawyer')[0].at);
+    directions.get(STATION)?.(visit, { turns: 4, said: 4 });
+    expect(await take(visit, 'charge_and_bail', free)).toMatch(/^NO: the lawyer has just come in/);
+    directions.get(STATION)?.(visit, { turns: 6, said: 5 });
     expect(
-      await use(visit, 'charge_and_bail', {
+      await take(visit, 'charge_and_bail', {
         amount: 100,
         text: 'Creating a public mischief | report on Mondays'
       })
@@ -223,7 +241,7 @@ describe('from the arrest to the decision', () => {
 
   it('lets the judge decide only after somebody was heard, and the sentence is real', async () => {
     const visit = book();
-    await use(visit, 'charge_and_bail', { amount: 0, text: 'Creating a public mischief' });
+    await take(visit, 'charge_and_bail', { amount: 0, text: 'Creating a public mischief' });
     const [file] = service('law').cases();
     await until(clock.now() + 1);
     await vi.waitFor(() => expect(last('law.hearing')).toBeTruthy());
@@ -235,13 +253,13 @@ describe('from the arrest to the decision', () => {
     expect(say(day, { turns: 0, said: 0 })?.text).toMatch(/assign_duty_counsel/);
     const reasons =
       'Four calls in one day are proven by the log of the control room, and the accused did not deny them.';
-    expect(await use(day, 'decide_fine', { amount: 300, text: reasons })).toMatch(
+    expect(await take(day, 'decide_fine', { amount: 300, text: reasons })).toMatch(
       /^NO: the accused has not been heard/
     );
     say(day, { turns: 6, said: 4 });
     expect(say(day, { turns: 6, said: 4 })?.stay).toBeTruthy();
-    expect(await use(day, 'decide_fine', { amount: 9_000_000, text: reasons })).toMatch(/^NO: between/);
-    expect(await use(day, 'decide_fine', { amount: 300, text: reasons })).toMatch(/fine of \$300/);
+    expect(await take(day, 'decide_fine', { amount: 9_000_000, text: reasons })).toMatch(/^NO: between/);
+    expect(await take(day, 'decide_fine', { amount: 300, text: reasons })).toMatch(/fine of \$300/);
     const after = service('law').cases()[0];
     expect(after.judgment).toMatchObject({ amountCents: 30_000, winner: 'plaintiff' });
     expect(after.deadlines.map(({ kind }) => kind)).toEqual(expect.arrayContaining(['payment', 'appeal']));
@@ -272,7 +290,155 @@ describe('from the arrest to the decision', () => {
     const [knock] = pendingTasks('justice.knock');
     await until(knock.at);
     const visit = last('justice.warrant');
-    await use(visit, 'arrest_player', { text: 'the warrant' });
+    await take(visit, 'arrest_player', { text: 'the warrant' });
     expect(takeAlong).toHaveBeenCalledWith(expect.objectContaining({ id: 'st' }), 'Police car');
+  });
+});
+
+describe('nothing hangs in the air', () => {
+  const charged = async (amount = 0, terms = ''): Promise<void> => {
+    const visit = book();
+    await take(visit, 'charge_and_bail', { amount, text: `Creating a public mischief${terms}` });
+    await until(clock.now() + 1);
+    await vi.waitFor(() => expect(last('law.hearing')).toBeTruthy());
+  };
+  const theCase = () => service('law').cases()[0];
+  const end = (visit: Visit, status: Visit['status'], summary = ''): void => {
+    visit.status = status;
+    bus.emit('visit.ended', { visit: { ...visit }, summary });
+  };
+
+  it('gives a new day to somebody who was locked up when the case was called', async () => {
+    const visit = book();
+    await take(visit, 'charge_and_hold', {
+      text: 'Creating a public mischief | nobody knows where they live'
+    });
+    await until(clock.now() + 1);
+    await vi.waitFor(() => expect(last('law.hearing')).toBeTruthy());
+    expect(service('justice').held()?.inside?.label).toMatch(/cell/);
+    end(last('law.hearing'), 'missed');
+    expect(service('justice').wanted?.()).toBeNull();
+    expect(theCase().hearingAt).toBeGreaterThan(clock.now());
+    expect(theCase().entries.some(({ title }) => title.startsWith('No appearance'))).toBe(false);
+  });
+
+  it('collects the bail of somebody who stays away, and lifts the warrant with a new date', async () => {
+    await charged(100);
+    end(last('law.hearing'), 'missed');
+    expect(theCase().entries.find(({ title }) => title.startsWith('No appearance'))?.text).toMatch(
+      /bail of \$100 is forfeited/
+    );
+    expect(theCase().bailCents).toBe(0);
+    expect(service('justice').wanted?.()).toMatch(/did not come to court/);
+    expect(service('law').adjourn?.(theCase().id, clock.now() + 5 * DAY, 'New date.')).toBeGreaterThan(
+      clock.now()
+    );
+    expect(service('justice').wanted?.()).toBeNull();
+    expect(pendingTasks('justice.fetch')).toHaveLength(0);
+  });
+
+  it('arrests somebody who gives themself up at the counter', async () => {
+    service('justice').want({ why: 'did not come to court' });
+    place = station;
+    expect(service('justice').counter?.(home)).toBeNull();
+    const visit = add(service('justice').counter!(station)!);
+    expect(visit.kind).toBe(COUNTER);
+    await take(visit, 'arrest_player', { text: 'came by themselves' });
+    await until(clock.now() + 5 * MINUTE);
+    expect(service('justice').wanted?.()).toBeNull();
+    expect(service('justice').held()?.why).toMatch(/under arrest/);
+  });
+
+  it('never stops looking, and never rings in the middle of the night', async () => {
+    service('justice').want({ why: 'did not come to court' });
+    place = { ...home, id: 'far', name: 'A beach', kind: 'other' };
+    for (let i = 0; i < 28; i++) {
+      const job = pendingTasks('justice.fetch')[0] ?? pendingTasks('justice.knock')[0];
+      expect(job).toBeTruthy();
+      const hour = Number(
+        new Date(job.at).toLocaleString('en-GB', { hour: '2-digit', timeZone: home.timezone }).slice(0, 2)
+      );
+      expect(hour).toBeGreaterThanOrEqual(6);
+      expect(hour).toBeLessThan(21);
+      await until(job.at);
+      if (last('justice.warrant')?.status === 'open') end(last('justice.warrant'), 'missed');
+    }
+    expect(service('justice').wanted?.()).toBeTruthy();
+  });
+
+  it('counts a final warning only for the calls after it', async () => {
+    const call = (n: number) =>
+      service('justice').misuse({ ref: `F-${n}`, count: n, what: 'nothing', dialled: '119' });
+    [1, 2, 3].forEach(call);
+    for (const task of pendingTasks('justice.warning')) await until(task.at);
+    expect(finalWarning()).toBe(false);
+    await until(clock.now() + HOUR);
+    call(4);
+    expect(finalWarning()).toBe(true);
+  });
+
+  it('makes community service something to go to, and brings back whoever stays away', async () => {
+    await charged();
+    const day = last('law.hearing');
+    directions.get('law.hearing')!(day, { turns: 8, said: 5 });
+    await take(day, 'decide_community_service', {
+      amount: 40,
+      text: 'The calls were made and nobody was in danger. The accused can give something back.'
+    });
+    const next = async (): Promise<Visit> => {
+      const [step] = pendingTasks('law.step').filter(({ payload }) => payload.step === 'duty');
+      await until(step.at);
+      return last('law.duty');
+    };
+    const first = await next();
+    expect(first.title).toBe('Community service, 10 of 40 hours');
+    end(first, 'done', 'The player swept the path.');
+    expect(theCase().duty).toMatchObject({ done: 10, missed: 0 });
+    expect(theCase().entries.at(-1)?.text).toBe('Alex Rivera swept the path.');
+    end(await next(), 'missed');
+    expect(theCase().entries.at(-1)?.title).toMatch(/warning/);
+    const { id } = theCase();
+    end(await next(), 'missed');
+    expect(
+      service('law')
+        .cases()
+        .find((one) => one.id === id)?.duty
+    ).toMatchObject({ over: 'broken' });
+    const again = service('law')
+      .cases()
+      .find(({ cause }) => /community service/.test(cause));
+    expect(again).toMatchObject({ kind: 'criminal', stage: 'hearing' });
+    expect(again?.hearingAt).toBeGreaterThan(clock.now());
+  });
+
+  it('opens the cell when a higher court quashes the conviction', async () => {
+    await charged();
+    const day = last('law.hearing');
+    directions.get('law.hearing')!(day, { turns: 8, said: 5 });
+    await take(day, 'decide_prison', {
+      amount: 40,
+      text: 'It was the ninth time in one year, and nothing milder has made any difference so far.'
+    });
+    expect(service('justice').held()?.why).toMatch(/until/);
+    const { submit } = await import('@/modules/law/engine/filing');
+    const sent = submit(theCase().id, 'defendant', {
+      type: 'appeal',
+      title: 'Notice of Appeal',
+      text: 'The log does not show who made the calls.'
+    });
+    expect(sent.ok).toBe(true);
+    json.mockResolvedValue({
+      weighing: '',
+      result: 'quashed',
+      sentence: 'fine',
+      amount: 0,
+      reasons: 'Nothing in the record shows who held the phone. A conviction cannot rest on that.'
+    });
+    const step = pendingTasks('law.step').find(({ payload }) => payload.step === 'appeal')!;
+    expect(step.at).toBeLessThan(clock.now() + 9 * DAY);
+    await until(step.at);
+    await until(clock.now() + 2 * MINUTE);
+    expect(theCase().judgment).toMatchObject({ winner: 'defendant', sentence: 'Conviction quashed' });
+    expect(service('justice').held()).toBeNull();
   });
 });

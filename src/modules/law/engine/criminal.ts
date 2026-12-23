@@ -5,26 +5,28 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
-import { criminalLaw, lawText } from '@/world/criminal-law';
+import { benchOf, criminalLaw, lawText, prosecutorTitle, timeToAppeal } from '@/world/criminal-law';
 import { usd } from '@/world/money';
 import { localName } from '@/world/local-names';
 import { fullName } from '@/world/personas';
-import { playerName } from '@/world/player';
-import { homeOf, judgeFor, lawyerActor } from './cast';
+import { byTheirName, playerName } from '@/world/player';
+import { homeOf, judgeFor, lawyerActor, seatOf } from './cast';
 import { citation, courtFor, courtTitle, docketNumber } from './courts';
 import { change, enter } from './docket';
 import { billCourtDay, defence, takeTheCase } from './defence';
+import { activate, dropDuty, dutyFrom, forfeitBail, hanging, startDuty } from './duties';
 import { setHearing } from './hearing';
-import { enterJudgment } from './judgment';
+import { enterJudgment, maybeClose } from './judgment';
+import { receive } from './money';
 import { recordOf } from './minds';
 import { postNotice } from './post';
 import { report } from './news';
 import { allCases, caseOf, courtOf, engagementFor, law } from './state';
-import { plan } from './steps';
+import { plan, planned, setDate } from './steps';
 import type {} from '@/contracts/justice';
 import type { Ability } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
-import type { LegalCase, NewCase } from '@/contracts/law';
+import type { CaseEntry, LegalCase, NewCase } from '@/contracts/law';
 import type { Direction, SceneSoFar, Visit } from '@/contracts/outside';
 import type { Court } from './courts';
 
@@ -40,9 +42,13 @@ function criminalCourt(): Court {
     ...civil,
     id: `crime.${home.countryCode.toLowerCase()}`,
     name: court.name,
-    division: court.division || civil.division,
-    // Federal case systems do not carry what happens in a local criminal court.
+    division: court.division || (home.countryCode === 'US' ? 'Criminal Division' : home.city),
+    // Federal case systems do not carry what happens in a local criminal court, and a civil claim has other clerks.
     system: civil.system === 'ecf' ? 'odyssey' : civil.system,
+    ...(home.countryCode === 'JM' && {
+      host: 'parishcourt.gov.jm',
+      registry: 'corporateareacriminal@parishcourt.gov.jm'
+    }),
     answerDays: 0,
     payDays: 28,
     appealDays: appeal.days,
@@ -53,12 +59,34 @@ function criminalCourt(): Court {
   };
 }
 
+const deskOf = (court: Pick<Court, 'id'>, caseId: Id): string =>
+  `prosecutor:${court.id}:${rng(`prosecutor:${caseId}`).int(1, 3)}`;
+
+/** How the two are called and spoken to depends on who they are in some languages. */
+function rolesIn(file: LegalCase): {
+  judge: string;
+  address: string;
+  prosecutor: string;
+  law: string;
+} {
+  const court = courtOf(file);
+  const rules = criminalLaw(court.country);
+  const judge = localName(seatOf(court, file.id), court.country)?.presents;
+  const prosecutor = localName(deskOf(court, file.id), court.country)?.presents;
+  return {
+    ...benchOf(rules, judge),
+    prosecutor: prosecutorTitle(rules, prosecutor),
+    law: lawText(court.country, judge, prosecutor)
+  };
+}
+
 /** Always invented, at the real office: the same handful of people prosecute in one court. */
 function prosecutor(court: Court, caseId: Id): { firm: string; lawyer: string; actorId: Id } {
-  const { prosecution } = criminalLaw(court.country);
-  const seat = rng(`prosecutor:${caseId}`).int(1, 3);
-  const seed = `prosecutor:${court.id}:${seat}`;
-  const name = localName(seed, court.country)?.name ?? fullName(seed);
+  const rules = criminalLaw(court.country);
+  const { prosecution } = rules;
+  const seed = deskOf(court, caseId);
+  const known = localName(seed, court.country);
+  const name = known?.name ?? fullName(seed);
   const actor = lawyerActor({
     id: `prosecutor_${rng(seed)
       .int(1, 2 ** 40)
@@ -68,7 +96,7 @@ function prosecutor(court: Court, caseId: Id): { firm: string; lawyer: string; a
     firm: prosecution.office,
     domain: prosecution.domain ?? `prosecution.${court.country.toLowerCase()}.example`,
     city: court.city,
-    headline: `${prosecution.title}, ${prosecution.office}`,
+    headline: `${prosecutorTitle(rules, known?.presents)}, ${prosecution.office}`,
     voice:
       'brisk, dry, sure of the file, has thirty matters on the list today; not cruel, but tired of excuses and quick to quote people against themselves'
   });
@@ -83,6 +111,7 @@ export function prosecute(input: NewCase): LegalCase {
     change(known.id, (d) => {
       d.witnessIds = [...new Set([...(d.witnessIds ?? []), ...(input.witnessIds ?? [])])];
       if (input.bail) d.bail = input.bail;
+      if (input.bailCents) d.bailCents = input.bailCents;
     });
     putIn(known.id, input.papers ?? [], at);
     if (input.cause.toLowerCase() !== known.cause.toLowerCase())
@@ -103,7 +132,10 @@ export function prosecute(input: NewCase): LegalCase {
     host: court.host,
     track: 'ordinary',
     kind: 'criminal',
-    title: `${rules.prosecution.party} v. ${playerName()}`,
+    title:
+      home.countryCode === 'DE'
+        ? `Strafsache gegen ${playerName()}`
+        : `${rules.prosecution.party} v. ${playerName()}`,
     plaintiff: {
       actorId: input.actorId,
       name: rules.prosecution.party,
@@ -113,6 +145,7 @@ export function prosecute(input: NewCase): LegalCase {
     playerIs: 'defendant',
     ...(input.witnessIds?.length && { witnessIds: input.witnessIds }),
     ...(input.bail && { bail: input.bail }),
+    ...(input.bailCents && { bailCents: input.bailCents }),
     cause: input.cause,
     facts: input.facts.slice(0, 3000),
     demandCents: Math.max(0, Math.round(input.demandCents)),
@@ -154,7 +187,20 @@ export function prosecute(input: NewCase): LegalCase {
     2
   );
   setHearing(id, input.hearingAt ?? at + rng(`hearing:${id}`).int(4, 9) * DAY, at);
+  signIn(id, at);
   return caseOf(id) ?? file;
+}
+
+/** 'Report to the station every Friday' is an appointment, not a word. */
+function signIn(id: Id, at: Ms): void {
+  const { bail = '', hearingAt = 0, duty } = caseOf(id) ?? {};
+  if (
+    duty ||
+    hearingAt - at < 4 * DAY ||
+    !/\breport|\bsign(s|ing)?[ -]?(in|on|the)\b|\bcheck[ -]?in/i.test(bail)
+  )
+    return;
+  startDuty(id, { kind: 'bail', total: 1, done: 0, missed: 0, until: hearingAt }, at);
 }
 
 const putIn = (id: Id, papers: { title: string; text: string }[], at: Ms): void => {
@@ -164,9 +210,14 @@ const putIn = (id: Id, papers: { title: string; text: string }[], at: Ms): void 
 };
 
 export function trialText(file: LegalCase): string {
-  const rules = criminalLaw(courtOf(file).country);
-  return `Criminal hearing: ${file.title}, charge: ${file.cause}. ${file.judge?.name ?? 'The judge'} presides (${rules.court.judge}, addressed as "${rules.court.address}"). The player is the accused. ${file.plaintiff.counsel?.lawyer} (${rules.prosecution.title}) speaks for ${file.plaintiff.name}.${file.bail ? ` The accused is out on: ${file.bail}` : ''}
-${lawText(courtOf(file).country)}
+  const roles = rolesIn(file);
+  const old = hanging(file, clock.now());
+  return `Criminal hearing: ${file.title}, charge: ${file.cause}. ${file.judge?.name ?? 'The judge'} presides (${roles.judge}, addressed as "${roles.address}"). The player is the accused. ${file.plaintiff.counsel?.lawyer} (${roles.prosecutor}) speaks for ${file.plaintiff.name}.${file.bail ? ` The accused is out on: ${file.bail}` : ''}
+${
+  old
+    ? `From ${old.file.title}: ${old.file.judgment?.sentence}. ${old.duty.kind === 'suspended' ? `Those ${old.duty.total} days start if the accused is found guilty of anything now, on top of the new sentence.` : 'Probation is still running; a new conviction counts heavier.'}\n`
+    : ''
+}${roles.law}
 Exhibits, as papers in the file, are called by their number in brackets.
 ${recordOf(file, { for: 'judge', room: 4200 })}`;
 }
@@ -211,7 +262,10 @@ ${
     ? `- The player's lawyer: ${mine.how} They speak FOR the player without being asked: plead, object, question the witness, argue. When they tell their client something nobody else may hear, "do" is "whispers to you" and "say" the whispered words, at most 20: what to say or better not to say now. They do that at the beginning and whenever the client is about to hurt themselves, as well as they are able to see it. If the client contradicts what they told the lawyer, the lawyer is angry, in a whisper.`
     : `- The player has no lawyer. At the beginning the judge says so and asks whether they want ${rules.aid.title.toLowerCase()} (assign_duty_counsel) or speak for themselves.`
 }
-- A finding or a sentence only counts through its ability, used in the same moment in which the judge says it, with the same result and number. If one has been spoken already without it, use it now. The decision is spoken by the judge: finding, the one or two reasons that decided it, the sentence, the right to appeal to the ${rules.appeal.court} within ${rules.appeal.days} days.`,
+- A finding or a sentence only counts through its ability, used in the same moment in which the judge says it, with the same result and number. If one has been spoken already without it, use it now. The decision is spoken by the judge: finding, the one or two reasons that decided it, the sentence, the right to appeal to the ${rules.appeal.court} within ${timeToAppeal(rules)}.`,
+    ...(turns >= 2 && {
+      now: `The hearing has been running for ${turns} exchanges. The matter has been called, the name taken, the charge read and the plea asked for: none of that is done a second time. Go on from the last line above.`
+    }),
     stay: `You are the accused. You can leave when the court is done with you.`
   };
 }
@@ -267,6 +321,8 @@ export function decided(file: LegalCase, result: Result, amount: number, reasons
   const sentence = sentenceText(result, amount);
   const court = courtOf(file);
   billCourtDay(file, at);
+  reasons = byTheirName(reasons);
+  const duty = dutyFrom(result, amount, at);
   enterJudgment(
     file.id,
     {
@@ -276,7 +332,14 @@ export function decided(file: LegalCase, result: Result, amount: number, reasons
       orders:
         result === 'community_service'
           ? [{ text: `${Math.round(amount)} hours of unpaid work for the community`, days: 120 }]
-          : [],
+          : result === 'probation'
+            ? [
+                {
+                  text: 'Every appointment the probation officer makes is kept',
+                  days: Math.round(amount) * 30
+                }
+              ]
+            : [],
       reasons,
       sentence
     },
@@ -291,7 +354,10 @@ export function decided(file: LegalCase, result: Result, amount: number, reasons
     text: `${court.name}, ${file.cause}: ${sentence}. ${reasons.replace(/\s+/g, ' ').match(/^.{40,300}?[.!?](?=\s|$)/)?.[0] ?? reasons.slice(0, 260)}`,
     at
   });
-  if (result === 'prison') justice?.jail({ days: Math.round(amount), caseId: file.id, why: file.cause });
+  change(file.id, (draft) => void (draft.bailCents = 0));
+  if (duty) startDuty(file.id, duty, at);
+  const days = (result === 'prison' ? Math.round(amount) : 0) + (free ? 0 : activate(file, at));
+  if (days) justice?.jail({ days, caseId: file.id, why: file.cause });
   return `${file.judge?.name ?? 'The judge'} decided in ${file.title}: ${sentence}.`;
 }
 
@@ -407,17 +473,169 @@ export async function writeVerdict(file: LegalCase, why: string | undefined, at:
 
 /** The case was called and nobody stood up. That is an offence of its own nearly everywhere. */
 export function notInCourt(file: LegalCase, at: Ms): void {
+  const justice = tryService('justice');
+  const held = justice?.held();
+  if (held) {
+    // Whoever is locked up cannot come by themselves, and is not blamed for a van that did not drive.
+    const day = Math.max(at, caseOf(file.id)?.hearingAt ?? 0) + 2 * DAY;
+    if ((caseOf(file.id)?.hearingAt ?? 0) <= clock.now())
+      setHearing(
+        file.id,
+        day,
+        clock.now(),
+        `${file.defendant.name} was in custody and was not brought before the court. That is not held against the accused.`
+      );
+    return;
+  }
+  const forfeited = forfeitBail(file, at);
   enter(file.id, {
     at,
     by: 'court',
     kind: 'minutes',
     title: `No appearance by ${file.defendant.name}`,
-    text: `The case was called. There was no appearance by ${file.defendant.name}${engagementFor(file.id) ? `; ${file.defendant.counsel?.lawyer} could not say where the client is` : ''}. A warrant is issued. The hearing goes on as soon as the accused is before the court.`
+    text: `The case was called. There was no appearance by ${file.defendant.name}${engagementFor(file.id) ? `; ${file.defendant.counsel?.lawyer} could not say where the client is` : ''}. A warrant is issued.${forfeited} The hearing goes on as soon as the accused is before the court.`
   });
   const entry = caseOf(file.id)?.entries.at(-1);
   if (entry) postNotice(caseOf(file.id) ?? file, entry, at);
-  const justice = tryService('justice');
   if (justice)
     justice.want({ why: `did not come to court for ${file.title} (${file.cause})`, caseId: file.id });
   else plan(file.id, 'decide', at + 3 * DAY, { why: 'The accused did not appear.' });
+}
+
+/** A case in which nothing would ever happen again gets a day in court: nobody waits for ever because a van was late. */
+export function wakeStuck(): void {
+  const justice = tryService('justice');
+  const now = clock.now();
+  if (justice?.held() || justice?.wanted?.()) return;
+  for (const file of allCases()) {
+    if (!isCriminal(file) || file.judgment || file.stage === 'closed') continue;
+    if ((file.hearingAt ?? 0) > now || planned(file.id, 'decide') || planned(file.id, 'hearing')) continue;
+    const visit = tryService('outside')
+      ?.visits()
+      .find(({ id }) => id === file.hearing?.visitId);
+    if (visit && ['open', 'here'].includes(visit.status)) continue;
+    setHearing(file.id, now + 6 * DAY, now, 'The matter was not finished and is put on the list again.');
+  }
+}
+
+/* ------------------------------------------------------ on appeal ------------------------------------------------- */
+
+const APPEAL_COURT = `You sit in the higher court named below, in a simulated world, and decide the appeal of somebody who was convicted, on the record alone. You ask: was there evidence on which one could convict, was the hearing fair, does the sentence fit what was done and who did it. You do not try the case again, and most appeals fail; but a finding nothing in the record carries falls, and a sentence far harder than others get for the same is made milder.`;
+
+/** The higher court looks at guilt and sentence. What it changes, changes in the player's life at once. */
+export async function appealConviction(file: LegalCase, notice: CaseEntry, at: Ms): Promise<void> {
+  const court = courtOf(file);
+  const bounds = limits(file);
+  const milder = (Object.keys(RESULTS) as Result[]).filter((id) => id !== 'dismissed' && id !== 'not_guilty');
+  const answer = await brain.json({
+    task: 'law.appeal',
+    lane: 'react',
+    effort: 'medium',
+    system: APPEAL_COURT,
+    maxTokens: 1400,
+    schema: z.object({
+      weighing: z.string().describe('under 50 words, for yourself'),
+      result: z.enum(['affirmed', 'quashed', 'milder']),
+      sentence: z.enum(milder as [Result, ...Result[]]).describe('for milder: the new sentence'),
+      amount: z.number().describe('for milder: dollars, hours, months or days; else 0'),
+      reasons: z.string().describe('the decision in Markdown, 90 to 170 words, as that court writes')
+    }),
+    prompt: [
+      `<record>\n${recordOf(file, { for: 'judge', room: 6000 })}\n</record>`,
+      `You are the ${court.appeal}. The appeal is [${notice.number ?? ''}], from ${file.defendant.name}. The decision below: ${file.judgment?.sentence}.`,
+      `affirmed: it stands. quashed: the conviction falls, free. milder: guilty, but another sentence: ${milder.map((id) => `${id}: ${RESULTS[id]}`).join(' ')}`
+    ].join('\n')
+  });
+  const now = caseOf(file.id);
+  if (!now?.judgment || now.stage !== 'appeal') return;
+  const [least, most] = bounds[answer.sentence];
+  const amount = Math.min(most, Math.max(least, Number.isFinite(answer.amount) ? answer.amount : least));
+  decidedOnAppeal(
+    now,
+    answer.result === 'milder' ? { result: answer.sentence, amount } : { result: answer.result },
+    byTheirName(answer.reasons.trim()),
+    at
+  );
+}
+
+export function decidedOnAppeal(
+  file: LegalCase,
+  decision: { result: 'affirmed' | 'quashed' } | { result: Result; amount: number },
+  reasons: string,
+  at: Ms
+): void {
+  const court = courtOf(file);
+  const { result } = decision;
+  const amount = 'amount' in decision ? decision.amount : 0;
+  const justice = tryService('justice');
+  const free = result === 'quashed';
+  const sentence =
+    result === 'affirmed'
+      ? (file.judgment?.sentence ?? '')
+      : free
+        ? 'Conviction quashed'
+        : sentenceText(result as Result, amount);
+  const entry = enter(file.id, {
+    at,
+    by: 'court',
+    kind: 'judgment',
+    title: `${court.appeal}: ${result === 'affirmed' ? 'the decision stands' : sentence}`,
+    text: reasons
+  });
+  if (result !== 'affirmed') {
+    const duty = dutyFrom(result, amount, at);
+    const fine = result === 'fine' ? Math.round(amount * 100) : 0;
+    dropDuty(file.id, at);
+    change(
+      file.id,
+      (d) => {
+        if (!d.judgment || !d.outcome) return;
+        Object.assign(d.judgment, {
+          winner: free ? 'defendant' : 'plaintiff',
+          amountCents: fine,
+          sentence,
+          payBy: at + 14 * DAY
+        });
+        d.outcome.result = free ? 'won' : 'lost';
+        d.outcome.amountCents = fine;
+        for (const x of d.deadlines) if (x.kind === 'payment' && !x.metAt && !x.missedAt) x.metAt = at;
+      },
+      'moved'
+    );
+    // Whoever had paid too much gets it back.
+    const back = (file.judgment?.paidCents ?? 0) - fine;
+    if (back > 0) {
+      receive(file, back, `Repayment after the appeal in ${file.title}`, at);
+      change(file.id, (d) => void (d.judgment && (d.judgment.paidCents = fine)));
+    }
+    justice?.shorten?.(file.id, result === 'prison' ? Math.round(amount) : 0);
+    if (duty) startDuty(file.id, duty, at);
+  }
+  change(file.id, (d) => void (d.stage = 'judgment'), 'moved');
+  const updated = caseOf(file.id) ?? file;
+  justice?.note({
+    office: 'police',
+    kind: 'court',
+    ref: `${file.docket}:appeal`,
+    by: court.appeal,
+    text: `${court.appeal}, ${file.cause}: ${result === 'affirmed' ? `the decision stands (${sentence})` : sentence}.`,
+    at
+  });
+  postNotice(updated, entry, at);
+  report(
+    updated,
+    `${court.appeal} ${result === 'affirmed' ? 'upholds the conviction' : free ? 'quashes the conviction' : 'gives a milder sentence'} in ${file.title}`,
+    reasons.replace(/[#*]/g, ''),
+    at
+  );
+  const owed = updated.judgment ? updated.judgment.amountCents - updated.judgment.paidCents : 0;
+  if (owed > 0)
+    setDate(file.id, {
+      kind: 'payment',
+      side: 'defendant',
+      what: `Pay ${usd(owed)} under the judgment`,
+      dueAt: at + 14 * DAY,
+      setAt: at
+    });
+  maybeClose(file.id, at);
 }

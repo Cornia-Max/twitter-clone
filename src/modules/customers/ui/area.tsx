@@ -16,10 +16,12 @@ import { playerEmail } from '@/world/comms';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { areas, useLook } from '../engine/look';
+import { Button, line, Section, soft } from './kit';
+import { Machines } from './machines';
 import type { CustomerFile, CustomerInvoice, Requirement } from '@/contracts/account-desk';
 import type { Actor } from '@/contracts/actors';
 import type { PaySource } from '@/contracts/money';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties } from 'react';
 
 export interface CustomerAreaProps {
   url: string;
@@ -37,53 +39,6 @@ const STATUS: Record<CustomerFile['status'], string> = {
   frozen: 'On hold',
   closed: 'Closed'
 };
-
-const line = 'border-[color-mix(in_srgb,currentColor_16%,transparent)]';
-const soft = 'opacity-65';
-
-function Button({
-  children,
-  onClick,
-  disabled,
-  quiet
-}: {
-  children: ReactNode;
-  /** Without it, it sends the form it is in. */
-  onClick?: () => void;
-  disabled?: boolean;
-  quiet?: boolean;
-}): React.JSX.Element {
-  return (
-    <button
-      type={onClick ? 'button' : 'submit'}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-(--round) px-4 text-[15px] font-medium disabled:cursor-default disabled:opacity-45',
-        quiet ? cn('border', line) : 'bg-(--accent) text-(--on-accent)'
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-const Section = ({
-  title,
-  id,
-  children
-}: {
-  title: string;
-  id?: string;
-  children: ReactNode;
-}): React.JSX.Element => (
-  <section id={id} className={cn('border-t py-6', line)}>
-    <h2 className='mb-3 text-[19px] font-semibold' style={{ fontFamily: 'var(--heading)' }}>
-      {title}
-    </h2>
-    {children}
-  </section>
-);
 
 const MARK = {
   missing: { icon: Clock, text: 'Still needed' },
@@ -299,6 +254,8 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
   const notices = file.notices.filter(
     ({ dismissed, until }) => !dismissed && (!until || until > clock.now())
   );
+  // Machines have a place of their own.
+  const bookings = file.bookings.filter(({ id }) => !file.machines?.some((one) => one.id === id));
   const terms = file.terms.filter(({ until }) => !until || until > clock.now());
   return (
     <>
@@ -340,8 +297,15 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
         ))}
       </dl>
       {file.reason && <p className='mb-5 text-[15px]'>{file.reason}</p>}
+      <Machines file={file} />
       {file.requirements.length > 0 && (
-        <Section title='What we need from you'>
+        <Section
+          title={
+            file.requirements.every(({ state }) => state === 'accepted')
+              ? 'What you handed in'
+              : 'What we need from you'
+          }
+        >
           <ul>
             {file.requirements.map((one) => (
               <Needed key={one.id} one={one} file={file} />
@@ -374,10 +338,10 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
           </dl>
         </Section>
       )}
-      {file.bookings.length > 0 && (
+      {bookings.length > 0 && (
         <Section title='Kept for you'>
           <ul className='grid gap-2 text-[14px]'>
-            {file.bookings.map(({ id, what, from, until }) => (
+            {bookings.map(({ id, what, from, until }) => (
               <li key={id}>
                 <span className='font-medium'>{what}</span>
                 <span className={soft}>

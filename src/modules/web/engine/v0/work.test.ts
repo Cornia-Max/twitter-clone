@@ -210,9 +210,105 @@ describe('v0 at work', () => {
     expect(last(chatId).offers?.[0].label).toMatch(/^Buy wickmoor\.studio for \$/);
     expect(Object.keys(web.get().domains)).toHaveLength(0);
   });
+
+  it('never lets words pass for work', async () => {
+    const projectId = await site();
+    const chatId = chatForProject(projectId)!;
+    answers.push('I’ll publish it now.', '<do action="publish"/>', 'It is online.<end why="done"/>');
+    await ask(chatId, 'publish it');
+    expect(questions[1]).toContain('NOTHING HAPPENED');
+    expect(last(chatId)).toMatchObject({ state: 'done', text: 'It is online.' });
+    expect(last(chatId).trouble).toBeUndefined();
+    expect(web.get().projects[projectId].productionId).toBeDefined();
+
+    answers.push('Published.', 'It is live.', 'Everything is live.');
+    await ask(chatId, 'change the colour and publish');
+    expect(last(chatId).trouble?.kind).toBe('idle');
+
+    answers.push('It costs nothing.<end why="answer"/>');
+    await ask(chatId, 'what does it cost?');
+    expect(last(chatId)).toMatchObject({ state: 'done', text: 'It costs nothing.' });
+    expect(last(chatId).trouble).toBeUndefined();
+  });
+
+  it('shows that it was stopped at once, not when Claude has finished', async () => {
+    const chatId = chatForProject(await site())!;
+    let seen: Message | undefined;
+    answers.push(() => {
+      stop(chatId);
+      seen = structuredClone(last(chatId));
+      return 'late';
+    });
+    await ask(chatId, 'publish');
+    expect(seen).toMatchObject({ state: 'failed', trouble: { kind: 'stopped' } });
+    expect(last(chatId).text).toBe('');
+  });
+
+  it('gives a domain back to the project it was taken from', async () => {
+    const [from, to] = [await site(), await site()];
+    const domain = await own('ferncove.com');
+    const [a, b] = [chatForProject(from)!, chatForProject(to)!];
+    answers.push('<do action="publish"/><do action="connect-domain" domain="ferncove.com"/>', 'There.<end/>');
+    await ask(a, 'publish it on ferncove.com');
+    const records = structuredClone(web.get().domains[domain].dns).map(({ type, value }) => [type, value]);
+    const names = web.get().projects[from].domains.map(({ name }) => name);
+    expect(names).toEqual(['ferncove.com', 'www.ferncove.com']);
+
+    answers.push('<do action="publish"/><do action="connect-domain" domain="ferncove.com"/>', 'Moved.<end/>');
+    await ask(b, 'put it on ferncove.com');
+    expect(web.get().projects[from].domains).toEqual([]);
+    const moved = last(b).steps!.findLast(({ undo: back }) => back?.do === 'names')!;
+    await undo(b, last(b).id, moved.id);
+    expect(web.get().projects[from].domains.map(({ name }) => name)).toEqual(names);
+    expect(web.get().projects[to].domains).toEqual([]);
+
+    answers.push('<do action="remove-domain" domain="ferncove.com"/>', 'Off.<end/>');
+    await ask(a, 'take ferncove.com off');
+    expect(web.get().projects[from].domains).toEqual([]);
+    const off = last(a).steps!.find(({ undo: back }) => back)!;
+    await undo(a, last(a).id, off.id);
+    expect(web.get().projects[from].domains.map(({ name }) => name)).toEqual(names);
+    expect(web.get().domains[domain].dns.map(({ type, value }) => [type, value])).toEqual(records);
+    expect(domainConfig(web.get().projects[from], 'ferncove.com').status).toBe('valid');
+  });
+
+  it('keeps a price on offer after the next question', async () => {
+    const chatId = chatForProject(await site())!;
+    answers.push('Here.<do action="buy-domain" domain="wickmoor.studio"/>', 'Tap to buy it.<end why="ask"/>');
+    await ask(chatId, 'which name would be nice?');
+    const first = last(chatId);
+    answers.push('It means a village.<end why="answer"/>');
+    await ask(chatId, 'what does it mean?');
+    expect(chatOf(chatId)!.messages.find(({ id }) => id === first.id)!.offers![0].state).toBe('open');
+  });
 });
 
 describe('what may be paid', () => {
+  it('understands a limit in other words, and numbers that are none', () => {
+    const cases: [asked: string, words: string, dollars: number, may: boolean][] = [
+      [
+        'Make a site for our club of up to 500 members and buy us a good domain',
+        'buy us a good domain',
+        499,
+        false
+      ],
+      ['Make a site for a team of up to 5 people and buy tidewell.com', 'buy tidewell.com', 11.28, true],
+      ['Buy tidewell.com, I can pay 10 dollars', 'Buy tidewell.com', 49, false],
+      [
+        'Buy tidewell.com for me but it must not cost more than 10 dollars',
+        'buy tidewell.com for me',
+        49,
+        false
+      ],
+      ['buy a domain, 10 bucks tops', 'buy a domain', 49, false],
+      ['Do not buy a domain yet', 'buy a domain', 11.28, false],
+      ["I don't want to buy a domain, just the free address", 'buy a domain', 11.28, false],
+      ['How much is it to buy tidewell.com?', 'buy tidewell.com', 11.28, false]
+    ];
+    for (const [asked, words, dollars, may] of cases)
+      expect([asked, mayPay(asked, words, dollars * 100)]).toEqual([asked, may]);
+  });
+
   it('follows the words of the person and never passes a price they named', () => {
     const asked = 'Get me a good domain under $15 and put it there.';
     expect(mayPay(asked, 'Get me a good domain under $15', 1198)).toBe(true);

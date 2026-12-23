@@ -3,7 +3,7 @@ import { plot, warehouse } from './plans/industry';
 import { cafe, home, hotel, restaurant } from './plans/living';
 import { airport, other, shop, street, venue } from './plans/public';
 import { ON_THE_WAY } from './plans/travel';
-import { audience, hearing } from './plans/state';
+import { audience, cell, hearing } from './plans/state';
 import { datacenter, office } from './plans/work';
 import { plan } from './plan';
 import type { PlaceKind } from '@/contracts/outside';
@@ -41,7 +41,9 @@ const drawOf = (kind: PlaceKind, seed: string): Draw =>
       ? audience
       : seed.startsWith('hearing:')
         ? hearing
-        : government);
+        : seed.startsWith('cell:')
+          ? cell
+          : government);
 
 const drawn = new Map<string, Plan>();
 

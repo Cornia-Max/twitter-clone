@@ -7,8 +7,10 @@ import { rememberActor } from '@/world/actors';
 import { faces } from '@/world/faces';
 import { withoutNote } from '@/world/fame';
 import { overlap, recall } from '@/world/journal';
+import { orgOf } from '@/world/orgs';
 import { inWords } from '@/world/pictures/look';
 import { accountById, accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
+import { speaksFor } from './audience';
 import { CATALOGUE } from './catalogue';
 import { finalMetrics } from './metrics';
 import { wantedGifs } from './pictures';
@@ -108,13 +110,30 @@ export const pointsMade = (said: StoredPost[]): string[] =>
 export const madeText = (made: string[]): string =>
   made.length ? `<points_made>\n${made.join('\n')}\n</points_made>` : '';
 
+/** What had failed at the company of an account works again by now. False when nothing had failed. */
+function worksAgain(post: StoredPost): boolean {
+  const author = accountById(post.authorId);
+  const speaker = author && speaksFor(author, post.text);
+  const org = speaker && orgOf(speaker);
+  const failed = org
+    ? (tryService('status')?.outages?.(post.createdAt - 2 * DAY) ?? []).filter(
+        ({ domain, from }) => domain === org.domain && from <= post.createdAt
+      )
+    : [];
+  return failed.length > 0 && failed.every(({ endedAt = Infinity }) => endedAt <= post.createdAt);
+}
+
 /** Trouble of the same day hangs over whatever its author says next. In the list of earlier posts it is overlooked. */
 function shadowOf(post: StoredPost): string {
   const bad = postsBy(post.authorId, post.createdAt).find(
     ({ id, mood = 0, createdAt }) => id !== post.id && mood <= -0.3 && post.createdAt - createdAt < 10 * HOUR
   );
   return bad
-    ? `\n${describeAge(post.createdAt - bad.createdAt)} before this the same account wrote: "${bad.text.replace(/\s+/g, ' ').slice(0, 220)}", and people took it badly. If something is broken, gone, dearer or somebody was harmed, and neither this post nor one after that says it is over, then it is NOT over, and everybody here reads this post against it. A post about the trouble itself is answered as what it says. But a joke, a jab or a boast now counts as bad news in the sense of <standing>, and backfires: two or three laugh all the same, all the others ask in their own words whether this is what the author has time for, hold that post next to it, throw the joke back at the author, or say what they themselves are waiting for since then.`
+    ? `\n${describeAge(post.createdAt - bad.createdAt)} before this the same account wrote: "${bad.text.replace(/\s+/g, ' ').slice(0, 220)}", and people took it badly. ${
+        worksAgain(post)
+          ? 'What had failed then works again by now, and everybody here knows it: nobody writes as if it were still down. But if something is gone, dearer or somebody was harmed, that is NOT over as long as neither this post nor one after that says so, and'
+          : 'If something is broken, gone, dearer or somebody was harmed, and neither this post nor one after that says it is over, then it is NOT over, and'
+      } everybody here reads this post against it. A post about the trouble itself is answered as what it says. But a joke, a jab or a boast now counts as bad news in the sense of <standing>, and backfires: two or three laugh all the same, all the others ask in their own words whether this is what the author has time for, hold that post next to it, throw the joke back at the author, or say what they themselves are waiting for since then.`
     : '';
 }
 

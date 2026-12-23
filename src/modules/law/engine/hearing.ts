@@ -2,10 +2,11 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
+import { byTheirName } from '@/world/player';
 import { usd } from '@/world/money';
 import { homeOf } from './cast';
 import { change, courtDay, enter, opponentOf, theirSide } from './docket';
-import { isCriminal, notInCourt, trialDirection, trialOutcomes, trialText } from './criminal';
+import { isCriminal, notInCourt, trialDirection, trialOutcomes, trialText, wakeStuck } from './criminal';
 import { defence } from './defence';
 import { closeCase, dropVisit, enterJudgment } from './judgment';
 import { levy } from './money';
@@ -36,6 +37,11 @@ const nameOfHearing = (file: LegalCase): string =>
           ? 'Arbitration hearing'
           : 'Hearing';
 
+const comeYourself = (): string =>
+  tryService('justice')?.held()
+    ? 'You are in custody and will be brought there.'
+    : 'You have to come yourself. If you do not appear, a warrant is issued.';
+
 /** The court sets a date and tells everybody. */
 export function setHearing(caseId: Id, wanted: Ms, now: Ms = clock.now(), why?: string): void {
   const file = caseOf(caseId);
@@ -61,12 +67,13 @@ export function setHearing(caseId: Id, wanted: Ms, now: Ms = clock.now(), why?: 
       by: 'court',
       kind: 'notice',
       title: `${moved ? 'Notice of new hearing date' : `Notice of ${nameOfHearing(file).toLowerCase()}`}: ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: homeOf().timezone })}`,
-      text: `${why ? `${why}\n\n` : ''}The ${nameOfHearing(file).toLowerCase()} in this matter is set for **${when}** before ${file.judge?.name ?? 'the court'}, ${court.name}, ${court.city}.\n\n${isCriminal(file) ? `The charge is ${file.cause}. You may bring a lawyer; if you cannot pay for one, ask for one before the hearing starts.` : 'Bring the documents you rely on.'} ${isCriminal(file) ? 'You have to come yourself. If you do not appear, a warrant is issued.' : file.playerIs === 'defendant' ? 'If you do not appear, the court can decide against you in your absence.' : 'If you do not appear, the court can dismiss your claim.'}${isCriminal(file) ? '' : ' A request to attend by video or to have the matter decided on the papers must be made before the hearing.'}`
+      text: `${why ? `${why}\n\n` : ''}The ${nameOfHearing(file).toLowerCase()} in this matter is set for **${when}** before ${file.judge?.name ?? 'the court'}, ${court.name}, ${court.city}.\n\n${isCriminal(file) ? `The charge is ${file.cause}. You may bring a lawyer; if you cannot pay for one, ask for one before the hearing starts.` : 'Bring the documents you rely on.'} ${isCriminal(file) ? comeYourself() : file.playerIs === 'defendant' ? 'If you do not appear, the court can decide against you in your absence.' : 'If you do not appear, the court can dismiss your claim.'}${isCriminal(file) ? '' : ' A request to attend by video or to have the matter decided on the papers must be made before the hearing.'}`
     },
     'moved'
   );
   const updated = caseOf(caseId);
   if (updated) postNotice(updated, entry, now);
+  if (isCriminal(file)) tryService('justice')?.lift?.(caseId);
   plan(caseId, 'hearing', Math.max(now, at - 45 * DAY));
   // A lawyer who is any good sits down with the client before the day.
   plan(caseId, 'counsel', Math.max(now + HOUR, at - 2 * DAY), {
@@ -92,7 +99,8 @@ export async function arrangeHearing(file: LegalCase, now: Ms): Promise<void> {
     // The next courthouse on the map may be another one: the paper says which court sits, and that is where one goes.
     place: { ...found, name: courtOf(file).name },
     at: hearingAt,
-    until: hearingAt + 30 * MINUTE,
+    // Nobody who comes in a prison van is late by their own fault.
+    until: hearingAt + (isCriminal(file) && tryService('justice')?.held() ? 6 * HOUR : 30 * MINUTE),
     ...courtroom(file),
     binding: true,
     ref: file.id,
@@ -119,7 +127,7 @@ function courtroom(file: LegalCase): Pick<Visit, 'withIds' | 'situation' | 'note
     ].filter((id): id is Id => !!id),
     situation: isCriminal(file) ? trialText(file) : situationOf(file, courtOf(file).name),
     note: isCriminal(file)
-      ? `The charge: ${file.cause}.\nYou have to come yourself. If you do not, a warrant is issued.${file.bail ? `\nUntil then: ${file.bail}.` : ''}`
+      ? `The charge: ${file.cause}.\n${comeYourself()}${file.bail ? `\nUntil then: ${file.bail}.` : ''}`
       : `${file.docket}, ${file.court}${file.judge ? `, before ${file.judge.name}` : ''}.\nBring the papers you rely on. ${
           lawyer
             ? `${getActor(lawyer.lawyerId)?.name ?? 'Your lawyer'} will be there and can speak for you if you do not come.`
@@ -266,7 +274,7 @@ function ended(visit: Visit, summary: string): void {
       by: 'court',
       kind: 'minutes',
       title: `${nameOfHearing(file)} held`,
-      text: summary,
+      text: byTheirName(summary),
       heard: heard
         .get(visit.id)
         ?.slice(-18)
@@ -282,6 +290,7 @@ function ended(visit: Visit, summary: string): void {
   }
   if (!current) return;
   if (isCriminal(file)) return notInCourt(file, at);
+  const held = tryService('justice')?.held();
   const lawyer = engagementFor(file.id);
   if (lawyer && file.hearing?.counselAttends !== false) {
     enter(file.id, {
@@ -294,6 +303,13 @@ function ended(visit: Visit, summary: string): void {
     plan(file.id, 'decide', at + 5 * DAY);
     return;
   }
+  if (held)
+    return setHearing(
+      file.id,
+      Math.max(held.until, clock.now()) + 6 * DAY,
+      clock.now(),
+      `${file[file.playerIs].name} was in custody and could not come.`
+    );
   absent(file.id, at);
 }
 
@@ -364,7 +380,10 @@ export function defaultJudgment(caseId: Id, why: string, at: Ms): void {
 }
 
 export function startHearings(): Unsubscribe[] {
-  queueMicrotask(() => allCases().forEach(bringUpToDate));
+  queueMicrotask(() => {
+    allCases().forEach(bringUpToDate);
+    wakeStuck();
+  });
   return [
     ...(tryService('outside') ? [tryService('outside')!.outcomes(HEARING, hearingOutcomes)] : []),
     tryService('outside')?.direct?.(HEARING, direction) ?? (() => undefined),

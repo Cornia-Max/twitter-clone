@@ -16,7 +16,7 @@ import { stopRedirect } from './names/redirects';
 import { names, onHold } from './names/state';
 import { web } from './state';
 import { cleanDomain, registrableDomain } from './tlds';
-import type { DnsRecord, DomainRecord } from '@/contracts/web';
+import type { DnsRecord, DomainRecord, HostingProject } from '@/contracts/web';
 import type { Id } from '@/contracts/common';
 
 /**
@@ -212,6 +212,69 @@ export function connectDomain(projectId: Id, input: string): Pointed {
     did.push(...pointed.did);
   }
   return { ok: true, host: main, did };
+}
+
+/** How a domain stood before somebody changed it: on which projects, and what its records said. */
+export interface Before {
+  domain: string;
+  /** Names of this domain by project. */
+  projects: Record<Id, HostingProject['domains']>;
+  nameservers?: string[];
+  rows?: Omit<Row, 'id'>[];
+  /** Hosts Namecheap sent on to another address. */
+  redirects?: Record<string, { to: string; permanent: boolean }>;
+}
+
+const under = (apex: string, name: string): boolean => name === apex || name.endsWith(`.${apex}`);
+const keeperOf = (domain: DomainRecord): Omit<ZoneKeeper, 'keeps' | 'name'> =>
+  keepers.find((k) => k.keeps(domain)) ?? (cPanel.keeps(domain) ? cPanel : atRegistrar);
+
+export function rememberDomain(name: string): Before {
+  const apex = registrableDomain(cleanDomain(name));
+  const domain = ownedDomain(apex);
+  return {
+    domain: apex,
+    projects: Object.fromEntries(
+      Object.values(web.get().projects).flatMap(({ id, domains }) => {
+        const mine = domains.filter((one) => under(apex, one.name));
+        return mine.length ? [[id, mine.map((one) => ({ ...one }))]] : [];
+      })
+    ),
+    ...(domain && {
+      nameservers: [...domain.nameservers],
+      rows: keeperOf(domain)
+        .rows(domain)
+        .map(({ type, name: label, value }) => ({ type, name: label, value })),
+      redirects: Object.fromEntries(
+        Object.entries(names.get().redirects ?? {}).filter(([host]) => under(apex, host))
+      )
+    })
+  };
+}
+
+/** Everything about a domain as it was: the projects it was on, its records, its nameservers. */
+export function putBackDomain({ domain: apex, projects, nameservers, rows, redirects }: Before): void {
+  web.set((s) => {
+    for (const project of Object.values(s.projects))
+      project.domains = [
+        ...project.domains.filter((one) => !under(apex, one.name)),
+        ...(projects[project.id] ?? []).map((one) => ({ ...one }))
+      ];
+  });
+  const domain = ownedDomain(apex);
+  if (!domain || !rows || !nameservers) return;
+  if (nameservers.join() !== domain.nameservers.join()) setNameservers(domain.id, nameservers);
+  const zone = keeperOf(ownedDomain(apex) ?? domain);
+  const word = ({ type, name, value }: Omit<Row, 'id'>): string =>
+    `${type} ${labelOf(name, apex)} ${bare(value)}`;
+  const there = zone.rows(domain);
+  zone.remove(
+    domain,
+    there.filter((row) => !rows.some((one) => word(one) === word(row))).map(({ id }) => id)
+  );
+  for (const row of rows) if (!there.some((one) => word(one) === word(row))) zone.add(domain, row);
+  if (redirects && Object.keys(redirects).length)
+    names.set((s) => void (s.redirects = { ...s.redirects, ...redirects }));
 }
 
 /**

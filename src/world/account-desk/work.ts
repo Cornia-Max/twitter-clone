@@ -19,9 +19,10 @@ import { getPlayer, playerName } from '../player';
 import { powersOf } from '../powers';
 import { describeCompany } from '@/world/companies';
 import { areaAddress } from './address';
-import { complete, fileOf, homeOf, isApproved, isDecided } from './files';
+import { complete, customers, fileOf, homeOf, isApproved, isDecided } from './files';
 import { lookAt, siteNamedIn } from './look';
 import { planChanges } from './plans';
+import { machineChanges } from './machines';
 import { owedChanges } from './owed';
 import { othersConfirm, readHanded } from './proof';
 import {
@@ -30,6 +31,7 @@ import {
   heard,
   honest,
   listOf,
+  ownForm,
   plainLetter,
   plainly,
   renumbered,
@@ -146,14 +148,21 @@ refund: numbers of paid invoices whose money you really send back. Almost always
 bookings: something you keep for them from a day to a day (capacity, a room, a table, a slot). fromDays and forDays count from today.
 changes: actions out of <possible>, with amount and text as described there. They really happen in the account. Only when the terms and conditions for them are met.
 notice: one line that is shown to the customer in the product, only for something they have to know every time they open it (a payment that is late, a limit, a date). What is still missing is on the list and no notice. One from before goes away with this look, so repeat it as long as it holds. Otherwise null.
-promises: what you will still do later by hand, with days. You will be asked to do it then. Never what happens by itself: that something keeps running or stays reserved, a handover on its day, a bill, a shut-off. settled: the numbers of open promises that are done with this.
+promises: what you will still do later by hand, with days. You will be asked to do it then. A price, a quote or an answer you can work out from what your organisation really charges is given now and never promised. Never what happens by itself: that something keeps running or stays reserved, a handover on its day, a bill, a shut-off. settled: the numbers of open promises that are done with this.
 questions: every question in their newest message ("how much is it with less gpus"), each with the answer your side gives, in figures wherever there are figures: worked out from <account>, <procedure>, <possible> and <applicant>, never "tell us and we will quote". What you do not know is said to be so, with when they will hear. Empty when they asked nothing.
+How low your side can go with a price is your own secret: the customer hears the price you ask, and a lower one only when it is granted.
 tell: what the answer has to say about all this, in one to three plain sentences for your colleague who writes it, with every number. What they asked (a price, a date, how it goes on) is answered here as well, from <possible>, <procedure> and <account>.
 Names and facts that stand nowhere in the text do not exist: a company whose name was not given is "your company".`;
 
 /** Left alone, the same few names answer for every company there is. */
 const ON_DUTY =
   'Priya Tomas Hannah Kwame Ines Daniel Aisha Marek Lena Joel Renee Omar Sofia Grant Mei Luca'.split(' ');
+/** Two companies with the same first name at the desk would read like one person. */
+function onDuty(actor: Actor): string {
+  const taken = Object.values(customers.get().files).map(({ contact }) => contact?.name);
+  const free = ON_DUTY.filter((name) => !taken.includes(name));
+  return rng(actor.id).pick(free.length ? free : ON_DUTY);
+}
 
 const kinds = ['paper', 'website', 'money', 'answer'] as const;
 
@@ -249,7 +258,12 @@ export function matterOf(actor: Actor, said = '', offered?: Ability[]): Matter {
     actor,
     product,
     account,
-    possible: [...known, ...planChanges(actor, known), ...owedChanges(actor.id)],
+    possible: [
+      ...known,
+      ...planChanges(actor, known),
+      ...owedChanges(actor.id),
+      ...machineChanges(actor, !!product)
+    ],
     place: product?.place ?? areaAddress(actor)
   };
 }
@@ -347,9 +361,11 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
     happened && `<happened>\n${quoted(happened)}\n</happened>`,
     possible.length > 0 &&
       `<possible>\n${possible.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</possible>`,
-    !file?.contact && `On duty at this desk, if nobody has signed yet: ${rng(actor.id).pick(ON_DUTY)}.`,
+    !file?.contact && `On duty at this desk, if nobody has signed yet: ${onDuty(actor)}.`,
     possible.some(({ id }) => id === 'ring_player') &&
       wishForCall(asked?.text, asked && { actorId: actor.id, at: asked.at }),
+    file?.requirements.some((one) => one.state === 'missing' && ownForm(one)) &&
+      'A form or contract of your own side stands in <record> as missing. The customer never had it: it goes to them through DocuSign with the answer to this very mail as soon as the terms are clear, and tell says so instead of asking for it again.',
     // Who asks for machines and proposes a partnership in one mail hears something about both.
     !happened &&
       !!asked &&

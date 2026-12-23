@@ -3,22 +3,35 @@ import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
-import { connectMissing, connectorOf, detach, needsOf, setAuto, wiring, wiringOf } from '@/world/connect';
+import {
+  attach,
+  connectMissing,
+  connectorOf,
+  detach,
+  needsOf,
+  setAuto,
+  wiring,
+  wiringOf
+} from '@/world/connect';
 import { currentAccount } from '@/world/accounts';
+import { putBackDomain } from '../point';
 import { web } from '../state';
 import { actionNamed } from './actions';
 import { autoOf, codeWords, situation } from './facts';
+import { ownDomains } from './look';
 import { outcomeWords, testSite } from './outcome';
 import {
   buildPreview,
   chatForProject,
   ensureProject,
+  filesOf,
   followRepo,
   lookAt,
   projectOf,
   saveVersion,
   siteOfChat
 } from './project';
+import { emptyPromises } from './promises';
 import { chatOf, codeOf, patchChat, patchMessage, v0 } from './state';
 import { step } from './steps';
 import { complete, write } from './writing';
@@ -35,7 +48,15 @@ import type { Doing, Turn, Written } from './writing';
  */
 
 const ROUNDS = 10;
-const running = new Map<Id, { abort: AbortController; run: Run & { chatId: Id } }>();
+interface Running {
+  abort: AbortController;
+  run: Run & { chatId: Id };
+  /** Says at once that it was stopped, whatever is still being put away. */
+  halt(): void;
+}
+const running = new Map<Id, Running>();
+/** Work that was stopped and still brings the files into order. What comes next waits for it. */
+const tidying = new Map<Id, Promise<void>>();
 export const isWorking = (chatId: Id): boolean => running.has(chatId);
 
 export function newChat(title = 'New chat'): Chat | null {
@@ -73,7 +94,7 @@ export async function connectAll(chatId: Id, run?: Run): Promise<string[]> {
       if (met || !connector?.open.make || connector.account(site) || !autoOf(chatId)) continue;
       const tick = step(run, 'connect', `Opening an account at ${connector.name}`);
       try {
-        await connector.open.make();
+        await connector.open.make(site);
         tick.done(`Opened an account at ${connector.name}`);
       } catch (error) {
         const why = error instanceof Error ? error.message : 'It did not answer.';
@@ -114,6 +135,7 @@ export async function publish(chatId: Id): Promise<string | null> {
   publishing.add(chatId);
   try {
     await followRepo(chatId);
+    if (autoOf(chatId)) await connectAll(chatId);
     const done = await actionNamed('publish')!.run(
       {},
       {
@@ -199,7 +221,7 @@ async function act(run: Run & { chatId: Id }, { action, args }: Doing, confirmed
   }
   if (done.offer) {
     tick.drop();
-    offer(run, { action, args, ...done.offer });
+    offer(run, { action, ...done.offer, args: { ...args, ...done.offer.args } });
     return { ok: false, waits: true, said: `${action}: ${done.say}` };
   }
   if (done.ok) tick.done(done.label, done.undo);
@@ -280,26 +302,48 @@ const troubleOf = (error: unknown): { kind: Trouble; text: string } =>
 
 const spent = (): number => usage.get().totalUsd;
 
-/** An earlier answer as Claude gets to read it: what it said and what was really done. */
-function saidBefore({ by, text, steps, trouble, offers, outcome }: Message): Turn {
-  if (by === 'you') return { role: 'user', content: text };
+/** What really ran for an earlier answer. */
+function factsOf({ steps, trouble, offers, outcome }: Message): string {
   const done = (steps ?? [])
     .filter(({ state, kind }) => state === 'done' && kind !== 'think' && kind !== 'file')
     .map(({ label, undone }) => (undone ? `${label} (taken back by the person)` : label));
+  const wrote = (steps ?? []).filter(({ state, kind }) => state === 'done' && kind === 'file').length;
   const open = (offers ?? []).filter(({ state }) => state === 'open').map(({ label }) => label);
-  return {
-    role: 'assistant',
-    content: [
-      text,
-      done.length && `[Done: ${done.join('; ')}]`,
-      trouble && `[Not finished: ${trouble.text}]`,
-      open.length && `[Buttons the person did not tap: ${open.join('; ')}]`,
-      outcome && `[${outcomeWords(outcome)}]`
-    ]
-      .filter(Boolean)
-      .join('\n')
-      .slice(0, 2500)
-  };
+  return [
+    done.length || wrote
+      ? `What ran for your last answer: ${[wrote && `${wrote} files written`, ...done].filter(Boolean).join('; ')}.`
+      : 'For your last answer nothing ran: no file was written, nothing was published or changed.',
+    trouble && `It was not finished: ${trouble.text}`,
+    open.length && `Buttons the person did not tap: ${open.join('; ')}.`,
+    outcome && outcomeWords(outcome)
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 2000);
+}
+
+/**
+ * The conversation so far. What ran stands with the words of the person, as a fact of the app: Claude copies whatever
+ * its own earlier answers look like.
+ */
+function talkSoFar(messages: Message[]): { turns: Turn[]; facts: string } {
+  const turns: Turn[] = [];
+  let facts = '';
+  for (const message of messages) {
+    if (message.by === 'you') {
+      turns.push({
+        role: 'user',
+        content: [facts && `<what-happened>\n${facts}\n</what-happened>`, message.text]
+          .filter(Boolean)
+          .join('\n\n')
+      });
+      facts = '';
+    } else if (turns.length) {
+      turns.push({ role: 'assistant', content: message.text.slice(0, 2500) || '…' });
+      facts = factsOf(message);
+    }
+  }
+  return { turns, facts };
 }
 
 export interface Extra {
@@ -331,29 +375,51 @@ export async function ask(
     signal: abort.signal,
     asked: [before, text].filter(Boolean).join('\n')
   };
-  running.set(chatId, { abort, run });
-  const history = chat.messages.slice(-8).map(saidBefore);
+  const history = talkSoFar(chat.messages.slice(-8));
   patchChat(chatId, (c) => {
     c.at = now;
     if (!c.messages.length && !c.projectId) c.title = text.slice(0, 60);
     for (const message of c.messages)
-      for (const one of message.offers ?? []) if (one.state === 'open') one.state = 'gone';
+      for (const one of message.offers ?? [])
+        // What costs money stays on offer until they take it. Everything else belongs to the last answer.
+        if (one.state === 'open' && actionNamed(one.action)?.kind !== 'pay') one.state = 'gone';
     c.messages.push(
       { id: newId('msg'), at: now, by: 'you', text, ...(pictures.length && { pictures }) },
       mine
     );
   });
-  const finish = (change: (message: Message) => void): void =>
+  let over = false;
+  const finish = (change: (message: Message) => void): void => {
+    if (over) return;
+    over = true;
     patchMessage(run.chatId, mine.id, (message) => {
       message.ms = performance.now() - started;
       message.usd = Math.max(0, spent() - usdBefore);
       for (const one of message.steps ?? []) if (one.state === 'run') one.state = 'fail';
       change(message);
     });
+  };
+  let tidy = (): void => undefined;
+  const me: Running = {
+    abort,
+    run,
+    halt() {
+      abort.abort();
+      finish((m) => {
+        m.state = 'failed';
+        m.trouble = PROBLEMS.aborted;
+      });
+      running.delete(run.chatId);
+      tidying.set(run.chatId, new Promise<void>((done) => (tidy = done)));
+    }
+  };
+  running.set(chatId, me);
 
   try {
+    await tidying.get(chatId);
+    if (abort.signal.aborted) throw new BrainError('aborted', 'Canceled');
     await followRepo(chatId);
-    await work(run, text, history, await sightsOf(chatId, pictures), where, offers);
+    const idle = await work(run, text, history, await sightsOf(chatId, pictures), where, offers);
     const { broken } = chatOf(run.chatId) ?? {};
     finish((m) => {
       m.state = broken?.length && m.version ? 'failed' : 'done';
@@ -362,21 +428,25 @@ export async function ask(
           kind: 'broken',
           text: `I could not repair this by myself: ${broken![0].slice(0, 300)}`
         };
+      else if (idle) m.trouble = { kind: 'idle', text: 'Nothing was changed. This was only an answer.' };
     });
   } catch (error) {
     const { chatId: at } = run;
+    // Said first, put in order afterwards: whoever pressed Stop or lost the connection does not wait for a build.
+    finish((m) => {
+      m.state = 'failed';
+      m.trouble = troubleOf(error);
+    });
     if (!chatOf(at)?.foreign && (await vfs.exists(codeOf(at), '/app/page.tsx'))) {
       ensureProject(at);
       await complete(at).catch(() => undefined);
       await buildPreview(at).catch(() => null);
     }
     if (!(error instanceof BrainError)) console.error('[v0]', error);
-    finish((m) => {
-      m.state = 'failed';
-      m.trouble = troubleOf(error);
-    });
   } finally {
-    running.delete(run.chatId);
+    if (running.get(run.chatId) === me) running.delete(run.chatId);
+    tidying.delete(run.chatId);
+    tidy();
   }
 }
 
@@ -390,8 +460,9 @@ const pagesOf = (chat: Chat, first: boolean): string[] => [
 async function settle(
   run: Run,
   { missed }: Written,
-  first: boolean
-): Promise<{ said: string[]; ok: boolean }> {
+  first: boolean,
+  promised: boolean
+): Promise<{ said: string[]; ok: boolean; promised?: boolean }> {
   const { chatId } = run;
   if (missed.length)
     return {
@@ -416,26 +487,87 @@ async function settle(
   const wrong = await lookAt(chatId, pagesOf(chat, first));
   if (wrong.length)
     return { ok: false, said: [...said, `The pages show problems, repair them:\n${wrong.join('\n')}`] };
+  const empty = promised || chat.foreign ? [] : emptyPromises(await filesOf(chatId), chat.kits);
+  if (empty.length)
+    return {
+      ok: false,
+      promised: true,
+      said: [
+        ...said,
+        `The pages promise what the site cannot do. Build it, or say only what is true:\n${empty.join('\n')}`
+      ]
+    };
   return {
     ok: true,
     said: [...said, 'The files are written, the code compiles and the pages look right in the preview.']
   };
 }
 
+/** Resolves with whether nothing at all was done although the answer sounded like work. */
 async function work(
   run: Run & { chatId: Id },
   text: string,
-  history: Turn[],
+  { turns: earlier, facts }: ReturnType<typeof talkSoFar>,
   pictures: Sight[],
   where: string | undefined,
   offers: Extra['offers']
-): Promise<void> {
+): Promise<boolean> {
   const { signal } = run;
-  const turns = [...history];
+  const turns = [...earlier];
   const failures = new Map<string, number>();
   let version: number | undefined;
   let changed = false;
   let outcome: Outcome | undefined;
+  let connected = false;
+  let promised = false;
+  /** Something was written, done or proposed for this request. */
+  let ran = false;
+  const reminded: string[] = [];
+  const texts = { gone: new Set<string>(), added: new Set<string>() };
+
+  /** What speaks against stopping here, as facts. Nothing when the work is really at its end. */
+  const unfinished = ({ end, words }: Written): [kind: string, text: string] | undefined => {
+    const chat = chatOf(run.chatId)!;
+    const project = projectOf(run.chatId);
+    const auto = autoOf(run.chatId);
+    if (!ran && (end === undefined || end === 'done') && reminded.filter((k) => k === 'idle').length < 2)
+      return [
+        'idle',
+        `NOTHING HAPPENED. Your answer had no tag for a file or an action, so nothing was written, published, moved or connected, and the person did not get to see your words. ${
+          auto
+            ? 'The switch is ON: their message is your go-ahead, you never need another yes. Do the work now, with tags, in this answer.'
+            : 'The switch is OFF: write the files now, and give the action as a tag, it becomes their button.'
+        } Only if their message really was just a question, answer it and end with <end why="answer"/>. If one thing nobody but they can decide keeps you from starting, ask exactly that and end with <end why="ask"/>.`
+      ];
+    if (!auto) return undefined;
+    if (changed && !chat.broken?.length && chat.published !== chat.current && !reminded.includes('offline'))
+      return [
+        'offline',
+        'What you wrote is NOT online: visitors still see what was there before. Publish it now, unless the person wanted to see it first; then say plainly that it is not online yet.'
+      ];
+    const bad = outcome?.items.filter(({ ok }) => !ok) ?? [];
+    if (bad.length && end !== 'ask' && !reminded.includes('broken'))
+      return [
+        'broken',
+        `This still does not work: ${bad.map(({ name, text: why }) => `${name}: ${why}`).join(' ; ')}. Repair it, or say in plain words what is in the way.`
+      ];
+    const asked = text.toLowerCase();
+    const missing = ownDomains().find(
+      ({ name }) => asked.includes(name) && !project?.domains.some((d) => d.name === name)
+    );
+    if (
+      ran &&
+      project &&
+      missing &&
+      !words.toLowerCase().includes(missing.name) &&
+      !reminded.includes('domain')
+    )
+      return [
+        'domain',
+        `They named ${missing.name} in their message, and it is not on this project. Connect it if that is what they asked for.`
+      ];
+    return undefined;
+  };
 
   /** Carries out what was decided and says what came of it. */
   const doAll = async (todo: Doing[], confirmed = false): Promise<{ said: string[]; waits: boolean }> => {
@@ -457,6 +589,11 @@ async function work(
       if (one.action === 'connect-domain' && domain && unbought.has(domain)) {
         said.push(`connect-domain: not tried, ${domain} was not bought.`);
         continue;
+      }
+      // The site goes online with everything it needs, also when the switch was only turned on after it was written.
+      if (one.action === 'publish' && !connected && autoOf(run.chatId) && projectOf(run.chatId)) {
+        connected = true;
+        said.push(...(await connectAll(run.chatId, run)));
       }
       const result = await act(run, one, confirmed);
       said.push(result.said);
@@ -504,7 +641,9 @@ async function work(
         true
       )
     : undefined;
+  if (taken) ran = true;
   let prompt = [
+    facts && `<what-happened>\n${facts}\n</what-happened>`,
     await situation(run.chatId, text, where),
     await codeWords(run.chatId, text),
     `The person writes:\n${text}`,
@@ -524,16 +663,32 @@ async function work(
       round === 1 ? 'Thinking' : 'Deciding what comes next'
     );
     turns.push({ role: 'user', content: prompt }, { role: 'assistant', content: answer.raw });
+    const wrote = answer.paths.length > 0 || answer.missed.length > 0 || answer.more;
+    if (wrote || answer.todo.length) ran = true;
+    else if (round < ROUNDS) {
+      const left = unfinished(answer);
+      if (left) {
+        reminded.push(left[0]);
+        prompt = `${left[1]}\n\nThe switch is ${autoOf(run.chatId) ? 'ON' : 'OFF'}.`;
+        continue;
+      }
+    }
     if (answer.words) patchMessage(run.chatId, run.messageId, (m) => void (m.text = answer.words));
-    if (round > ROUNDS) return;
+    const idle = !ran && answer.end !== 'answer' && answer.end !== 'ask';
+    if (round > ROUNDS) return idle;
 
     const said: string[] = [];
     let good = true;
-    const wrote = answer.paths.length > 0 || answer.missed.length > 0 || answer.more;
     if (wrote) {
       ensureProject(run.chatId);
       await complete(run.chatId);
-      const result = await settle(run, answer, first);
+      connected = true;
+      const result = await settle(run, answer, first, promised);
+      promised ||= !!result.promised;
+      if (!first) {
+        for (const one of answer.texts.gone) if (!texts.added.delete(one)) texts.gone.add(one);
+        for (const one of answer.texts.added) if (!texts.gone.delete(one)) texts.added.add(one);
+      }
       good = result.ok;
       said.push(...result.said);
       const chat = chatOf(run.chatId)!;
@@ -562,21 +717,31 @@ async function work(
       const chat = chatOf(run.chatId)!;
       if (changed && !autoOf(run.chatId) && chat.published !== chat.current && !chat.broken)
         offer(run, { action: 'publish', args: {}, label: 'Publish' });
-      return;
+      return idle;
     }
     // Everything left is the person's decision, and they were told so in the same answer.
-    if (waits && !wrote && answer.words) return;
+    if (waits && !wrote && answer.words) return false;
+    const cut = (list: Set<string>): string =>
+      [...list]
+        .slice(0, 12)
+        .map((one) => `"${one.slice(0, 160)}"`)
+        .join(' ');
     prompt = [
       `RESULTS\n${said.join('\n\n')}`,
+      wrote &&
+        !!texts.gone.size &&
+        `Sentences your changes took off the pages: ${cut(texts.gone)}\nSentences that are new there: ${cut(texts.added)}\nPut back what nobody asked you to change, or name it in your last answer.`,
       `The switch is ${autoOf(run.chatId) ? 'ON' : 'OFF'}.`,
       round === ROUNDS
-        ? 'That was the last step for now. Say in one to three sentences where it stands and what is still in the way. No tags.'
-        : 'Go on if something is missing for what the person asked. If it is all there, or only they can decide, write the last answer without tags.'
-    ].join('\n\n');
+        ? 'That was the last step for now. Say in one to three sentences where it stands and what is still in the way, and end with <end why="done"/>.'
+        : 'Go on if something is missing for what the person asked. If it is all there, write the last answer: one to three short sentences and <end why="done"/>. If only they can decide something, <end why="ask"/>.'
+    ]
+      .filter(Boolean)
+      .join('\n\n');
   }
 }
 
-export const stop = (chatId: Id): void => running.get(chatId)?.abort.abort();
+export const stop = (chatId: Id): void => running.get(chatId)?.halt();
 
 /* ---------------------------------------------------------- buttons ----------------------------------------------- */
 
@@ -598,21 +763,32 @@ export function setDoAll(chatId: Id, on: boolean): void {
   if (project) setAuto(project.id, on);
   else patchChat(chatId, (c) => void (c.auto = on));
   if (!on || running.has(chatId)) return;
+  void catchUp(chatId);
+}
+
+/** The switch was turned on: what waited for a tap runs now, and the site gets the accounts it needs. */
+async function catchUp(chatId: Id): Promise<void> {
+  const chat = chatOf(chatId)!;
   const newest = chat.messages.at(-1);
   const open = (newest?.offers ?? []).filter(
     ({ state, action }) => state === 'open' && actionNamed(action)?.kind === 'do'
   );
-  if (open.length) {
+  const site = await siteOfChat(chatId);
+  const missing = !!site && needsOf(site).some(({ met, service }) => !met && !!connectorOf(service));
+  if (running.has(chatId) || !autoOf(chatId)) return;
+  // Nobody has said anything here yet: a setting, not an order.
+  if (!chat.messages.length || (!open.length && !missing)) {
+    if (projectOf(chatId) && (await connectAll(chatId)).length) await refresh(chatId);
+    return;
+  }
+  const todo = open.map(({ action, args }) => ({ action, args }));
+  if (missing && !chat.broken?.length && !todo.some(({ action }) => action === 'publish'))
+    todo.unshift({ action: 'publish', args: {} });
+  if (open.length)
     patchMessage(chatId, newest!.id, (m) => {
       for (const one of m.offers ?? []) if (open.some(({ id }) => id === one.id)) one.state = 'done';
     });
-    void ask(chatId, 'Do it all for me.', [], {
-      offers: open.map(({ action, args }) => ({ action, args }))
-    });
-  } else if (project)
-    void connectAll(chatId).then((said) => {
-      if (said.length) return refresh(chatId);
-    });
+  await ask(chatId, 'Do it all for me.', [], { offers: todo });
 }
 
 /** Takes one step back. */
@@ -644,6 +820,14 @@ export async function undo(chatId: Id, messageId: Id, stepId: Id): Promise<void>
     case 'service': {
       const site = await siteOfChat(chatId);
       if (site) await detach(site, back.service);
+      break;
+    }
+    case 'names':
+      putBackDomain(back.before);
+      break;
+    case 'connect': {
+      const site = await siteOfChat(chatId);
+      if (site) await attach(site, back.service).catch(() => undefined);
     }
   }
   patchMessage(chatId, messageId, (m) => {

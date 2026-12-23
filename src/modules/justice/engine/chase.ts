@@ -1,20 +1,21 @@
 import { bus } from '@/kernel/bus';
-import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
-import { chaos, hash } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
+import { chaos } from '@/kernel/rng';
+import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { os } from '@/os/api';
 import { criminalLaw } from '@/world/criminal-law';
-import { rememberActor } from '@/world/actors';
 import { publishHeadline } from '@/world/headlines';
 import { localName } from '@/world/local-names';
-import { persona } from '@/world/personas';
-import { getPlayer, playerName, simulatedPhoneNumber } from '@/world/player';
+import { localTime } from '@/world/orgs';
+import { fullName } from '@/world/personas';
+import { getPlayer, playerName } from '@/world/player';
+import { policeIn } from '@/world/police';
 import { forceHere } from './calls';
+import { officersOf } from './custody';
 import { fileText, justice, note } from './state';
 import type { Ability } from '@/contracts/actors';
-import type { Id, Unsubscribe } from '@/contracts/common';
-import type { Officer } from '@/contracts/justice';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Place, Visit } from '@/contracts/outside';
 
 declare module '@/kernel/scheduler' {
@@ -48,22 +49,94 @@ export function want({ why, caseId }: { why: string; caseId?: Id }): void {
     importance: 0.3,
     tags: ['police', 'warrant']
   });
-  schedule('justice.fetch', { tries: 0 }, { in: chaos.float(2, 14) * HOUR, key: 'justice:fetch' });
+  again(0, [2, 14]);
 }
 
-const again = (tries: number, hours: [number, number]): void =>
-  void schedule('justice.fetch', { tries }, { in: chaos.float(...hours) * HOUR, key: 'justice:fetch' });
+/** There is a new day in court: nobody is fetched for the old one any more. */
+export function lift(caseId: Id): void {
+  const { wanted } = justice.get();
+  if (wanted?.caseId !== caseId) return;
+  cancelTask('justice:fetch');
+  cancelTask('justice:knock');
+  justice.set((s) => {
+    s.wanted = null;
+    s.car = null;
+    s.team = null;
+  });
+  note({
+    office: 'police',
+    kind: 'court',
+    ref: `warrant:${caseId}`,
+    by: 'the court',
+    text: `The warrant against ${playerName()} was lifted: there is a new date in court.`
+  });
+}
+
+/** Nobody rings at three in the morning because of a missed date. In many countries it is not even allowed. */
+const DAY_STARTS = 6.6;
+const DAY_ENDS = 20.5;
+function whenPeopleRing(at: Ms, timezone: string): Ms {
+  const { hour } = localTime(timezone, at);
+  if (hour >= DAY_STARTS && hour <= DAY_ENDS) return at;
+  const wait = hour < DAY_STARTS ? DAY_STARTS - hour : 24 - hour + DAY_STARTS;
+  return at + (wait + chaos.float(0, 2.5)) * HOUR;
+}
+
+/** A search never ends by itself. It only slides further down the pile. */
+function again(tries: number, hours: [number, number]): void {
+  const span: [number, number] =
+    tries >= 20 ? [72, 240] : tries >= 8 ? [Math.max(24, hours[0]), Math.max(72, hours[1])] : hours;
+  const here = tryService('outside')?.whereabouts().place ?? getPlayer()?.home;
+  schedule(
+    'justice.fetch',
+    { tries },
+    {
+      at: whenPeopleRing(clock.now() + chaos.float(...span) * HOUR, here?.timezone || 'UTC'),
+      key: 'justice:fetch'
+    }
+  );
+}
 
 /** What the network knows of a phone: only while it is switched on and not in airplane mode. */
 const phonePlace = (): Place | undefined =>
   os.get().quick.airplane ? undefined : tryService('outside')?.whereabouts().place;
 
+/** The warrant was in the news. Where people are, somebody looks twice; at home it is whoever lives opposite. */
+function recognisedBySomebody(tries: number): Place | undefined {
+  const { place, since, travellingTo } = tryService('outside')?.whereabouts() ?? {};
+  if (
+    !place ||
+    travellingTo ||
+    clock.now() - (since ?? 0) < HOUR ||
+    !chaos.chance(Math.min(0.5, 0.18 + tries * 0.04))
+  )
+    return undefined;
+  const seed = `justice:witness:${place.id}`;
+  const name = localName(seed, place.countryCode)?.name ?? fullName(seed);
+  note({
+    office: 'police',
+    kind: 'hint',
+    ref: `seen:${tries}`,
+    by: place.kind === 'home' ? `${name}, who lives opposite` : name,
+    text: `Rang the police: somebody who looks like ${playerName()} is at ${place.kind === 'street' ? `a corner in ${place.city}` : place.name}.`
+  });
+  return place;
+}
+
 function fetch(tries: number): void {
   const outside = tryService('outside');
-  if (!outside || !justice.get().wanted || tries > 20) return;
+  if (!outside || !justice.get().wanted) return;
+  const now = clock.now();
   const { place, travellingTo } = outside.whereabouts();
+  const due = whenPeopleRing(now, place.timezone);
+  if (due > now) return void schedule('justice.fetch', { tries }, { at: due, key: 'justice:fetch' });
+  justice.set((s) => void (s.wanted && (s.wanted.searchedAt = now)));
   if (travellingTo) return again(tries, [0.5, 2]);
-  const target = tries ? phonePlace() : (outside.home?.() ?? place);
+  const home = outside.home?.() ?? place;
+  // First the address, then the phone, then whoever has seen them, and now and then the address again.
+  const target = tries
+    ? (phonePlace() ?? recognisedBySomebody(tries) ?? (tries % 3 === 0 ? home : undefined))
+    : home;
   if (!target || target.countryCode !== (getPlayer()?.home.countryCode ?? target.countryCode))
     return again(tries + 1, [10, 40]);
   if (target.id !== place.id) {
@@ -88,30 +161,26 @@ export function recognised(place: Place): void {
   schedule('justice.knock', { tries: 0, place }, { in: 2 * MINUTE, key: 'justice:knock' });
 }
 
-function officers(place: Place): Officer[] {
-  return [0, 1].map((i): Officer => {
-    const seed = `justice:officer:${place.city}:${i}:${Math.floor(clock.now() / (7 * DAY))}`;
-    const base = persona(seed);
-    const local = localName(seed, place.countryCode);
-    const actor = rememberActor({
-      ...base,
-      id: `justice_${base.id}`,
-      name: local?.name ?? base.name,
-      avatarUrl: undefined,
-      handles: { phone: simulatedPhoneNumber(seed) },
-      headline: `Constable, ${forceHere().name}`,
-      occupation: `police officer, ${forceHere().name}`,
-      location: place.city
-    });
+/** How two officers walk up to somebody, depending on where that is. */
+function approach(place: Place, second: string): { sign: string; says: string; title: string } {
+  const name = playerName();
+  if (place.kind === 'home')
     return {
-      actorId: actor.id,
-      name: actor.name,
-      rank: 'Constable',
-      badge: String(1000 + (hash(seed) % 8999)),
-      presents: local?.presents ?? 'neutral',
-      age: i ? 'young' : 'middle'
+      title: 'The police, with a warrant',
+      sign: 'A car door, then another. Hard knocks. Blue light runs over the ceiling.',
+      says: `Police. We are looking for ${name}. Open the door, please.`
     };
-  });
+  if (place.kind === 'street')
+    return {
+      title: 'The police stop you',
+      sign: `A police car pulls up at the kerb beside you. Two officers get out, and ${second} stays a step behind you.`,
+      says: `Good day. Police. Are you ${name}? Stay where you are, please, and show me something with your name on it.`
+    };
+  return {
+    title: 'Two police officers come up to you',
+    sign: `Two police officers come in and look around. Somebody nods in your direction, and the talk at ${place.name} gets quieter.`,
+    says: `Excuse me. Police. You are ${name}? Come outside with us for a moment, please.`
+  };
 }
 
 function knock(tries: number, place: Place): void {
@@ -121,18 +190,19 @@ function knock(tries: number, place: Place): void {
   if (!outside || !wanted) return;
   const here = outside.whereabouts();
   if (here.place.id !== place.id || here.travellingTo) return again(tries + 1, [3, 20]);
-  const team = officers(place);
+  const team = officersOf(place);
+  const { title, sign, says } = approach(place, team[1].name);
   outside.arrive({
     kind: WARRANT,
-    title: 'The police, with a warrant',
+    title,
     place,
     until: clock.now() + 12 * MINUTE,
     withIds: team.map(({ actorId }) => actorId),
-    situation: `${team.map(({ rank, name, badge }) => `${rank} ${name} (${badge})`).join(' and ')} of ${forceHere().name} come with a warrant: ${playerName()} ${wanted.why}. They show it when asked. They are not here to discuss the matter: whoever is named in it comes along, calmly if possible. If the player comes by themselves, that is noted in their favour.\nThe file:\n${fileText('police', 8)}\nThe law: ${criminalLaw(place.countryCode).hold}`,
+    situation: `${team.map(({ rank, name, badge }) => `${rank} ${name} (${badge})`).join(' and ')} of ${policeIn(place).name} come with a warrant: ${playerName()} ${wanted.why}. They show it when asked. ${place.kind === 'home' ? '' : `They have found the player at ${place.kind === 'street' ? 'the side of a street' : place.name}: there is no door to open, people are watching, and they would rather settle it quietly outside. `}They are not here to discuss the matter: whoever is named in it comes along, calmly if possible. If the player comes by themselves, that is noted in their favour.\nThe file:\n${fileText('police', 8)}\nThe law: ${criminalLaw(place.countryCode).hold}`,
     ref: `warrant:${tries}`,
     arrival: {
-      sign: 'A car door, then another. Hard knocks. Blue light runs over the ceiling.',
-      says: `Police. We are looking for ${playerName()}. Open the door, please.`,
+      sign,
+      says,
       by: team[0].actorId,
       people: Object.fromEntries(
         team.map(({ actorId, presents, age }, i) => [
@@ -182,9 +252,10 @@ function warrantOutcomes(visit: Visit): Ability[] {
           reason: text.trim() || `a warrant: ${wanted.why}`,
           officers: team.officers,
           forceId: '',
-          force: forceHere().name,
+          force: policeIn(visit.place).name,
           maxFineCents: 100_000,
-          facts: [`There was a warrant: ${playerName()} ${wanted.why}.`]
+          facts: [`There was a warrant: ${playerName()} ${wanted.why}.`],
+          ...(wanted.caseId && { caseId: wanted.caseId })
         };
         schedule('justice.book', { taken }, { in: SECOND });
         return `${team.officers[0].rank} ${team.officers[0].name} arrested ${playerName()} on the warrant. They go to the station.`;
@@ -195,6 +266,20 @@ function warrantOutcomes(visit: Visit): Ability[] {
 
 export function startChase(): Unsubscribe[] {
   const outside = tryService('outside');
+  // Searches that had come to an end in an older version go on.
+  queueMicrotask(() => {
+    const { wanted, custody } = justice.get();
+    if (
+      wanted &&
+      !custody &&
+      !pendingTasks('justice.fetch').length &&
+      !pendingTasks('justice.knock').length &&
+      !tryService('outside')
+        ?.visits()
+        .some(({ kind, status }) => kind === WARRANT && ['open', 'here'].includes(status))
+    )
+      again(1, [6, 30]);
+  });
   return [
     ...(outside ? [outside.outcomes(WARRANT, warrantOutcomes)] : []),
     outside?.direct?.(WARRANT, (_, { door, turns }) => ({

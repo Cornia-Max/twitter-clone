@@ -83,7 +83,7 @@ export interface Connector {
     label: string;
     run(): Promise<void> | void;
     /** Opens one on the spot with what is known about the player, when they said that v0 does everything. */
-    make?(): Promise<void>;
+    make?(site?: Site): Promise<void>;
   };
   /** Makes what is missing at the service and returns the values. Doing it twice gives the same things, not two of them. */
   attach(

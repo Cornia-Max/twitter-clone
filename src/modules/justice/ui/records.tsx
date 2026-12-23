@@ -44,7 +44,7 @@ const Bar = ({ length }: { length: number }): React.JSX.Element => (
 
 /** Ranks with the names behind them. */
 const PEOPLE =
-  /((?:Constable|Sergeant|Corporal|Inspector|Officer|Garda|Detective|Det\.)\s+)([A-Z][\p{L}'-]+(?:\s[A-Z][\p{L}'-]+)?)/gu;
+  /((?:PC|Constable|Sergeant|Corporal|(?:Sub-)?Inspector|Officer|Garda|Detective|Det\.|Polizei(?:haupt)?kommissar(?:in)?|(?:Bezirksi|I)nspektor(?:in)?|Gardien(?:ne)? de la paix|Capitaine)\s+)([A-Z][\p{L}'-]+(?:\s[A-Z][\p{L}'-]+)?)/gu;
 
 function Redacted({ text }: { text: string }): React.JSX.Element {
   const parts: React.ReactNode[] = [];

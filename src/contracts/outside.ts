@@ -97,6 +97,8 @@ export interface SceneSoFar {
 export interface Direction {
   /** For the people of the scene. */
   text: string;
+  /** The last thing they are told before they go on: where it stands right now. */
+  now?: string;
   /** Why the player cannot simply walk out, as it is told to them. */
   stay?: string;
 }
@@ -109,8 +111,13 @@ export interface OutsideService {
    * knock. They wait until `until`, then the visit ends as missed.
    */
   arrive(visit: Omit<Visit, 'id' | 'status'> & { arrival: Arrival }): Visit;
-  /** The player is taken somewhere when the scene is over: in a police car, in an ambulance. */
-  takeAlong(to: Place, by: string): void;
+  /**
+   * The player is taken somewhere when the scene is over: in a police car, in an ambulance. `atOnce` does not wait for
+   * anybody to finish a sentence.
+   */
+  takeAlong(to: Place, by: string, options?: { atOnce?: boolean }): void;
+  /** The player turns to whoever is where they are, without an appointment. Says why when that is not possible. */
+  begin?(visit: Omit<Visit, 'id' | 'status'>): string | null;
   /** What is going on around the player right now, for somebody who hears about it. Undefined when they are alone. */
   around(): { place: Place; text: string } | undefined;
   /** Something about an open appointment is different now: who comes, what they know. Tells nobody. */

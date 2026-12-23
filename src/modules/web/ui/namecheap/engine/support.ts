@@ -2,7 +2,7 @@ import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { service } from '@/kernel/services';
 import { currentAccount } from '@/world/accounts';
 import { usd } from '@/world/money';
-import { web } from '../../../engine';
+import { priceOf, web } from '../../../engine';
 import { refundAbility } from '../../shared/refunds';
 import { startHelp } from '../../shared/support';
 import { cancelAbility, productFacts } from '../products/support';
@@ -14,9 +14,19 @@ export const SUPPORT = 'namecheap.support';
 
 const date = (at: number): string => new Date(at).toDateString();
 
+const COMMON = 'com net org io ai dev app co xyz tech cloud online shop store site info me us'.split(' ');
+/** Whoever asks for a price gets one: the desk has the same list as the shop. */
+const prices = (): string =>
+  `Prices for a new name, first year and then each year: ${COMMON.map((tld) => {
+    const { first, renewal, minYears } = priceOf(`examplename.${tld}`, REGISTRAR);
+    return `.${tld} ${usd(first)}, then ${usd(renewal)}${minYears > 1 ? ` (at least ${minYears} years)` : ''}`;
+  }).join(
+    '; '
+  )}. A total is these added up. Only names marked Premium in the search cost more, which shows there at once. Customers register and pay for names themselves in the search on namecheap.com, many at once with Beast Mode; nobody writes an invoice for them.`;
+
 function facts(): string {
   const account = currentAccount(SERVICE);
-  if (!account) return 'The writer is not signed in to a Namecheap account.';
+  if (!account) return `The writer is not signed in to a Namecheap account.\n${prices()}`;
   const mine = Object.values(web.get().domains).filter((d) => d.registrar === REGISTRAR && !d.releasedAt);
   const host = service('web');
   return [
@@ -28,6 +38,7 @@ function facts(): string {
           `${d.name}: ${host.domainStage(d)}, registered ${date(d.registeredAt)}, expires ${date(d.expiresAt)}, auto-renew ${d.autoRenew ? 'on' : 'off'} at ${usd(d.renewalCents)} a year, registrar lock ${d.locked === false ? 'off' : 'on'}, nameservers ${d.nameservers.join(' ')}${d.nameserversLiveAt && d.nameserversLiveAt > clock.now() ? ' (still propagating)' : ''}, records ${d.dns.map((r) => `${r.type} ${r.name} ${r.value}${r.liveAt > clock.now() ? ' (propagating)' : ''}`).join('; ') || 'none'}`
       ),
     ...productFacts(),
+    prices(),
     ...namecheap
       .get()
       .orders.slice(0, 5)

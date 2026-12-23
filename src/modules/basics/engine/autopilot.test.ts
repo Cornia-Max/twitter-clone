@@ -70,7 +70,8 @@ vi.mock('@/brain', () => ({
           says: 'Go on.',
           ...words.shift()
         };
-      if (task === 'autopilot.call.after' && settled) return settled;
+      if (task === 'autopilot.call.after' && settled)
+        return typeof settled === 'function' ? (settled as (prompt: string) => object)(prompt) : settled;
       if (picksUp && prompt.includes('is calling them right now'))
         return {
           ...{ decision: 'reply', messages: [picksUp], delayMinutes: 0, reaction: null, memory: null },
@@ -241,6 +242,23 @@ it('does what was agreed, also when nothing is left for the player to answer', a
   const found = await matterOf(pilotOf('co')!, line.matter);
   expect(found?.stamp).toBe(line.stamp);
   expect(found?.acts.map(({ id }) => id)).toContain('date');
+});
+
+it('asks the player whenever it has told somebody that the player decides', async () => {
+  const ask = {
+    ...{ because: 'Ann wants a yes or no.', usd: 0, yes: 'Say yes', says_yes: 'Yes, we take it.' },
+    ...{ no: 'Say no', says_no: 'No, thank you.' }
+  };
+  settled = (prompt: string) => settle({ ask: prompt.includes('would never know') ? ask : null });
+  words.push({
+    kind: 'loan',
+    says: 'That is for Alex to decide, and you will have an answer by six tonight. Goodbye.',
+    over: true
+  });
+  ring();
+  await pass(60_000);
+  expect(asked.filter(({ task }) => task === 'autopilot.call.after')).toHaveLength(2);
+  expect(autopilot.get().asks[0]).toMatchObject({ status: 'open', because: 'Ann wants a yes or no.' });
 });
 
 it('gives the call to the player who takes it over', async () => {

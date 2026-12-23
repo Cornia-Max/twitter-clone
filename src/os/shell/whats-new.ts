@@ -42,6 +42,30 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'v0-builds-a-real-shop',
+    at: '2026-12-23T09:14Z',
+    title: 'The AI builds a real shop',
+    text: 'Tell v0 what you sell. Buyers give an address and pay, everybody gets a letter, and you have a page with all orders. It also says plainly when something could not be done.',
+    app: 'v0',
+    open: { label: 'Open v0', app: 'v0' }
+  },
+  {
+    id: 'numbers-climb-while-you-watch',
+    at: '2026-12-23T09:12Z',
+    title: 'Watch a post take off',
+    text: 'Views and likes climb in front of you, also when answers come at once. Pictures people draw for a post no longer get lost, and nobody talks about an outage that is over.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/' }
+  },
+  {
+    id: 'rent-machines-from-any-cloud',
+    at: '2026-12-23T08:58Z',
+    title: 'Rent GPUs from any cloud',
+    text: 'Mail CoreWeave, Lambda or another cloud and order machines. Sign, pay, and on the first day every node waits in the customer area on their website, ready for ssh.',
+    app: 'gmail',
+    open: { label: 'Write a mail', app: 'gmail', path: '/' }
+  },
+  {
     id: 'your-own-network-runs',
     at: '2026-12-23T08:35Z',
     title: 'Test a model you built yourself',

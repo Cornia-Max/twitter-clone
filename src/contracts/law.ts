@@ -109,6 +109,19 @@ export interface Judgment {
   sentence?: string;
 }
 
+/** Something somebody has to go and do, or keep to, by order of a criminal court. */
+export interface Duty {
+  kind: 'service' | 'probation' | 'suspended' | 'bail';
+  /** Hours, meetings, or the days of prison that wait. */
+  total: number;
+  done: number;
+  missed: number;
+  until: Ms;
+  /** The next appointment. */
+  visitId?: Id;
+  over?: 'done' | 'broken';
+}
+
 /** A dispute before a court or an authority. Broken contracts have their own `Claim` (agreements.ts) until they are sued. */
 export interface LegalCase {
   id: Id;
@@ -132,6 +145,10 @@ export interface LegalCase {
   witnessIds?: Id[];
   /** What the accused is out on until the hearing. */
   bail?: string;
+  /** What they owe if they do not come. */
+  bailCents?: Cents;
+  /** What they have to do by order of a criminal court, and how far they are. */
+  duty?: Duty;
   /** The player's company when it is the party. */
   companyId?: Id;
   /** Legal ground in plain words: 'copyright infringement', 'unpaid wages'. */
@@ -180,6 +197,7 @@ export type NewCase = Pick<LegalCase, 'cause' | 'facts' | 'demandCents' | 'playe
   /** Criminal charges: the day in court, what the accused is out on, who saw it, and the papers of the police. */
   hearingAt?: Ms;
   bail?: string;
+  bailCents?: Cents;
   witnessIds?: Id[];
   papers?: { title: string; text: string }[];
 };
@@ -239,6 +257,8 @@ export interface LawService {
   ): { ok: true } | { ok: false; message: string };
   /** Who defends the player at the moment, and how well: for whoever plays them. */
   defence?(caseId?: Id): { id: Id; name: string; how: string } | undefined;
+  /** The court hears a case on another day. Undefined when there is nothing left to hear. */
+  adjourn?(caseId: Id, at: Ms, why: string): Ms | undefined;
   /** What somebody already is to the player in a legal matter: their lawyer, the other side's, the judge. */
   roleOf?(actorId: Id): string | undefined;
   /** An office people complain to and that can open a file; nobody is its customer. */

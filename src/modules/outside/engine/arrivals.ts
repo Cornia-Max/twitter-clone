@@ -6,7 +6,7 @@ import { metresBetween } from './geo';
 import { line, transcript } from './scene-reducer';
 import { outside } from './state';
 import { currentTrip, ride } from './trips';
-import { begin, isThere, visitOf, visitsChanged } from './visits';
+import { begin, conclude, isThere, visitOf, visitsChanged } from './visits';
 import type { Arrival, Place, Visit } from '@/contracts/outside';
 import type { Appointment, Scene, ScenePerson } from './types';
 
@@ -84,7 +84,10 @@ function walkIn(visit: Appointment, quietly = false): void {
     const { scene } = s;
     if (!scene) return;
     const first = Math.max(0, ...scene.people.map(({ id }) => Number(id.slice(1)) || 0)) + 1;
-    const people = callersOf(visit, arrival, first);
+    // Whoever stands there already does not come in a second time.
+    const people = callersOf(visit, arrival, first).filter(
+      ({ actorId }) => !scene.people.some((one) => one.present && one.actorId === actorId)
+    );
     // Whoever was let in under this name before was a guess at them.
     for (const guess of scene.people)
       if (!guess.actorId && people.some(({ name }) => name === guess.name)) guess.present = false;
@@ -155,7 +158,13 @@ export function around(): { place: Place; text: string } | undefined {
   };
 }
 
-export function takeAlong(place: Place, by: string): void {
+export function takeAlong(place: Place, by: string, { atOnce = false }: { atOnce?: boolean } = {}): void {
+  const { scene } = outside.get();
+  if (scene && atOnce) {
+    outside.set((s) => void (s.scene = null));
+    for (const id of [...(scene.joined ?? []), scene.visitId])
+      if (id) conclude(id, scene.end?.summary ?? `They were taken to ${place.name}.`, 'done');
+  }
   if (outside.get().scene) outside.set((s) => void (s.takenTo = { place, by }));
   else void ride(place, by);
 }

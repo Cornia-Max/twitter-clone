@@ -259,22 +259,26 @@ function CaseView({
   navigate
 }: Pick<SurfaceProps, 'navigate'> & { file: LegalCase }): React.JSX.Element {
   const { judgment } = file;
+  const criminal = file.kind === 'criminal';
   const rows = [
-    ['Claim number', file.docket],
+    [criminal ? 'Case number' : 'Claim number', file.docket],
     ['Court', file.court],
-    ['Claimant', file.plaintiff.name],
+    [criminal ? 'Prosecution' : 'Claimant', file.plaintiff.name],
     ['Defendant', file.defendant.name],
-    ['Amount claimed', file.demandCents ? usd(file.demandCents) : 'No amount'],
-    ['Issued', ukDay(file.filedAt ?? file.openedAt)],
+    criminal
+      ? ['Offence', file.cause]
+      : ['Amount claimed', file.demandCents ? usd(file.demandCents) : 'No amount'],
+    [criminal ? 'Charged' : 'Issued', ukDay(file.filedAt ?? file.openedAt)],
     ['Judge', file.judge?.name ?? 'Not yet assigned'],
     ...(file.hearingAt && file.stage !== 'closed' ? [['Hearing', courtTime(file.hearingAt)]] : []),
     ...(judgment
       ? [
           [
             'Judgment',
-            `For ${file[judgment.winner].name}, ${usd(judgment.amountCents + judgment.costsCents)}${judgment.byDefault ? ', in default of a response' : ''}`
+            judgment.sentence ??
+              `For ${file[judgment.winner].name}, ${usd(judgment.amountCents + judgment.costsCents)}${judgment.byDefault ? ', in default of a response' : ''}`
           ],
-          ['Paid', usd(judgment.paidCents)]
+          ...(judgment.sentence && !judgment.amountCents ? [] : [['Paid', usd(judgment.paidCents)]])
         ]
       : []),
     ['Status', file.stage === 'closed' ? 'Closed' : judgment ? 'Judgment given' : 'Open']

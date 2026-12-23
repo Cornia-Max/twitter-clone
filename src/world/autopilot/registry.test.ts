@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { clock, HOUR } from '@/kernel/clock';
-import { phoneFacts } from './calls/after';
+import { noteCall, phoneFacts } from './calls/after';
 import { phoneTalks } from './calls/state';
 import { addSource, matters } from './registry';
-import { autopilot } from './state';
+import { autopilot, usedToday } from './state';
 import type { Matter, Pilot } from './types';
 
 it('decides about one thing once, and knows in writing what was said on the phone', async () => {
@@ -49,5 +49,16 @@ it('knows that a question from the phone is settled once the player has answered
   expect(phoneFacts('co')[0]).not.toContain('Still open');
   expect(phoneFacts('co')[0]).toContain('"Yes, I sent it"');
   phoneTalks.reset();
+  autopilot.reset();
+});
+
+it('counts what it promises itself against the limit, and not what the player has allowed', () => {
+  const talk = { id: 'call_3', companyId: 'co', at: clock.now(), seconds: 40, number: '1' };
+  const pilot = { companyId: 'co', run: 'r' } as Pilot;
+  const says = { title: 'Frames', what: 'Said yes', why: 'It fits.', promised: 2300_00 };
+  noteCall(pilot, { ...talk, orders: ['Yes, we take them at $2,300.'] } as never, says);
+  expect(usedToday('co')).toBe(0);
+  noteCall(pilot, { ...talk, id: 'call_4', orders: ['Be friendly.'] } as never, says);
+  expect(usedToday('co')).toBe(2300_00);
   autopilot.reset();
 });

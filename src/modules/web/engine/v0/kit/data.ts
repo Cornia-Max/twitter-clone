@@ -80,9 +80,17 @@ const SUBSCRIPTIONS = [
   'CREATE TABLE IF NOT EXISTS subscriptions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, plan TEXT NOT NULL, price TEXT NOT NULL, status TEXT NOT NULL, customer TEXT, ends_at INTEGER, updated_at INTEGER NOT NULL)'
 ];
 
+const ORDERS = [
+  'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, number INTEGER NOT NULL, product TEXT NOT NULL, amount INTEGER NOT NULL, quantity INTEGER NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, address TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, sent_at INTEGER, token TEXT)'
+];
+
 export const coreTables = (kits: string[]): string => {
-  const list = [...(kits.includes('auth') ? USERS : []), ...(kits.includes('billing') ? SUBSCRIPTIONS : [])];
-  return `/** Accounts${kits.includes('billing') ? ' and subscriptions' : ''}. Written by the sign-up and payment code. */\nexport const coreTables: string[] = [\n${list.map((sql) => `  '${sql}'`).join(',\n')}\n];\n`;
+  const list = [
+    ...(kits.includes('auth') ? USERS : []),
+    ...(kits.includes('billing') ? SUBSCRIPTIONS : []),
+    ...(kits.includes('shop') ? ORDERS : [])
+  ];
+  return `/** Accounts${kits.includes('billing') ? ' and subscriptions' : ''}${kits.includes('shop') ? ' and orders' : ''}. Written by the sign-up and payment code. */\nexport const coreTables: string[] = [\n${list.map((sql) => `  '${sql}'`).join(',\n')}\n];\n`;
 };
 
 export const CRYPTO = String.raw`/** SHA-256 and what is built on it, in plain code: it runs the same everywhere. */

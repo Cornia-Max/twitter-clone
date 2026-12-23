@@ -92,13 +92,14 @@ export const secrets = createSlice('notebooks_secrets', () => ({ items: [] as Se
 
 export const DRIVE = 'drive';
 export const HOME = '/Colab Notebooks';
-/** 'drive:/Colab Notebooks/a.ipynb', 'gallery:welcome', 'github:owner/repo/main/dir/a.ipynb'. */
+/** 'drive:/Colab Notebooks/a.ipynb', 'shared:<volume>/a.ipynb', 'gallery:welcome', 'github:owner/repo/main/dir/a.ipynb'. */
 export const driveKey = (path: string): string => `drive:${path}`;
 export const drivePath = (key: string): string | null => (key.startsWith('drive:') ? key.slice(6) : null);
 
 export function routeOf(key: string): string {
   const [kind, rest] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
   if (kind === 'drive') return `/notebook${encodeURI(rest)}`;
+  if (kind === 'shared') return `/shared/${encodeURI(rest)}`;
   if (kind === 'gallery') return rest === 'welcome' ? '/' : `/notebooks/${rest}.ipynb`;
   if (kind === 'hf') return `/#fileId=${encodeURIComponent(`https://huggingface.co/${rest}.ipynb`)}`;
   const [owner, repo, ref, ...path] = rest.split('/');

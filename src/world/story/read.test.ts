@@ -102,3 +102,13 @@ it('a month the player cannot spell does not hide the one Claude has understood'
   claude({ since: '2026-11', facts: [{ text: 'The harbour is closed.', of: '' }] });
   expect((await read({ text: 'the harbour is closed', since: 'novembr' })).sinceText).toBe('November 2026');
 });
+
+it('says that Claude does not want to, and names no reason that is none', async () => {
+  const why = async (more: object): Promise<string> => {
+    claude(more);
+    const outcome = await readStory({ ...EMPTY, text: 'the gov uses its own claude' });
+    return outcome.kind === 'no' ? outcome.why : '';
+  };
+  expect(await why({ declined: true, problem: 'private_person' })).toMatch(/^Claude does not want to/);
+  expect(await why({ problem: 'private_person' })).toMatch(/private person/);
+});

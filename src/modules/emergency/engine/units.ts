@@ -14,7 +14,8 @@ import { record } from '@/world/journal';
 import { keepPace, replyTime } from '@/world/pace';
 import { persona } from '@/world/personas';
 import { playerName, simulatedPhoneNumber } from '@/world/player';
-import { customsOf, filled } from './customs';
+import { wordFor } from '@/world/police';
+import { customsOf, forceAt } from './customs';
 import { publicTrouble, truthAbout } from './facts';
 import { caseOf, change, changeUnit, emergency, stillTalking } from './state';
 import { baseOf, metresBetween } from './where';
@@ -376,7 +377,6 @@ async function doPrepare(caseId: Id): Promise<void> {
   const one = caseOf(caseId);
   const bare = one?.units.filter(({ crew, status }) => !crew.length && status === 'on_the_way') ?? [];
   if (!one || !bare.length) return;
-  const customs = customsOf(one.country);
   const chance = one.belief === 'prank' ? chaos.int(1, 30) : chaos.int(1, 100);
   const known = truthAbout(one);
   const answer = await brain.json({
@@ -405,7 +405,7 @@ async function doPrepare(caseId: Id): Promise<void> {
       `<units>\n${bare
         .map(
           ({ force, name, priority, why }, i) =>
-            `${i + 1}. ${name} of ${filled(customs.forces[force].name, one.place)}, ${priority.replace('_', ' ')}. Told: ${oneLine(why)}`
+            `${i + 1}. ${name} of ${forceAt(force, one.country, one.place).name}, ${priority.replace('_', ' ')}. Told: ${oneLine(why)}`
         )
         .join('\n')}\n</units>`
     ].join('\n')
@@ -437,14 +437,13 @@ type Drawn = z.infer<ReturnType<typeof preparedSchema>>['units'][number]['people
 
 /** A person of that force who stays in the world: they can be written to, and remember this. */
 function enlist(one: Case, unit: Unit, who: Drawn | undefined, index: number): Responder {
-  const customs = customsOf(one.country);
-  const force = customs.forces[unit.force];
+  const force = forceAt(unit.force, one.country, one.place);
   const seed = `emergency:${unit.id}:${index}`;
   const base = persona(seed);
   const name = who?.name.trim().slice(0, 60) || base.name;
-  const rank = who?.rank.trim().slice(0, 40) || force.officer;
+  const rank = who?.rank.trim().slice(0, 40) || wordFor(force.officer, who?.presents);
   const badge = who?.badge.trim().slice(0, 20) || String(1000 + (hash(seed) % 8999));
-  const org = filled(force.name, one.place);
+  const org = force.name;
   const r = rng(seed);
   const actor: Actor = {
     ...base,
@@ -505,7 +504,7 @@ const others = (one: Case, unit: Unit): string | false => {
 
 export const situationOf = (one: Case, unit: Unit): string =>
   [
-    `${unit.name} of ${filled(customsOf(one.country).forces[unit.force].name, one.place)}, ${unit.crew.map(({ rank, name, badge }) => `${rank} ${name} (service number ${badge})`).join(' and ')}. Whoever is asked gives name and number exactly like that. They were sent because of an emergency call from ${playerName()}'s phone. Told by the control room: ${unit.why}`,
+    `${unit.name} of ${forceAt(unit.force, one.country, one.place).name}, ${unit.crew.map(({ rank, name, badge }) => `${rank} ${name} (service number ${badge})`).join(' and ')}. Whoever is asked gives name and number exactly like that. They were sent because of an emergency call from ${playerName()}'s phone. Told by the control room: ${unit.why}`,
     one.what && `Reported on the phone: ${one.what}`,
     one.lines.length > 0 &&
       `The end of that call: ${one.lines

@@ -135,11 +135,14 @@ async function run(id, req, params) {
   Object.assign(query, params);
   const m = handler ? await handler : {};
   const hasBody = !['GET', 'HEAD'].includes(req.method);
-  const webRequest = () => { const r = new self.Request(req.url, { method: req.method, headers: req.headers, body: hasBody ? bytes : undefined }); self.__mwRequest = r; return r; };
+  const webRequest = () => { const r = new self.Request(req.url, { method: req.method, headers: req.headers, body: hasBody ? bytes : undefined }); const all = cookiesOf(req.headers.cookie); const jar = { get: (n) => (n in all ? { name: n, value: all[n] } : undefined), getAll: () => Object.entries(all).map(([name, value]) => ({ name, value })), has: (n) => n in all }; Object.defineProperties(r, { nextUrl: { configurable: true, get: () => new URL(r.url) }, cookies: { configurable: true, value: jar }, __mwSet: { value: set } }); self.__mwRequest = r; return r; };
+  // What cookies().set() of next/headers left behind travels with whatever the function answers.
+  const set = [];
   const context = { params: Object.defineProperties(Promise.resolve(params), Object.getOwnPropertyDescriptors(params)), waitUntil: (p) => void Promise.resolve(p).catch(console.error) };
   const respond = async (response) => {
     const headers = {};
     response.headers.forEach((v, k) => { headers[k] = k === 'set-cookie' && headers[k] ? headers[k] + '\n' + v : v; });
+    if (set.length) headers['set-cookie'] = [headers['set-cookie'], ...set].filter(Boolean).join('\n');
     const type = response.headers.get('content-type') ?? '';
     if (response.body && /event-stream|x-ndjson/.test(type)) {
       send({ type: 'head', status: response.status, headers });
@@ -152,7 +155,18 @@ async function run(id, req, params) {
 
   const main = m.default?.default ?? m.default;
   const verb = m[req.method] ?? (req.method === 'HEAD' ? m.GET : undefined);
-  if (verb) return respond(await verb(webRequest(), context));
+  if (verb) {
+    let answer;
+    try { answer = await verb(webRequest(), context); }
+    catch (error) {
+      // redirect() and notFound() of next/navigation are thrown, not returned.
+      const digest = String(error?.digest ?? '');
+      if (digest.startsWith('NEXT_REDIRECT;')) answer = new Response(null, { status: 307, headers: { location: digest.slice(14) } });
+      else if (digest === 'NEXT_NOT_FOUND') answer = new Response('', { status: 404 });
+      else throw error;
+    }
+    return respond(answer);
+  }
   if (typeof main?.fetch === 'function') return respond(await main.fetch(webRequest(), context));
   if (typeof main !== 'function') {
     if (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].some((v) => m[v])) return send({ type: 'done', response: { status: 405, headers: {}, body: '' } });

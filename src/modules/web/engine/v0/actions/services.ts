@@ -1,5 +1,5 @@
 import { currentAccount } from '@/world/accounts';
-import { attach, connectorOf, connectors, detach, needsOf } from '@/world/connect';
+import { attach, connectorOf, connectors, detach, needsOf, wiringOf } from '@/world/connect';
 import { playerEmail } from '@/world/comms';
 import { tryService } from '@/kernel/services';
 import { siteOfChat } from '../project';
@@ -42,7 +42,7 @@ const connect: Action = {
     if (!connector.account(site)) {
       if (!connector.open.make) return { ok: false, say: connector.open.text };
       tell(`Opening an account at ${connector.name}`);
-      await connector.open.make();
+      await connector.open.make(site);
       tell(`Connecting ${connector.name}`);
     }
     try {
@@ -71,9 +71,18 @@ const disconnect: Action = {
   async run({ service }, { chatId }) {
     const connector = which(service);
     const site = await siteOfChat(chatId);
-    if (!connector || !site) return { ok: false, say: `${service} is not connected.` };
+    const there = site && connector && wiringOf(site.projectId).attached[connector.id];
+    if (!there) return { ok: false, say: `${service} is not connected.` };
     await detach(site, connector.id);
-    return { ok: true, say: `${connector.name} is off.`, label: `${connector.name} is off` };
+    return {
+      ok: true,
+      say: `${connector.name} is off.`,
+      label: `${connector.name} is off`,
+      // Values somebody typed are gone; only what was set up here can be set up again.
+      ...(!there.byHand && {
+        undo: { do: 'connect', projectId: site.projectId, service: connector.id } as const
+      })
+    };
   }
 };
 
@@ -90,7 +99,7 @@ const activate: Action = {
     const stripe = connectorOf('stripe');
     const site = await siteOfChat(chatId);
     if (!stripe?.activate || !site) return { ok: false, say: 'Stripe is not here.' };
-    if (!stripe.account(site)) await stripe.open.make?.();
+    if (!stripe.account(site)) await stripe.open.make?.(site);
     const { ok, text, open } = await stripe.activate(site);
     return {
       ok,

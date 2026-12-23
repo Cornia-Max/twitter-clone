@@ -37,7 +37,7 @@ import { callerHere } from '../engine/arrivals';
 import { appearance } from '../engine/cast';
 import { placeOnTheWay } from '../engine/encounters';
 import { ownHalls } from '../engine/halls';
-import { answerEncounter, doorOf, enterPlace, enterVisit, lookAround } from '../engine/scene';
+import { answerEncounter, doorOf, enterPlace, enterVisit, lookAround, startVisit } from '../engine/scene';
 import { currentPlace, currentSpot, homePlace, looks, outside } from '../engine/state';
 import { leaveBy, visitAt, visits } from '../engine/visits';
 import { goIndoors } from '../engine/walking';
@@ -138,7 +138,8 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
   const found = listing && results?.key === listing ? results.places : undefined;
 
   // The street view belongs to somebody who is outside.
-  const walking = street && !indoors && !noStreet && !textOnly && page !== '/go';
+  const walking =
+    street && !tryService('justice')?.held() && !indoors && !noStreet && !textOnly && page !== '/go';
   const open = useCallback((next: Place): void => navigate(placePath(next)), [navigate]);
   const home = useCallback((): void => navigate('/', { replace: page !== '/' }), [navigate, page]);
 
@@ -150,6 +151,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
 
   const coming = useUnits();
   const caller = callerHere();
+  const custody = tryService('justice')?.held();
   const appointments = visits().filter(
     ({ status, byVideo, arrival }) => status === 'open' && !byVideo && !arrival
   );
@@ -289,13 +291,36 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
       : undefined;
   const pill =
     'pointer-events-auto flex items-center gap-3 rounded-[24px] p-3 pl-4 font-google shadow-[0_1px_3px_rgba(0,0,0,.3),0_2px_10px_rgba(0,0,0,.18)]';
-  const custody = tryService('justice')?.held();
   const card = custody ? (
     <div className={cn(pill, SURFACE, 'flex-col items-stretch gap-3 p-4')} role='status'>
       <p className='text-[15px] leading-snug'>{custody.why}</p>
+      {custody.visit && (
+        <Pill
+          tone='primary'
+          className='w-full'
+          onClick={() => {
+            const problem = enterVisit(custody.visit!.id);
+            if (problem) toast(problem);
+          }}
+        >
+          {custody.visit.label}
+        </Pill>
+      )}
+      {custody.inside && (
+        <Pill
+          tone={custody.visit ? 'outline' : 'primary'}
+          className='w-full'
+          onClick={() => {
+            const problem = startVisit(custody.inside!.visit());
+            if (problem) toast(problem);
+          }}
+        >
+          {custody.inside.label}
+        </Pill>
+      )}
       {custody.next && custody.next.at > now && <SkipAhead to={custody.next.at} label={custody.next.label} />}
     </div>
-  ) : encounter ? (
+  ) : encounter && !caller ? (
     <div className={cn(pill, SURFACE, 'flex-col items-stretch gap-3 p-4')} role='alert'>
       <p className='text-[15px] leading-snug'>{encounter.what}</p>
       <div className='flex gap-2'>
@@ -566,7 +591,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
           />
         )}
       </div>
-      {page !== '/go' && !chosen && !visitId && !(walking && wide) && (
+      {page !== '/go' && !chosen && !visitId && !(walking && wide) && !custody && (
         <div
           className={cn(
             'no-scrollbar pointer-events-none absolute z-10 flex gap-2 overflow-x-auto py-1',
@@ -598,7 +623,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
           className='pointer-events-none absolute right-3 z-10 flex flex-col gap-3'
           style={{ bottom: wide ? 28 : (sheet ? covered : cardHeight + 12) + 14 }}
         >
-          {!indoors && !noStreet && page !== '/go' && (
+          {!indoors && !noStreet && !custody && page !== '/go' && (
             <Round label='Show the street' size={48} onClick={() => view.set((s) => void (s.street = true))}>
               <Footprints size={21} />
             </Round>
@@ -627,7 +652,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
         style={wide ? undefined : { bottom: (sheet ? covered : 0) + 12 }}
       >
         {ahead}
-        {(!sheet || (walking && wide) || encounter) && card}
+        {(!sheet || (walking && wide) || encounter || caller || custody) && card}
       </div>
       <HowYouLook open={dressing} onClose={() => setDressing(false)} />
     </div>

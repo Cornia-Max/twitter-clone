@@ -2,6 +2,10 @@ import { z } from 'zod';
 import type { Ability } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
 
+/** A tap says it out loud, so it has to be words and no stage direction. */
+const SUGGESTED =
+  '2 to 4, word for word as the player would say it ("How long will this take?") or "I ..."; never an order such as "Ask her", "Tell them", "Say that"';
+
 /** Shared by the first moment of a scene and by every moment after it, so the API caches it once. */
 export const STAGE_MANAGER = `You run one scene in the physical world, moment by moment: a place the player has walked into, and everybody there except the player.
 
@@ -81,7 +85,7 @@ export function openingSchema(expected: string[], spots: string[]) {
         })
       )
       .describe('0 to 3'),
-    suggestions: z.array(z.string()).describe('2 to 4')
+    suggestions: z.array(z.string()).describe(SUGGESTED)
   });
 }
 export type Opening = z.infer<ReturnType<typeof openingSchema>>;
@@ -127,7 +131,7 @@ export function turnSchema(people: string[], spots: string[], abilities: string[
       )
       .describe('usually empty'),
     conduct: z.enum(['fine', 'pointless', 'pushy', 'abusive', 'threatening', 'fraudulent']),
-    suggestions: z.array(z.string()).describe('2 to 4'),
+    suggestions: z.array(z.string()).describe(SUGGESTED),
     over: z.object({ thrownOut: z.boolean(), why: z.string() }).nullable(),
     memories: z.array(z.object({ who, text: z.string(), feeling: z.number().describe('-20 to 20') })),
     summary: z.string().nullable()

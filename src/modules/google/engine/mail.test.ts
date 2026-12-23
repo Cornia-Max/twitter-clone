@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
-import { runDueTasks } from '@/kernel/scheduler';
+import { runDueTasks, schedule } from '@/kernel/scheduler';
 import { accountsState, createAccount, currentAccount } from '@/world/accounts';
 import { actors, rememberActor } from '@/world/actors';
 import { deliverEmail, handleMailTo, mail, notifications, sendEmail } from '@/world/comms';
@@ -435,4 +435,28 @@ describe('keeping order', () => {
     expect(getMail(arrive('Your receipt').id)).toMatchObject({ folder: 'archive', labels: ['Receipts'] });
     expect(getMail(arrive('Lunch').id)).toMatchObject({ folder: 'inbox', labels: [] });
   });
+});
+
+it('a word about something that happened reaches the player, also when the last mail was their own', async () => {
+  const bill = deliverEmail({
+    from: { name: 'Acme Sales', email: 'sales@acme.test' },
+    subject: 'Deposit invoice A-001',
+    text: 'Amount due: $500',
+    provenance: 'simulated'
+  })!;
+  schedule(
+    'gmail.reply',
+    {
+      threadId: bill.threadId,
+      inReplyTo: bill.id,
+      from: { name: 'Acme Sales', email: 'sales@acme.test' },
+      text: 'The deposit is in, the order stands.',
+      actions: []
+    },
+    { in: MINUTE }
+  );
+  await settle(2 * MINUTE);
+  const [last] = mail.get().items.filter(({ threadId }) => threadId === bill.threadId);
+  expect(last.text).toBe('The deposit is in, the order stands.');
+  expect(last.to[0].email).toBe('alex@gmail.com');
 });

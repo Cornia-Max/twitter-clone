@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { HOUR, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
+import { led } from './chain';
 import { catches, inShort } from './knows';
+import { buzz } from './state';
 import { isAbout } from './talk';
 import { paced, travels, usually } from './speed';
 import type { Subject } from './talk';
@@ -66,4 +68,11 @@ describe('whether somebody speaks about a page', () => {
     expect(isAbout(said, -100_000, subject)).toBe(false);
     expect(isAbout('Tidewell is a nice name for a boat', 2000, subject)).toBe(false);
   });
+});
+
+it('puts a stop between the subject of a letter and its first line', () => {
+  led('cause-of-letter', 'somebody', 'To: Anthropic\nSubject: Austin work\n\nAlex, what may be said?');
+  led('cause-of-letter', 'somebody', 'Subject: Really?\n\nYes.');
+  const texts = buzz.get().links.flatMap(({ cause, text }) => (cause === 'cause-of-letter' ? text : []));
+  expect(texts).toEqual(['Really? Yes.', 'Austin work. Alex, what may be said?']);
 });

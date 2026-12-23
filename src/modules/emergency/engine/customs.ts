@@ -1,3 +1,4 @@
+import { policeIn } from '@/world/police';
 import type { Cents } from '@/contracts/common';
 import type { Force } from '@/world/emergency-numbers';
 
@@ -11,7 +12,7 @@ type Range = [number, number];
 
 export interface Customs {
   /** Who comes. `domain` is where their mail is from; without one they write texts. */
-  forces: Record<Force, { name: string; domain?: string; officer: string }>;
+  forces: Record<Exclude<Force, 'police'>, { name: string; domain?: string; officer: string }>;
   /** The first words on the line. `{city}` is filled in. */
   opening: (forces: Force[]) => string;
   /** How a call goes there, for whoever plays the call-taker. */
@@ -37,7 +38,6 @@ const NO_TEXTS = { ok: false, bounce: 'Message not delivered. This number cannot
 
 const PLAIN: Customs = {
   forces: {
-    police: { name: '{city} Police', officer: 'Officer' },
     fire: { name: '{city} Fire Service', officer: 'Firefighter' },
     ambulance: { name: '{city} Ambulance Service', officer: 'Paramedic' }
   },
@@ -65,7 +65,6 @@ type Partly = Partial<Omit<Customs, 'forces' | 'minutes'>> & {
 const COUNTRIES: Record<string, Partly> = {
   JM: {
     forces: {
-      police: { name: 'Jamaica Constabulary Force', domain: 'jcf.gov.jm', officer: 'Constable' },
       fire: { name: 'Jamaica Fire Brigade', domain: 'jfb.gov.jm', officer: 'Firefighter' },
       ambulance: { name: 'National Emergency Medical Service', domain: 'moh.gov.jm', officer: 'EMT' }
     },
@@ -88,7 +87,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   US: {
     forces: {
-      police: { name: '{city} Police Department', officer: 'Officer' },
       fire: { name: '{city} Fire Department', officer: 'Firefighter' },
       ambulance: { name: '{city} EMS', officer: 'Paramedic' }
     },
@@ -108,7 +106,6 @@ const COUNTRIES: Record<string, Partly> = {
       'An abandoned or silent 911 call is called back at once. If nobody answers, or something is heard, officers are sent for a welfare check.'
   },
   CA: {
-    forces: { police: { name: '{city} Police Service', officer: 'Constable' } },
     opening: () => '911, do you need police, fire or ambulance?',
     room: '911 asks for the service first and puts the caller through to its call-taker, who asks the rest.',
     minutes: { immediate: { police: [6, 14], fire: [5, 10], ambulance: [7, 15] } },
@@ -124,7 +121,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   GB: {
     forces: {
-      police: { name: '{city} Police', officer: 'PC' },
       fire: { name: '{city} Fire and Rescue Service', officer: 'Firefighter' },
       ambulance: { name: 'NHS Ambulance Service', officer: 'Paramedic' }
     },
@@ -147,7 +143,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   IE: {
     forces: {
-      police: { name: 'An Garda Síochána', domain: 'garda.ie', officer: 'Garda' },
       fire: { name: '{city} Fire Brigade', officer: 'Firefighter' },
       ambulance: { name: 'HSE National Ambulance Service', domain: 'hse.ie', officer: 'Paramedic' }
     },
@@ -157,7 +152,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   DE: {
     forces: {
-      police: { name: 'Polizei {city}', officer: 'Police officer' },
       fire: { name: 'Feuerwehr {city}', officer: 'Firefighter' },
       ambulance: { name: 'Rettungsdienst {city}', officer: 'Paramedic' }
     },
@@ -173,7 +167,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   AU: {
     forces: {
-      police: { name: '{region} Police', officer: 'Constable' },
       fire: { name: 'Fire and Rescue {region}', officer: 'Firefighter' },
       ambulance: { name: 'Ambulance {region}', officer: 'Paramedic' }
     },
@@ -185,7 +178,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   NZ: {
     forces: {
-      police: { name: 'New Zealand Police', domain: 'police.govt.nz', officer: 'Constable' },
       fire: { name: 'Fire and Emergency New Zealand', domain: 'fireandemergency.nz', officer: 'Firefighter' },
       ambulance: { name: 'Hato Hone St John', domain: 'stjohn.org.nz', officer: 'Paramedic' }
     },
@@ -194,7 +186,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   IN: {
     forces: {
-      police: { name: '{city} Police', officer: 'Constable' },
       fire: { name: '{region} Fire Services', officer: 'Fireman' },
       ambulance: { name: '108 Ambulance', officer: 'EMT' }
     },
@@ -206,7 +197,6 @@ const COUNTRIES: Record<string, Partly> = {
   },
   FR: {
     forces: {
-      police: { name: 'Police nationale {city}', officer: 'Brigadier' },
       fire: { name: 'Sapeurs-pompiers {city}', officer: 'Firefighter' },
       ambulance: { name: 'SAMU {city}', officer: 'Ambulance nurse' }
     },
@@ -229,6 +219,17 @@ export function customsOf(country: string): Customs {
     forces: { ...PLAIN.forces, ...own.forces },
     minutes: { ...PLAIN.minutes, ...own.minutes }
   };
+}
+
+/** One of the three as it is called at that place. The police goes by the same name in every app. */
+export function forceAt(
+  force: Force,
+  country: string,
+  place: { city: string; region: string }
+): { name: string; domain?: string; officer: string } {
+  if (force === 'police') return policeIn({ ...place, countryCode: country });
+  const own = customsOf(country).forces[force];
+  return { ...own, name: filled(own.name, place) };
 }
 
 export const filled = (text: string, place: { city: string; region: string }, hour = ''): string =>

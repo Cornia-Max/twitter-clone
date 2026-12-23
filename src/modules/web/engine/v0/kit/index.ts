@@ -2,7 +2,7 @@ import { ADMIN_PAGE, ADMIN_ROUTE } from './admin';
 import { account, AUTH, AUTH_ROUTE, FORGOT, FORM, RESET, SIGN_IN, SIGN_UP, USE_USER } from './auth';
 import {
   BILLING_PANEL,
-  BILLING_ROUTE,
+  billingRoute,
   PLAN_BUTTON,
   PLANS,
   PRICING_PAGE,
@@ -11,15 +11,16 @@ import {
   USE_BILLING
 } from './billing';
 import { COMMENTS } from './comments';
+import { BUY_BUTTON, ORDERS, SHOP, SHOP_ROUTE, THANKS } from './shop';
 import { coreTables, CRYPTO, DB, MAIL, OWN_TABLES } from './data';
 
 /** Working parts a project can start from. `billing` and `admin` need accounts, accounts need the database. */
-export const KITS = ['database', 'auth', 'billing', 'mail', 'admin', 'comments'] as const;
+export const KITS = ['database', 'auth', 'billing', 'mail', 'admin', 'comments', 'shop'] as const;
 export type Kit = (typeof KITS)[number];
 
 export function withParts(kits: readonly string[]): Kit[] {
   const wanted = new Set(kits);
-  if (wanted.has('billing') || wanted.has('admin')) wanted.add('auth');
+  if (['billing', 'admin', 'shop'].some((one) => wanted.has(one))) wanted.add('auth');
   if (wanted.has('auth')) for (const part of ['database', 'mail']) wanted.add(part);
   return KITS.filter((kit) => wanted.has(kit));
 }
@@ -211,10 +212,19 @@ export function parts(kits: readonly Kit[], owner: string): Record<string, strin
       '/app/reset-password/page.tsx': RESET,
       '/app/account/page.tsx': account(has('billing'))
     }),
+    ...((has('billing') || has('shop')) && { '/lib/plans.ts': PLANS, '/lib/stripe.ts': STRIPE }),
+    ...((has('admin') || has('shop')) && {
+      '/lib/owner.ts': `/** Whose sign-in opens the pages of the owner. Only read on the server. */\nexport const ownerEmail = ${JSON.stringify(owner.toLowerCase())};\n`
+    }),
+    ...(has('shop') && {
+      '/lib/shop.ts': SHOP,
+      '/app/api/shop/[action]/route.ts': SHOP_ROUTE,
+      '/components/buy-button.tsx': BUY_BUTTON,
+      '/app/thank-you/page.tsx': THANKS,
+      '/app/orders/page.tsx': ORDERS
+    }),
     ...(has('billing') && {
-      '/lib/plans.ts': PLANS,
-      '/lib/stripe.ts': STRIPE,
-      '/app/api/billing/[action]/route.ts': BILLING_ROUTE,
+      '/app/api/billing/[action]/route.ts': billingRoute(has('shop')),
       '/lib/use-billing.ts': USE_BILLING,
       '/components/plan-button.tsx': PLAN_BUTTON,
       '/components/pricing-table.tsx': PRICING_TABLE,
@@ -222,7 +232,6 @@ export function parts(kits: readonly Kit[], owner: string): Record<string, strin
       '/app/pricing/page.tsx': PRICING_PAGE
     }),
     ...(has('admin') && {
-      '/lib/owner.ts': `/** Whose sign-in opens /admin. Only read on the server. */\nexport const ownerEmail = ${JSON.stringify(owner.toLowerCase())};\n`,
       '/app/api/admin/route.ts': ADMIN_ROUTE(has('billing')),
       '/app/admin/page.tsx': ADMIN_PAGE
     })

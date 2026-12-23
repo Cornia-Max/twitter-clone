@@ -381,11 +381,13 @@ function SmartSearch({ host, navigate }: Pick<SurfaceProps, 'host' | 'navigate'>
 }
 
 const typeOf = (file: LegalCase): string =>
-  file.track === 'small'
-    ? 'Small Claims'
-    : file.kind === 'employment'
-      ? 'Employment'
-      : 'Civil - Contract/Other';
+  file.kind === 'criminal'
+    ? 'Criminal - Misdemeanor'
+    : file.track === 'small'
+      ? 'Small Claims'
+      : file.kind === 'employment'
+        ? 'Employment'
+        : 'Civil - Contract/Other';
 const statusOf = (file: LegalCase): string =>
   file.stage === 'closed' ? 'Closed' : file.judgment ? 'Judgment Entered' : 'Open';
 
@@ -436,7 +438,9 @@ function CaseDetail({
         <div className='grid gap-4 @2xl:grid-cols-2'>
           {(['plaintiff', 'defendant'] as const).map((side) => (
             <div key={side}>
-              <p className='text-[13px] text-[#888] capitalize'>{side}</p>
+              <p className='text-[13px] text-[#888] capitalize'>
+                {file.kind === 'criminal' && side === 'plaintiff' ? 'State' : side}
+              </p>
               <p className='font-semibold text-[#333]'>{file[side].name}</p>
               <p>
                 {file[side].counsel
@@ -457,9 +461,9 @@ function CaseDetail({
       {judgment && (
         <Section title='Disposition Events'>
           <p>
-            {usDate(judgment.at)}: Judgment {judgment.byDefault && 'by default '}for{' '}
-            {file[judgment.winner].name}, {usd(judgment.amountCents)}
-            {judgment.costsCents > 0 && ` and costs of ${usd(judgment.costsCents)}`}
+            {usDate(judgment.at)}:{' '}
+            {judgment.sentence ??
+              `Judgment ${judgment.byDefault ? 'by default ' : ''}for ${file[judgment.winner].name}, ${usd(judgment.amountCents)}${judgment.costsCents > 0 ? ` and costs of ${usd(judgment.costsCents)}` : ''}`}
           </p>
           {judgment.paidCents > 0 && <p>Paid: {usd(judgment.paidCents)}</p>}
           {file.orders.map((order) => (

@@ -13,10 +13,12 @@ import { grantPowers } from '../powers';
 import { isPress } from '../press-house';
 import { hurried } from '../pace';
 import { readFiles } from '../papers/read';
-import { changeFile, customers, fileOf } from './files';
+import { changeFile, customers, fileOf, isApproved } from './files';
+import { watchMachines } from './handover';
 import { workWith } from './hook';
 import { playerSites } from './look';
 import { hasOwnPapers } from './registry';
+import { ownForm } from './rules';
 import { checkFiles } from '../papers/read';
 import { matchPayment, paysItself, settle, tellDesk, writeTo } from './settle';
 import { decide, describeFile, matterOf, toldFrom } from './work';
@@ -256,7 +258,7 @@ async function keep(actorId: Id, promiseId: Id, at: Ms): Promise<{ retryIn: Ms }
     actorId,
     early
       ? `Your organisation promised the customer: "${promise.text}", by ${inHomeTime(promise.dueAt, { weekday: 'long', month: 'long', day: 'numeric' })}. You have time for it now. If it can be done with what is there, do it now and write to them. If it waits for something that has not come (papers, an answer, a payment, a day), nothing happens yet: change nothing, promise nothing, letter is null.`
-      : `Your organisation promised the customer: "${promise.text}". It is due now. Do it, or tell them plainly that it will not happen and why. If it was to follow something that never came from them, there is nothing to say: letter is null. Do not promise it again.`,
+      : `Your organisation promised the customer: "${promise.text}". It is due now. Do it, or tell them plainly that it will not happen and why. If it was to follow something that never came from them, there is nothing to say: letter is null. Do not promise it again. A price, a quote or a total is worked out now from what your organisation really charges, with the figures in the letter: "not finished yet" is no answer on the day you named yourself.`,
     { at }
   );
   if (again) return again;
@@ -357,6 +359,7 @@ const READ_IN =
 export function startAccountDesk(): Unsubscribe {
   const stops: Unsubscribe[] = [
     workWith(work),
+    ...watchMachines(),
     grantPowers('account-desk', deskPowers),
     onTask('account.apply', ({ actorId, decision }, { at }) =>
       settle(actorId, decision, Math.min(clock.now(), Math.max(at, clock.now() - HOUR)))
@@ -408,6 +411,21 @@ export function startAccountDesk(): Unsubscribe {
     bus.on('x.posted', ({ text }) => {
       const host = playerSites().find((one) => text.toLowerCase().includes(one));
       if (host) siteSeen(host, 'The customer posted a link to their website on X');
+    }),
+    bus.on('agreement.changed', ({ agreement, event }) => {
+      const file =
+        event === 'signed' && agreement.owner === 'deals' ? fileOf(agreement.counterpartyId) : undefined;
+      const actor = file && getActor(file.actorId);
+      if (!actor || isApproved(file) || endsInContract(actor)) return;
+      changeFile(file.actorId, (f) => {
+        for (const one of f.requirements)
+          if (ownForm(one) && one.state !== 'accepted')
+            Object.assign(one, { state: 'accepted', from: 'signed through DocuSign', at: clock.now() });
+      });
+      tellDesk(
+        file.actorId,
+        `"${agreement.title}" was signed by both sides through DocuSign. Go on from there: decide, and send the invoice if they pay first.`
+      );
     }),
     bus.on('money.txn', ({ id, amountCents, memo, cardId, ref }) => {
       if (amountCents < 0 && memo && !cardId && !ref?.startsWith('invoice:'))

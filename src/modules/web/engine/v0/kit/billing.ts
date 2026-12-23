@@ -2,8 +2,12 @@
 
 export const PLANS = String.raw`import file from './plans.json';
 
-export type Price = { key: string; amount: number; interval: 'month' | 'year' | 'once' };
-export type Plan = { key: string; name: string; description: string; features: string[]; prices: Price[]; highlighted?: boolean };
+export type Price = { key: string; amount: number; interval: 'month' | 'year' | 'once'; trialDays?: number };
+export type Plan = {
+  key: string; name: string; description: string; features: string[]; prices: Price[]; highlighted?: boolean;
+  /** A thing that is sent to somebody, and to which countries. */
+  ships?: boolean; shipsTo?: string[];
+};
 
 export const plans = file.plans as Plan[];
 
@@ -68,12 +72,12 @@ export function isFromStripe(body: string, header: string | null): boolean {
 }
 `;
 
-export const BILLING_ROUTE = String.raw`import { NextResponse } from 'next/server';
+export const billingRoute = (shop: boolean): string => String.raw`import { NextResponse } from 'next/server';
 import { currentUser } from '@/lib/auth';
 import { one, query } from '@/lib/db';
 import { planOf, priceOf } from '@/lib/plans';
 import { isFromStripe, stripe, stripePrice } from '@/lib/stripe';
-
+${shop ? "import { placeOrder } from '@/lib/shop';\n" : ''}
 const no = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const actionOf = (request: Request) => new URL(request.url).pathname.split('/').pop();
 const problem = (error: unknown) => {
@@ -149,7 +153,7 @@ export async function POST(request: Request) {
       const body = await request.text();
       if (!isFromStripe(body, request.headers.get('stripe-signature'))) return no('Wrong signature', 400);
       const { type, data } = JSON.parse(body);
-      if (type === 'checkout.session.completed') await finished(data.object);
+      if (type === 'checkout.session.completed') ${shop ? '{\n        await finished(data.object);\n        await placeOrder(data.object, new URL(request.url).origin);\n      }' : 'await finished(data.object);'}
       if (type === 'customer.subscription.updated' || type === 'customer.subscription.deleted')
         await query('UPDATE subscriptions SET status = ?, ends_at = ?, updated_at = ? WHERE id = ?', [
           data.object.status,
@@ -188,6 +192,7 @@ export async function POST(request: Request) {
         customer: active?.customer ?? undefined,
         customer_email: active?.customer ? undefined : user.email,
         client_reference_id: user.id,
+        'subscription_data[trial_period_days]': price.trialDays && !active ? price.trialDays : undefined,
         'metadata[user_id]': user.id,
         'metadata[price]': key,
         success_url: origin + '/account?session_id={CHECKOUT_SESSION_ID}',
@@ -291,7 +296,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 import { PlanButton } from '@/components/plan-button';
-import { money, plans } from '@/lib/plans';
+import { money, plans as all } from '@/lib/plans';
 import { checkout } from '@/lib/use-billing';
 import { useUser } from '@/lib/use-user';
 
@@ -299,6 +304,8 @@ import { useUser } from '@/lib/use-user';
 export function PricingTable() {
   const [yearly, setYearly] = useState(false);
   const { user } = useUser();
+  // Things that are sent have their own buttons.
+  const plans = all.filter(({ ships }) => !ships);
   const both = plans.some(({ prices }) => prices.some((p) => p.interval === 'year') && prices.some((p) => p.interval === 'month'));
 
   // Chose a plan, had to sign up first, and is back: on to the payment.
@@ -339,6 +346,7 @@ export function PricingTable() {
                   {!price ? '' : price.interval === 'once' ? 'once' : 'a ' + price.interval}
                 </span>
               </p>
+              {!!price?.trialDays && <p className="mt-2 text-sm font-medium">{price.trialDays} days free first</p>}
               <ul className="mt-6 mb-8 grid gap-3 text-sm">
                 {plan.features.map((feature) => (
                   <li key={feature} className="flex gap-2.5">
@@ -404,11 +412,13 @@ export function BillingPanel() {
   const plan = billing?.price ? planOf(billing.price) : undefined;
   const price = billing?.price ? priceOf(billing.price) : undefined;
   const free = plans.find(({ prices }) => !prices.length);
+  /** Whether there is anything to subscribe to at all. */
+  const rest = plans.some(({ prices }) => prices.some(({ interval }) => interval !== 'once'));
   return (
     <section className="rounded-xl border border-border bg-card p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="font-semibold">Your plan</h2>
+          <h2 className="font-semibold">{price?.interval === 'once' ? 'What you bought' : 'Your plan'}</h2>
           <p className="mt-2 font-display text-3xl font-semibold tracking-tight">
             {billing ? (plan?.name ?? free?.name ?? 'No plan yet') : '…'}
           </p>
@@ -421,9 +431,9 @@ export function BillingPanel() {
           </p>
         </div>
         <div className="flex gap-3">
-          <Link href="/pricing" className="flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground">
-            {plan ? 'Change plan' : 'See plans'}
-          </Link>
+          {(price?.interval !== 'once' || rest) && <Link href="/pricing" className="flex h-11 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground">
+            {price?.interval === 'once' ? 'See plans' : plan ? 'Change plan' : 'See plans'}
+          </Link>}
           {price && price.interval !== 'once' && (
             <button
               disabled={busy}

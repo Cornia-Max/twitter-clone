@@ -69,7 +69,9 @@ const MAP_WORDS: [said: RegExp, map: string][] = [
   [/^(lawyers?|attorneys?|law ?firms?|hire a lawyer)$/i, 'lawyer'],
   [/^(cash|cash ?machines?)$/i, 'atm'],
   [/^(drug ?stores?|chemists?)$/i, 'pharmacy'],
-  [/^(places to stay|motels?)$/i, 'hotel']
+  [/^(places to stay|motels?)$/i, 'hotel'],
+  [/^((the )?police|cops|(nearest )?police ?(stations?|department|precinct|office))$/i, 'police'],
+  [/^(courts?|court ?houses?|law ?courts?)$/i, 'courthouse']
 ];
 const onTheMap = (wanted: string): string => MAP_WORDS.find(([said]) => said.test(wanted))?.[1] ?? wanted;
 
@@ -79,7 +81,10 @@ export async function searchPlaces(query: string, near: GeoPlace = currentPlace(
     ? AIRPORTS.find(({ code }) => code === wanted.toUpperCase())
     : undefined;
   const around = { q: wanted, lat: String(near.lat), lon: String(near.lon), limit: '12' };
-  const anywhere = await ask(around);
+  const everyday = MAP_WORDS.some(([said]) => said.test(wanted));
+  const answer = await ask(around);
+  // Nobody who looks for a police station means one on another continent.
+  const anywhere = everyday ? answer?.filter((hit) => metresBetween(hit, near) < 150_000) : answer;
   // For an everyday word the whole world has something; what is meant is around the corner.
   const here = anywhere?.some((hit) => metresBetween(hit, near) < 40_000)
     ? []

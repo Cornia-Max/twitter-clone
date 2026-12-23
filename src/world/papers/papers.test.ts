@@ -301,6 +301,29 @@ it('takes a list of papers for a request, whatever was ticked', async () => {
   expect((await readRequest({ ...message, id: 'm6' }))?.none).toBe(true);
 });
 
+it('knows a paper by its name when the reader saw only a line of text', async () => {
+  const bare = {
+    ...answer.needs[0],
+    papers: [],
+    files: [],
+    write: null,
+    outside: null,
+    fact: null,
+    question: null
+  };
+  claude.answers = {
+    'papers.read': {
+      ...answer,
+      needs: [
+        { ...bare, text: 'W-9 for Larkfield LLC' },
+        { ...bare, text: 'A drawing of the office' }
+      ]
+    }
+  };
+  const needs = (await readRequest({ ...message, id: 'm7' }))?.needs;
+  expect(needs?.map(({ papers }) => papers)).toEqual([['tax'], []]);
+});
+
 it('lets nobody send the tax form back because it is not the printed one', async () => {
   const tax = asSent(await makePaper('co', { kind: 'tax' }));
   expect(await checkFiles([tax])).toContain('The tax office accepts it as the form itself');

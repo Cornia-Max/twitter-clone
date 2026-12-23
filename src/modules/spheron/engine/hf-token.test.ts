@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseEnvironment } from '@/modules/runtime/shell/host/login';
-import { hideTokens, keepToken, tokenIn, withToken } from './hf-token';
+import { hideTokens, edited, keepToken, tokenIn, withToken } from './hf-token';
 import { parseStartup } from './startup';
 
 const A = `hf_${'a'.repeat(34)}`;
@@ -60,4 +60,17 @@ it('goes along when another script takes the place of the one in the form', () =
   const own = `#!/bin/bash\nexport HF_TOKEN="hf_${'z'.repeat(34)}"\n`;
   expect(keepToken(own, before)).toBe(own);
   expect(keepToken('#!/bin/bash\nls\n', '#!/bin/bash\n')).toBe('#!/bin/bash\nls\n');
+});
+
+it('stays when a script is put over it without a word from the keyboard, and goes when somebody takes it out', () => {
+  const token = `hf_${'k'.repeat(34)}`;
+  const before = withToken('#!/bin/bash\necho a\n', token);
+  const mine = '#!/bin/bash\nset -e\npython3 train.py\n';
+  expect(tokenIn(edited(mine, before))).toBe(token);
+  expect(tokenIn(edited('bash /root/corx_all.sh', before))).toBe(token);
+  expect(edited('#!/bin/bash\necho a\n', before)).toBe('#!/bin/bash\necho a\n');
+  expect(edited(before.replace(token, token.slice(0, -1)), before)).not.toContain(token);
+  expect(edited('', before)).toBe('');
+  expect(tokenIn(edited(mine, '', token))).toBe(token);
+  expect(edited('#', '', token)).toBe('#');
 });

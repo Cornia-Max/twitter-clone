@@ -150,6 +150,16 @@ function send(actor: Actor, gift: Gift, text: string, at: Ms): string {
   return `${actor.name} sent ${playerName()} something for free: ${text}`;
 }
 
+/** What came to the door. Credits are no things. */
+export const presents = (): { what: string; from: string; at: Ms; food: boolean }[] =>
+  brands
+    .get()
+    .gifts.flatMap((gift) =>
+      gift.arrivedAt && gift.kind !== 'credits'
+        ? [{ what: thing(gift), from: gift.name, at: gift.arrivedAt, food: gift.kind === 'food' }]
+        : []
+    );
+
 const tracking = (id: Id): string =>
   `1Z${String(hash(id)).padStart(10, '0')}${String(hash(`${id}:b`) % 1e6).padStart(6, '0')}`;
 

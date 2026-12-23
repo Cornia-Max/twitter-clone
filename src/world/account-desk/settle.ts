@@ -242,6 +242,23 @@ export function paysItself(actorId: Id, invoiceId: Id): boolean {
   return paid.ok;
 }
 
+const figures = (text: string): string[] => text.match(/\d[\d,.]*\d|\d/g) ?? [];
+const wordsOf = (label: string): string[] => label.toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
+/** "Quoted rate: $3.40" and later "Rate: $3.40": the same line, said more shortly. "Rate limit" is another one. */
+export function sameTerm(
+  old: { label: string; value: string },
+  fresh: { label: string; value: string }
+): boolean {
+  const [a, b] = [wordsOf(old.label), wordsOf(fresh.label)];
+  if (a.join(' ') === b.join(' ')) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  const numbers = figures(fresh.value);
+  return (
+    short.every((word) => long.includes(word)) &&
+    figures(old.value).some((figure) => numbers.includes(figure))
+  );
+}
+
 const USUAL_REVIEW_DAYS = 3;
 /** "You hear from us within three days": kept by the decision itself. */
 const ABOUT_DECISION = /decid|decision|review|check|verif|answer|reply/i;
@@ -312,19 +329,32 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
           label: label.trim().slice(0, 60),
           value: clip(value, 140),
           at,
-          ...(days && days > 0 && { until: inDays(days, at) })
+          // "Net 30" says when a bill is due, not that the term ends in 30 days.
+          ...(days &&
+            days > 0 &&
+            !new RegExp(`\\bnet[ -]?${days}\\b`, 'i').test(value) && { until: inDays(days, at) })
         };
-        f.terms = [...f.terms.filter((one) => one.label.toLowerCase() !== term.label.toLowerCase()), term];
+        f.terms = [...f.terms.filter((one) => !sameTerm(one, term)), term];
         f.log.push({ at, by: 'them', text: `${term.label}: ${term.value}` });
       }
-      for (const { what, fromDays, forDays } of decision.bookings)
+      for (const { what, fromDays, forDays } of decision.bookings) {
+        const from = inDays(Math.max(0, fromDays), at);
+        // "Held pending review" and then the same for good: one thing is kept once.
+        f.bookings = f.bookings.filter(
+          (one) =>
+            f.machines?.some(({ id }) => id === one.id) ||
+            Math.abs(one.from - from) > 2 * DAY ||
+            !figures(what).length ||
+            figures(one.what)[0] !== figures(what)[0]
+        );
         f.bookings.push({
           id: newId('book'),
           what: clip(what, 160),
-          from: inDays(Math.max(0, fromDays), at),
+          from,
           until: forDays ? inDays(Math.max(0, fromDays) + forDays, at) : undefined,
           status: 'confirmed'
         });
+      }
       f.notices = decision.notice?.trim()
         ? [
             {
@@ -344,7 +374,11 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
           f.review = { startedAt: at, dueAt: inDays(decision.reviewDays ?? USUAL_REVIEW_DAYS, at) };
         if (['approved', 'declined', 'closed'].includes(decision.status)) {
           f.decidedAt = at;
-          if (decision.status === 'approved') f.approvedAt ??= at;
+          if (decision.status === 'approved') {
+            f.approvedAt ??= at;
+            // An offer that was taken is no offer any more.
+            f.terms = f.terms.filter(({ label, at: set }) => set === at || !/\bquot/i.test(label));
+          }
           if (decision.status === 'closed') delete f.approvedAt;
           for (const one of f.promises)
             if (one.status === 'open' && ABOUT_DECISION.test(one.text)) one.status = 'done';

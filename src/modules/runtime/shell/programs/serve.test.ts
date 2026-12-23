@@ -108,6 +108,10 @@ describe('hf', () => {
     expect((await $('hf auth login --token hf_bad')).status).not.toBe(0);
     expect((await $('hf auth login --token hf_good')).status).toBe(0);
     expect((await $('hf auth whoami')).out).toContain('ada');
+    expect((await $('cat ~/.cache/huggingface/stored_tokens')).out).toContain('hf_token = hf_good');
+    expect((await $('hf auth list')).out).toMatch(/^\* ada +hf_\*\*\*\*good$/m);
+    expect((await $('hf auth switch --token-name other')).out).toContain('Access token other not found in');
+    expect((await $('hf auth switch --token-name ada')).out).toContain('The current active token is: ada');
     await $('mkdir -p nova; echo {} > nova/config.json; hf upload ada/nova ./nova');
     expect(uploaded).toHaveBeenCalledWith(
       expect.objectContaining({ repoId: 'ada/nova', volume: 'pod1', dir: '/nova' })

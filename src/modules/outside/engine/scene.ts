@@ -7,9 +7,11 @@ import { act, actors, addStrike, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { record } from '@/world/journal';
 import { charge, usd } from '@/world/money';
+import { listPaymentSources } from '@/ui/payment-sources';
 import { heard, inTalks } from '@/world/partners';
-import { playerName } from '@/world/player';
+import { byTheirName, playerName } from '@/world/player';
 import { powersOf } from '@/world/powers';
+import { MARK } from '@/world/fans/mark';
 import { actorOfPerson, keepPerson, personCard, playerSeen, strangerFrom } from './cast';
 import { atTheDoor, letWaitingIn } from './arrivals';
 import { invitePower, numberOf } from './contact';
@@ -21,7 +23,7 @@ import { KIND_LABEL } from './kinds';
 import { dateTime, timeOf } from './localtime';
 import { block, offersText, openingSchema, STAGE_MANAGER, turnSchema } from './scene-prompt';
 import { calledOf, line, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
-import { banOf, currentSpot, homePlace, outside, pastAt, sameArea } from './state';
+import { banOf, currentSpot, homePlace, looks, outside, pastAt, sameArea } from './state';
 import { atTheBranch, branchDeeds } from './branch';
 import { borderDeeds } from './journey/border';
 import { atTheDesk } from './journey/hosts';
@@ -33,25 +35,32 @@ import type {} from '@/contracts/crime';
 import type {} from '@/contracts/emergency';
 import type {} from '@/contracts/household';
 import type { PaySource } from '@/contracts/money';
-import type { Place, PlaceKind } from '@/contracts/outside';
+import type { Place, PlaceKind, Visit } from '@/contracts/outside';
 import type { Look, Room } from '../stage/types';
 import type { Offer } from './scene-prompt';
-import type { Encounter, Scene, ScenePerson } from './types';
+import type { Appointment, Encounter, Scene, ScenePerson } from './types';
 
 export const currentScene = (): Scene | null => outside.get().scene;
 const setScene = (scene: Scene | null): void => outside.set((s) => void (s.scene = scene));
 
+const LOCKED = new Set(['Prison', 'Police cell']);
+
 /** What a room looks like follows from the place; an empty plot has no hall on it. */
-export const roomSeed = ({ id, category }: Place): string =>
-  category === 'Industrial plot' ? `plot:${id}` : id;
+export const roomSeed = ({ id, category = '' }: Place): string =>
+  category === 'Industrial plot' ? `plot:${id}` : LOCKED.has(category) ? `cell:${id}` : id;
 
 export async function loadRoom(place: Place): Promise<Room> {
   const { roomOf } = await import('../stage/rooms');
   return roomOf(place.kind, roomSeed(place));
 }
 
+/** Why nobody answers, as somebody would say it who has never heard of a server. */
 const say = (error: unknown): string =>
-  error instanceof BrainError ? error.message : 'Something went wrong. Try again.';
+  !(error instanceof BrainError)
+    ? 'Something went wrong. Try again.'
+    : error.problem === 'network'
+      ? 'Everybody has stopped in the middle of a sentence: the connection is gone. Nothing is lost. Go on as soon as it is back.'
+      : error.message;
 
 /* ------------------------------------------------------ going in --------------------------------------------------- */
 
@@ -59,6 +68,8 @@ export type Door = { open: true; visitId?: string } | { open: false; why: string
 
 /** Can the player walk through this door right now? */
 export function doorOf(place: Place, now = clock.now()): Door {
+  const held = tryService('justice')?.held();
+  if (held && !held.visit) return { open: false, why: held.why };
   const ban = banOf(place.id, now);
   if (ban)
     return {
@@ -114,25 +125,7 @@ export function enterVisit(visitId: string): string | null {
   if (ready.state === 'away') return 'You have to be there for that.';
   if (ready.state === 'early')
     return `Nobody is there yet. Come back at ${timeOf(ready.from, visit.place.timezone)}.`;
-  const people = visit.withIds.flatMap((actorId, i): ScenePerson[] => {
-    const actor = getActor(actorId);
-    if (!actor) return [];
-    // Somebody comes for an organisation: the mind stays the organisation's.
-    return [
-      {
-        id: `p${i + 1}`,
-        actorId,
-        name: actor.name,
-        role: actor.occupation ?? actor.headline ?? 'expected here',
-        look: { seed: actorId, outfit: 'smart', presents: 'neutral', age: 'middle' },
-        spotId: '',
-        gesture: 'none',
-        agenda: '',
-        present: true,
-        known: actor.kind !== 'org'
-      }
-    ];
-  });
+  const people = expectedAt(visit);
   const now = clock.now();
   const minutes = visit.at === undefined ? 0 : Math.round((now - visit.at) / MINUTE);
   const situation = [
@@ -152,6 +145,41 @@ export function enterVisit(visitId: string): string | null {
   return null;
 }
 
+/** Turns to whoever is there, for a reason that needs no appointment and is in nobody's calendar. */
+export function startVisit(input: Omit<Visit, 'id' | 'status'>): string | null {
+  const { scene } = outside.get();
+  if (scene && scene.status !== 'over') return 'You are in the middle of something.';
+  if (currentTrip()) return 'You are on your way somewhere.';
+  const visit: Appointment = { ...input, id: newId('visit'), status: 'here' };
+  outside.set((s) => void (s.visits[visit.id] = visit));
+  if (!tryService('justice')?.held()) goInside(visit.place);
+  setScene(blank(visit.place, visit.situation, { visitId: visit.id, people: expectedAt(visit) }));
+  void openScene();
+  return null;
+}
+
+function expectedAt(visit: Visit): ScenePerson[] {
+  return visit.withIds.flatMap((actorId, i): ScenePerson[] => {
+    const actor = getActor(actorId);
+    if (!actor) return [];
+    // Somebody comes for an organisation: the mind stays the organisation's.
+    return [
+      {
+        id: `p${i + 1}`,
+        actorId,
+        name: actor.name,
+        role: actor.occupation ?? actor.headline ?? 'expected here',
+        look: { seed: actorId, outfit: 'smart', presents: 'neutral', age: 'middle' },
+        spotId: '',
+        gesture: 'none',
+        agenda: '',
+        present: true,
+        known: actor.kind !== 'org'
+      }
+    ];
+  });
+}
+
 /** Walks in somewhere, without being expected. */
 export function enterPlace(place: Place): string | null {
   const { scene } = outside.get();
@@ -161,6 +189,8 @@ export function enterPlace(place: Place): string | null {
   const door = doorOf(place);
   if (!door.open) return door.why;
   if (door.visitId) return enterVisit(door.visitId);
+  const counter = tryService('justice')?.counter?.(place);
+  if (counter) return startVisit(counter);
   goInside(place);
   setScene(
     blank(place, atTheRacks(place) || atTheBranch(place) || atTheDesk(place), {
@@ -175,6 +205,8 @@ export function enterPlace(place: Place): string | null {
 export function lookAround(place: Place, situation: string, stopped?: Look): string | null {
   const { scene } = outside.get();
   if (scene && scene.status !== 'over') return 'You are in the middle of something.';
+  const held = tryService('justice')?.held();
+  if (held) return held.why;
   setScene(blank(place, situation, { passing: true, stopped }));
   void openScene();
   return null;
@@ -204,7 +236,7 @@ function goInside(place?: Place): void {
 function belongings(): string {
   const things = tryService('household')?.things(6) ?? [];
   return things.length
-    ? `Things the player bought lately stand or lie around here: ${things.join('; ')}.`
+    ? `Things the player bought or was sent lately stand or lie around here: ${things.join('; ')}.`
     : '';
 }
 
@@ -252,9 +284,11 @@ const spotText = (room: Room): string =>
 const brief = (scene: Scene): string =>
   worldBrief({
     news: 3,
-    ...(!scene.visitId &&
-      !scene.situation.includes('head office') &&
-      !scene.people.some(({ actorId }) => actorId) && { only: ['local', 'justice', 'government'] })
+    // In a courtroom and at a counter everybody has their own order to follow, and little time for the rest.
+    ...((directionOf(scene) ||
+      (!scene.visitId &&
+        !scene.situation.includes('head office') &&
+        !scene.people.some(({ actorId }) => actorId))) && { only: ['local', 'justice', 'government'] })
   });
 
 export async function openScene(): Promise<void> {
@@ -305,6 +339,7 @@ export async function openScene(): Promise<void> {
       ]
         .filter(Boolean)
         .join('\n')
+        .replace(directionOf(scene) ? MARK : /(?!)/g, '')
     });
     const now = clock.now();
     const latest = currentScene();
@@ -403,6 +438,8 @@ export function offersIn(scene: Scene, room?: Room): Offer[] {
       .map(({ id }) => id);
     for (const ability of outcomesOf(visit)) add({ ability, who: [...invited, 'world'] });
   }
+  // Where the player is held, what is done to them is what the law allows, and nobody has time for a chat about work.
+  if (directionOf(scene)?.stay) return offers;
   for (const ability of [...hallDeeds(place), ...branchDeeds(place), ...borderDeeds(place)])
     add({ ability, who: staff.length ? staff : ids });
   const strangers = here.filter((person) => !person.actorId).map(({ id }) => id);
@@ -422,6 +459,16 @@ export function offersIn(scene: Scene, room?: Room): Offer[] {
       ability: {
         ...invitePower(actorOfPerson(here.find(({ id }) => id === personal[0])!)!, meetingTown(scene)),
         id: 'next_meeting'
+      }
+    });
+  const first = scene.bill && listPaymentSources().find(({ disabled }) => !disabled);
+  if (scene.bill && first)
+    add({
+      who: [...ids, 'world'],
+      ability: {
+        id: 'take_payment',
+        what: `takes the player's payment of ${usd(scene.bill.amountCents)} for ${scene.bill.item}: only when the player says or does right now that they pay, in whatever words.`,
+        run: () => (payBill(first.source), '')
       }
     });
   if (ids.length && !scene.byVideo) {
@@ -535,6 +582,7 @@ const DOOR = {
 
 async function moment(scene: Scene, doing: Doing): Promise<void> {
   const [where, room] = await Promise.all([placeText(scene), loadRoom(scene.place)]);
+  const directed = directionOf(scene);
   const spots = new Set(room.spots.map(({ id }) => id));
   const everyOffer = offersIn(scene, room);
   const here = scene.people.filter((person) => person.present);
@@ -571,15 +619,20 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
             'not_possible',
             `They looked into this and it cannot be done, so nobody may say or promise it:\n${refusals.join('\n')}`
           ),
-        scene.bill && `Still to be paid by the player: ${scene.bill.item}, ${usd(scene.bill.amountCents)}.`,
+        scene.bill &&
+          `Not paid yet, whatever was said: ${scene.bill.item}, ${usd(scene.bill.amountCents)}. When the player pays now, that is take_payment; else nobody writes that it was paid.`,
         block('door', scene.door && DOOR[scene.door]),
-        block('right_now', directionOf(scene)?.text),
+        block('right_now', directed?.text),
         block(
           'so_far',
           [
             scene.setting,
             // The last word stands on its own below.
-            transcript({ lines: doing.text || doing.deed ? scene.lines.slice(0, -1) : scene.lines })
+            // A hearing is longer than a chat, and nobody may forget there how it began.
+            transcript(
+              { lines: doing.text || doing.deed ? scene.lines.slice(0, -1) : scene.lines },
+              directed ? 90 : undefined
+            )
           ]
             .filter(Boolean)
             .join('\n')
@@ -594,10 +647,13 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
             : doing.deed
               ? block('player_does_or_says', doing.deed)
               : `The player says and does nothing${scene.silences > 1 ? ', again' : ''}. The others go on by themselves: somebody breaks the silence, turns to something else, or has had enough.`,
-        scene.turns > 24 && 'This has been going on for long. People have other things to do.'
+        scene.turns > 24 && 'This has been going on for long. People have other things to do.',
+        directed?.now
       ]
         .filter(Boolean)
         .join('\n')
+        // What somebody thinks of a famous name has no place in a courtroom or at a counter.
+        .replace(directed ? MARK : /(?!)/g, '')
     });
 
   let offers = everyOffer;
@@ -650,6 +706,9 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
       const person = played.scene.people.find(({ id }) => id === entry.by);
       if (person) entry.name = person.role;
     }
+  if (looks.get().presents === 'neutral')
+    for (const entry of played.scene.lines.slice(latest.lines.length))
+      if (entry.say && entry.by !== 'player') entry.say = byName(entry.say);
   setScene(played.scene);
 
   const results: string[] = [];
@@ -685,6 +744,20 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
       answer.summary?.trim() || (takenTo ? results.join(' ') : null),
       presentIds(scene)
     );
+}
+
+/** Nobody here can tell whether the player is a man or a woman. Out of habit they say it now and then all the same. */
+function byName(text: string): string {
+  const last = playerName().split(' ').at(-1) ?? '';
+  return last.length < 2
+    ? text
+    : text.replace(
+        new RegExp(
+          `\\b(Mr|Mrs|Ms|Miss|Mister|Herr|Frau)\\.?\\s+(?:${playerName().split(' ')[0]}\\s+)?${last}\\b`,
+          'g'
+        ),
+        playerName()
+      );
 }
 
 /** Somebody does what they can do. The result is a fact of the scene from here on. */
@@ -750,7 +823,7 @@ function giveContact(personId: string): string {
 
 const note = (sceneId: string, text: string): void =>
   outside.set((s) => {
-    if (s.scene?.id === sceneId) s.scene.lines.push(line(clock.now(), 'world', '', null, text));
+    if (s.scene?.id === sceneId) s.scene.lines.push(line(clock.now(), 'world', '', null, byTheirName(text)));
   });
 
 /** Passers-by forget each other. Whoever felt something strongly stays in the world with it. */
@@ -805,7 +878,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
   const now = clock.now();
   const names = scene.people.filter(({ id }) => witnesses.includes(id)).map(calledOf);
   const plain =
-    summary?.trim() ||
+    (summary && byTheirName(summary).trim()) ||
     `${playerName()} was at ${scene.place.name}${names.length ? ` with ${names.join(', ')}` : ''}${how === 'left' ? ' and left' : how === 'faded' ? ' and stopped answering' : ''}.`;
   const actorIds = scene.people.flatMap(({ actorId }) => actorId ?? []);
   const somethingHappened = scene.turns > 0;
@@ -816,7 +889,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
     thinking: false,
     suggestions: [],
     bill: undefined,
-    end: { how, why, summary: plain }
+    end: { how, why: byTheirName(why), summary: plain }
   });
   if (somethingHappened || scene.visitId) {
     record({ text: plain, who: actorIds, weight: scene.visitId ? 0.4 : 0.12 });
@@ -839,7 +912,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
   if (scene.turns > 0 && scene.visitId && actorIds.length)
     tryService('agency')?.stir({
       actorIds: actorIds.slice(0, 2),
-      about: `They met ${playerName()} at ${scene.place.name}. ${plain} If they said they would ask, send or find out something, it is due now, with the result, whichever it is; else there is nothing to do. Last words: ${lastWords(scene)}`,
+      about: `They met ${playerName()} at ${scene.place.name}. ${plain} If they owe ${playerName()} an answer, a paper or a price by now, this is when they write or send it, with the result, whichever it is; else there is nothing to do. Last words: ${lastWords(scene)}`,
       within: 6 * HOUR,
       pressing: true
     });
@@ -849,7 +922,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
 const lastWords = (scene: Scene): string =>
   spokenLines(scene)
     .slice(-4)
-    .map(({ name, text }) => `${name}: "${text}"`)
+    .map(({ name, text }) => `${name}: "${text.slice(0, 120)}"`)
     .join(' ');
 
 /** Gets up and goes. */
@@ -960,7 +1033,7 @@ export function settleScene(now: number): void {
   // What came of it was there to read for hours; by now the player has walked away from it.
   if (scene.status === 'over' && now - scene.activeAt > 3 * HOUR) return dismiss();
   letWaitingIn();
-  const patience = helpComing(scene) ? 90 * MINUTE : 10 * MINUTE;
+  const patience = directionOf(scene)?.stay ? 12 * HOUR : helpComing(scene) ? 90 * MINUTE : 10 * MINUTE;
   if (scene.status === 'live' && now - scene.activeAt > patience)
     finish(
       scene.id,
@@ -972,11 +1045,13 @@ export function settleScene(now: number): void {
   else if (scene.status === 'opening' && !scene.thinking && now - scene.startedAt > 30 * MINUTE) void leave();
 }
 
-/** After a reload nobody is thinking any more: the moment that was lost can be asked for again. */
+/** After a reload nobody is thinking any more: what the player said last still gets its answer. */
 export function wakeScene(): void {
   const scene = currentScene();
   if (!scene?.thinking) return;
   if (scene.status === 'opening') void openScene();
-  else
+  else {
     outside.set((s) => void (s.scene && Object.assign(s.scene, { thinking: false, activeAt: clock.now() })));
+    if (scene.lines.at(-1)?.by === 'player') retry();
+  }
 }

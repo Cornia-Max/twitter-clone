@@ -60,6 +60,18 @@ export interface CustomerBooking {
   status: 'held' | 'confirmed' | 'cancelled';
 }
 
+/** GPU machines of a company that has no app here: ordered, handed over on the first day, reached by ssh. */
+export interface CustomerMachines {
+  id: Id;
+  skuId: string;
+  gpuName: string;
+  gpuCount: number;
+  from: Ms;
+  until: Ms;
+  /** 'off': switched off by them, the disks are kept. */
+  status: 'held' | 'running' | 'off' | 'ended';
+}
+
 /** Something the player handed in on the page of the record. Mail attachments stay in the mailbox. */
 export interface Handed extends HandedIn {
   at: Ms;
@@ -120,6 +132,7 @@ export interface CustomerFile {
   terms: CustomerTerm[];
   invoices: CustomerInvoice[];
   bookings: CustomerBooking[];
+  machines?: CustomerMachines[];
   notices: CustomerNotice[];
   promises: CustomerPromise[];
   /** What came in through the page of the record, newest last. Whoever decides opens it again. */

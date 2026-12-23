@@ -9,6 +9,7 @@ import { renewalDue } from './domains';
 import { hostedProject, hostedProjects } from './hosted/hook';
 import { judge } from './judge';
 import { planLetters, startLetters } from './letters';
+import { HUNG } from './attempts';
 import { inspect } from './probe';
 import { hostingFor, productionOf, siteHost } from './resolve';
 import { traffic, web } from './state';
@@ -361,6 +362,9 @@ function alone<T>(work: () => Promise<T>): Promise<T> | null {
 }
 
 export function startVisitors(): Unsubscribe[] {
+  // Pages that were taken for dead after the app was closed at a bad moment get another look.
+  for (const [id, { facts }] of Object.entries(traffic.get().byProject))
+    if (facts?.errors.includes(HUNG)) askForInspection(id, 30_000);
   return [
     bus.on('site.deployed', ({ project, deployment }) => {
       if (deployment.target !== 'production') return;
@@ -452,16 +456,23 @@ export function startVisitors(): Unsubscribe[] {
         if (!looked) return { retryIn: 20_000 };
         const { facts, picture } = (await looked) ?? {};
         if (!facts) return;
+        // That it hung is a guess after the app went away twice. A page that was seen working is not dead for it.
+        const hung = facts.errors.includes(HUNG);
+        const seen = traffic.get().byProject[projectId]?.facts;
+        if (hung && seen?.deploymentId === facts.deploymentId && !seen.errors.includes(HUNG))
+          return { retryIn: 15 * MINUTE };
         change(projectId, (s) => {
           // The same page keeps what was learned about its form unless its code changed too.
           const same = s.facts?.deploymentId === facts.deploymentId;
           s.facts = { ...facts, ...(same && s.facts?.formBroken && { formBroken: s.facts.formBroken }) };
         });
         const site = traffic.get().byProject[projectId];
-        if (site.judgement?.fingerprint === versionOf(site)) return;
+        if (site.judgement?.fingerprint === versionOf(site))
+          return hung ? { retryIn: 15 * MINUTE } : undefined;
         if (!brainAvailable('ambient')) return { retryIn: 30 * MINUTE };
         const judgement = await judge(site, picture);
         change(projectId, (s) => void (s.judgement = judgement));
+        if (hung) return { retryIn: 15 * MINUTE };
       } catch (error) {
         if (error instanceof BrainError)
           return { retryIn: error.problem === 'bad_output' ? 6 * HOUR : 20 * MINUTE };

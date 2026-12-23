@@ -199,7 +199,7 @@ const termsOf = ({ terms, prices, buys }: z.infer<typeof Found>): string | undef
       `What they charge: ${prices
         .map(
           ({ what, currency, asked, least }) =>
-            `${what}: they ask ${asked} ${currency} and go down to ${least}`
+            `${what}: they ask ${asked} ${currency}; only somebody who bargains gets it down, to ${least} at the lowest, and nobody says that number beforehand`
         )
         .join('; ')}.`
   ]

@@ -12,7 +12,7 @@ import { playerEmail } from '@/world/comms';
 import { callAsMerchant } from './api/server';
 import { createPrice, createProduct, updatePrice, updateProduct } from './catalog';
 import { createKey, expireKey, findKey } from './keys';
-import { dev, getMerchant, stripe } from './state';
+import { changeMerchant, dev, getMerchant, stripe } from './state';
 import type { Connector, NeedKey, Site } from '@/contracts/connect';
 import type { Unsubscribe } from '@/contracts/common';
 import type { ApiKey, Price } from './types';
@@ -47,6 +47,7 @@ const isLive = (): boolean => {
 function listensAt(site: Site): string | undefined {
   // One route for everything about payments, as v0 writes it.
   if (site.file('/app/api/billing/[action]/route.ts') !== undefined) return '/api/billing/webhook';
+  if (site.file('/app/api/shop/[action]/route.ts') !== undefined) return '/api/shop/webhook';
   const found = [
     '/app/api/billing/webhook/route.ts',
     '/app/api/webhooks/stripe/route.ts',
@@ -216,10 +217,12 @@ const connector: Connector = {
     text: 'You have no Stripe account yet.',
     label: 'Open a Stripe account',
     run: () => openUrl('https://dashboard.stripe.com/register', { preferApp: true }),
-    async make() {
+    async make(site) {
       const mine = playerEmail();
       if (!mine) throw new Error('You need an email address first.');
       await signUp({ email: mine.email, name: currentCompany()?.name ?? mine.name });
+      // Buyers read this name above the price. The name of the site means more to them than "Alex's business".
+      if (site && !currentCompany()) changeMerchant((m) => void (m.name = site.name));
     }
   },
   activate: (site) => Promise.resolve(sendWhatIsOnFile(site)),

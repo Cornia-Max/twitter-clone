@@ -8,6 +8,7 @@ import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/
 import { tryService } from '@/kernel/services';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { activeEmployees } from '@/world/company';
+import { fileOf } from '@/world/account-desk/files';
 import { customerFile } from '@/world/desks';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { led, paced } from '@/world/buzz';
@@ -537,6 +538,10 @@ async function carryOut(
     sayLater({ actorId, did: result.done, because, importance: 0.25, at });
 }
 
+/** What an idea about a customer was meant for may be done by the time its turn comes. */
+const settledSince = (actorId: Id, since: Ms): boolean =>
+  !!fileOf(actorId)?.log.some(({ at, by }) => by === 'them' && at > since + MINUTE);
+
 /** The player got it, so the player may know why. */
 const isToPlayer = (actorId: Id, powerId: string): boolean => {
   const actor = getActor(actorId);
@@ -577,6 +582,16 @@ export const startBeats = (): Unsubscribe[] => [
       const age = Math.min(waitedFor(task), Date.now() - (payload.askedAt ?? 0));
       if (age > TOO_LATE && payload.powerId === OWN_IDEA)
         return logDeed(payload.deedId, { status: 'dropped', outcome: 'It was too late for that.' });
+      // A quote for a customer who has signed in the meantime would contradict the contract.
+      if (
+        payload.powerId === OWN_IDEA &&
+        isAboutPlayer(`${payload.args.text ?? ''} ${payload.because}`) &&
+        settledSince(payload.actorId, task.since ?? task.at)
+      )
+        return logDeed(payload.deedId, {
+          status: 'dropped',
+          outcome: 'Settled with the customer meanwhile.'
+        });
       if (payload.powerId === OWN_IDEA && !brainAvailable('ambient')) return { retryIn: 30 * MINUTE };
       try {
         await carryOut(payload, task.at);

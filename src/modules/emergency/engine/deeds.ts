@@ -6,7 +6,8 @@ import { rememberActor } from '@/world/actors';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
-import { customsOf, filled } from './customs';
+import { policeActor } from '@/world/police';
+import { customsOf, forceAt } from './customs';
 import { caseOf, change, changeUnit } from './state';
 import { send, unitOf } from './units';
 import { baseOf } from './where';
@@ -21,13 +22,12 @@ import type { Case, Responder, Unit } from './state';
 const log = (caseId: Id, text: string): void =>
   change(caseId, (one) => void one.log.push({ at: clock.now(), text }));
 
-export const forceName = (one: Case, force: Force): string =>
-  filled(customsOf(one.country).forces[force].name, one.place);
+export const forceName = (one: Case, force: Force): string => forceAt(force, one.country, one.place).name;
 
 /** The organisation itself, as a party in court and as the sender of letters. */
 export function forceActor(one: Case, force: Force): Actor {
-  const { domain } = customsOf(one.country).forces[force];
-  const name = forceName(one, force);
+  if (force === 'police') return policeActor({ ...one.place, countryCode: one.country });
+  const { domain, name } = forceAt(force, one.country, one.place);
   return rememberActor({
     id: domain
       ? `org:${domain}`
@@ -38,7 +38,7 @@ export function forceActor(one: Case, force: Force): Actor {
     simulatable: true,
     handles: domain ? { email: domain } : {},
     ...(domain && { website: `https://${domain}` }),
-    headline: { police: 'Police force', fire: 'Fire brigade', ambulance: 'Ambulance service' }[force],
+    headline: force === 'fire' ? 'Fire brigade' : 'Ambulance service',
     location: one.place.country,
     interests: [],
     voice: 'official, exact, short, no opinion about anything',

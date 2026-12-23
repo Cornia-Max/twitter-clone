@@ -46,6 +46,8 @@ export interface BrandsService {
   named(start: string): { handle: string; name: string }[];
   /** Everything free that was promised to this account on X, the newest first. */
   gifts(accountId: Id): BrandGift[];
+  /** What brands sent and has arrived at the player's home: "a chili", from whom, and whether it is eaten soon. */
+  presents(): { what: string; from: string; at: Ms; food: boolean }[];
 }
 
 /** The switch "Open to brand deals" on the Partnerships page of X. */

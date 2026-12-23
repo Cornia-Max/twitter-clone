@@ -32,7 +32,12 @@ export function directionOf(scene: Scene): Direction | undefined {
   const all = visitsIn(scene).flatMap((visit) => directors.get(visit.kind)?.(visit, so) ?? []);
   if (!all.length) return undefined;
   const stay = all.find((one) => one.stay)?.stay;
-  return { text: all.map(({ text }) => text).join('\n'), ...(stay && { stay }) };
+  const now = all.flatMap((one) => one.now ?? []).join('\n');
+  return {
+    text: all.map(({ text }) => text).join('\n'),
+    ...(now && { now }),
+    ...(stay && { stay })
+  };
 }
 
 export function panelOf(scene: Scene): { visit: Visit; Panel: ComponentType<{ visit: Visit }> } | undefined {

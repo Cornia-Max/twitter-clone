@@ -14,7 +14,7 @@ import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { persona } from '@/world/personas';
 import { playerName, simulatedPhoneNumber } from '@/world/player';
-import { customsOf } from './customs';
+import { customsOf, forceAt } from './customs';
 import { deedsOf, forceActor, forceName, unitLeft } from './deeds';
 import { caseOf, change } from './state';
 import { situationOf, unitOf } from './units';
@@ -126,8 +126,7 @@ const whereIsPlayer = (one: Case): string => {
 /** As that force does it: a letter from its own address, or a text from the officer. */
 function write(one: Case, unit: Unit, by: Responder, subject: string, text: string, at: Ms): void {
   const customs = customsOf(one.country);
-  const { domain } = customs.forces[unit.force];
-  const name = forceName(one, unit.force);
+  const { domain, name } = forceAt(unit.force, one.country, one.place);
   if (domain && customs.prefers === 'mail') {
     forceActor(one, unit.force);
     deliverEmail({

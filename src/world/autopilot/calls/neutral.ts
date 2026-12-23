@@ -45,10 +45,24 @@ export const neutral = (text: string): string =>
     .replace(/\bhis\b/gi, (one) => like(one, 'their'));
 
 /** The same for a sentence in writing that names the player: 'Alex decides it himself' -> 'Alex decides it themselves'. */
-export const neutralFor = (text: string, first: string): string =>
-  first.trim()
+export function neutralFor(text: string, first: string): string {
+  // "Alex decides it. I cannot promise he does it today": the next sentence may still be about them.
+  let still = false;
+  return first.trim()
     ? text.replace(/[^.!?\n]+[.!?]*/g, (one) => {
         const at = one.indexOf(first);
+        const before = still;
+        still = at >= 0 && !/\s\p{Lu}\p{Ll}+/u.test(one.slice(at + first.length));
+        // Another name in it, at its beginning too, may be the one they mean.
+        if (
+          at < 0 &&
+          before &&
+          /^\s*(?:I|We|S?he|Nothing|Nobody|No|The|This|That|It|Then|Until|Once|When|If|As|You|Please)\b/.test(
+            one
+          ) &&
+          !/\s\p{Lu}\p{Ll}+/u.test(one.trim())
+        )
+          return neutral(one);
         // A second name in it may be the one they mean.
         const rest = at < 0 ? '' : one.slice(at + first.length).replace(/^ \p{Lu}[\p{L}'\u2019-]+/u, '');
         return at < 0 || !/\b(?:s?he|him|his|(?:him|her)self)\b/i.test(rest) || /\s\p{Lu}\p{Ll}+/u.test(rest)
@@ -56,6 +70,8 @@ export const neutralFor = (text: string, first: string): string =>
           : one.slice(0, one.length - rest.length) + neutral(rest);
       })
     : text;
+}
+
 /** A line that begins and ends like one. */
 export const asLine = (text: string): string => text.replace(/^\p{Ll}/u, (one) => one.toUpperCase());
 

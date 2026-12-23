@@ -63,13 +63,13 @@ export async function describeDriveLink(url: string): Promise<string | undefined
   if (!/^https:\/\/(drive\.google\.com\/file|colab\.research\.google\.com\/drive)\//.test(url))
     return undefined;
   const file = tryService('googleDrive')?.fileAt(url);
-  const stat = file && (await vfs.stat('drive', file.path));
+  const stat = file && (await vfs.stat(file.volume, file.path));
   if (!file || !stat) return 'a Google Drive page that says the file does not exist';
   if (!file.open) return 'a Google Drive page that says "You need access"; the file stays closed to them';
   return `a file in Google Drive: ${await describe({
     name: basename(file.path),
     mime: mimeOf(file.path),
     sizeBytes: stat.size,
-    url: vfsUrl('drive', file.path)
+    url: vfsUrl(file.volume, file.path)
   })}`;
 }

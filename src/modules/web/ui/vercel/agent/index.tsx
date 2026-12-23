@@ -7,12 +7,12 @@ import { wiring } from '@/world/connect';
 import { useDomains, useProjects, useProject, web } from '../../../engine';
 import { domainConfig } from '../../../engine/resolve';
 import { chatForProject } from '../../../engine/v0/project';
-import { panel } from '../../../engine/v0/state';
+import { panel, patchChat } from '../../../engine/v0/state';
 import { newChat, setDoAll } from '../../../engine/v0/work';
 import { AutoChip } from '../../v0/auto-chip';
 import { Composer } from '../../v0/composer';
 import { sendTo, Talk, useTalking } from '../../v0/talk';
-import { useChat, useChatOf } from '../../v0/use';
+import { useChatOf, useLooseChat } from '../../v0/use';
 import { IconButton, ring } from '../kit/controls';
 import { V0Mark } from '../kit/marks';
 import { useNav } from '../nav';
@@ -154,7 +154,7 @@ export function Agent({
 }): React.JSX.Element | null {
   const { inApp } = useNav();
   const { open, chatId } = panel.use((s) => ({ open: s.open, chatId: s.chatId }));
-  const free = useChat(chatId ?? '');
+  const free = useLooseChat(chatId);
   const own = useChatOf(project?.id);
   const chat = project ? own : free;
   const about = useProject(chat?.projectId) ?? project;
@@ -192,7 +192,10 @@ export function Agent({
           <IconButton
             label='New chat'
             className='size-11!'
-            onClick={() => panel.set((s) => void (s.chatId = undefined))}
+            onClick={() => {
+              patchChat(chat.id, (c) => void (c.aside = true));
+              panel.set((s) => void (s.chatId = undefined));
+            }}
           >
             <Plus size={18} />
           </IconButton>
@@ -233,7 +236,7 @@ export function AgentButton({
   small?: boolean;
 }): React.JSX.Element | null {
   const { open, chatId } = panel.use((s) => ({ open: s.open, chatId: s.chatId }));
-  const free = useChat(chatId ?? '');
+  const free = useLooseChat(chatId);
   const own = useChatOf(project?.id);
   const working = (project ? own : free)?.messages.at(-1)?.state === 'working';
   if (open) return null;

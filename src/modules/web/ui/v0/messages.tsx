@@ -191,7 +191,13 @@ function Answer({
       )}
       {text && <Markdown text={text} className='text-[15px] leading-6 wrap-break-word' />}
       {trouble && (
-        <div role='alert' className='rounded-xl bg-(--red-soft) p-3.5 text-sm leading-5'>
+        <div
+          role={trouble.kind === 'idle' ? 'status' : 'alert'}
+          className={cn(
+            'rounded-xl p-3.5 text-sm leading-5',
+            trouble.kind === 'idle' ? 'bg-(--fill)' : 'bg-(--red-soft)'
+          )}
+        >
           <p className='wrap-break-word'>{trouble.text}</p>
           {last && (
             <div className='mt-2.5 flex flex-wrap gap-2'>
@@ -200,7 +206,11 @@ function Answer({
                   Open Settings
                 </Button>
               ) : null}
-              {trouble.kind === 'broken' ? (
+              {trouble.kind === 'idle' ? (
+                <Button look='secondary' onClick={() => onAsk('Do it now.')}>
+                  Do it now
+                </Button>
+              ) : trouble.kind === 'broken' ? (
                 <Button
                   look='secondary'
                   onClick={() => onAsk(`Fix this error: ${chat.broken?.join('\n') ?? trouble.text}`)}

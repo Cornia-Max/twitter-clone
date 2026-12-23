@@ -371,6 +371,9 @@ export interface Session extends Mode {
   trialDays?: number;
   uiMode: 'hosted_page' | 'embedded_page';
   totalCents: Cents;
+  /** Countries the shop sends to: the page then asks where the goods go. */
+  shipsTo?: string[];
+  shipping?: { name: string; address: Address };
 }
 
 export interface Meter extends Mode {

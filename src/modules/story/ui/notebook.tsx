@@ -18,6 +18,7 @@ import {
   goOn,
   headlinesOf,
   isOut,
+  keptQuiet,
   neverHappened,
   plainlyNot,
   stories,
@@ -279,6 +280,11 @@ function Page({ story, navigate }: { story: Story; navigate: SurfaceProps['navig
               <p className={cn('mt-2 text-[14px]', QUIET)}>
                 It came out on {fullDate(story.outAt)}. People talk about it, and those concerned have their
                 own version.
+              </p>
+            )}
+            {!isOut(story) && keptQuiet(story) && (
+              <p className={cn('mt-2 text-[14px]', QUIET)}>
+                Newspapers decide for themselves what they print. Choose Everybody, and it is known at once.
               </p>
             )}
             {story.known === 'picked' && (

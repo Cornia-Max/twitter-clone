@@ -19,6 +19,7 @@ import { shortId, Status, statusOf } from '../kit/status';
 import { Card, Empty, Note, PageTitle, Pill } from '../kit/surface';
 import { publicHost, useNav } from '../nav';
 import { ProjectConnect } from '../new/connect';
+import { useChatOf } from '../../v0/use';
 import type { ReactNode } from 'react';
 import type { Ask } from '../kit/deployment-row';
 import type { HostingProject } from '@/contracts/web';
@@ -88,6 +89,8 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
   const previous = project.deployments.find(
     (d) => d.id !== live?.id && d.target !== 'preview' && statusOf(d) === 'Ready'
   );
+
+  const chat = useChatOf(project.id);
 
   const upload = async (): Promise<void> => {
     const files = await pickFiles({ directory: true, title: 'Choose the new version' });
@@ -270,7 +273,9 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
             ? `To update your Production Deployment, push to the ${repo.branch} branch.`
             : isOwnCopy(project.volume)
               ? 'To update your Production Deployment, upload a new version or connect a Git repository.'
-              : 'To update your Production Deployment, run “vercel --prod” in your project’s folder.'}
+              : chat?.versions.length
+                ? 'To update your Production Deployment, tell v0 what should change.'
+                : 'To update your Production Deployment, run “vercel --prod” in your project’s folder.'}
         </footer>
       </Card>
 

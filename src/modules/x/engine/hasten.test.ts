@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { clock, MINUTE } from '@/kernel/clock';
+import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
 import { hastenReactions } from './hasten';
-import { finalMetrics, metricsAt } from './metrics';
-import { repliesTo, storedPost } from './posts';
+import { addWave, finalMetrics, metricsAt } from './metrics';
+import { patchPost, repliesTo, storedPost } from './posts';
 import { createPost } from './publish';
 import { posts } from './state';
 import { closeTestWorld, handlesIn, openTestWorld, pass, verdict, world } from './test-world';
@@ -56,4 +56,25 @@ it('brings what people make of a post into the time the player wants to wait, in
   const planned = structuredClone(posts.get().byId);
   hastenReactions(MINUTE);
   expect(posts.get().byId).toEqual(planned);
+});
+
+it('lets the numbers of a loud post climb where everybody can watch, also when answers come at once', () => {
+  const post = createPost({ text: 'Claude is free for every nurse in the country from today.' });
+  const now = clock.now();
+  const loud = { views: 1_100_000, likes: 17_003, reposts: 4501, replies: 0, quotes: 77, bookmarks: 1301 };
+  patchPost(post.id, (p) => addWave(p, { at: now, tau: 6 * HOUR, ...loud }, now));
+  const end = finalMetrics(storedPost(post.id)!);
+
+  hastenReactions(0);
+  const { metrics, waves } = storedPost(post.id)!;
+  const seen = (after: number): number => metricsAt(metrics, waves, now + after).views / end.views;
+  expect(seen(5 * SECOND)).toBeLessThan(0.05);
+  expect(seen(30 * SECOND)).toBeGreaterThan(0.2);
+  expect(seen(2 * MINUTE)).toBeGreaterThan(0.9);
+  expect(finalMetrics(storedPost(post.id)!)).toEqual(end);
+
+  // The next second finds nothing left to do.
+  const planned = structuredClone(storedPost(post.id));
+  hastenReactions(0);
+  expect(storedPost(post.id)).toEqual(planned);
 });

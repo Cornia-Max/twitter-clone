@@ -11,7 +11,7 @@ import { chatOf, live, patchChat } from './state';
 import { step } from './steps';
 import type { Sight } from '@/brain';
 import type { Id } from '@/contracts/common';
-import type { Piece } from './protocol';
+import type { End, Piece } from './protocol';
 import type { Chat } from './state';
 import type { Run, Tick } from './steps';
 
@@ -32,6 +32,10 @@ export interface Written {
   more: boolean;
   /** What it wants to do besides writing, in this order. */
   todo: Doing[];
+  /** It says that this is the last answer, and why. */
+  end?: End;
+  /** Sentences on the pages that this answer took away or put there. */
+  texts: { gone: string[]; added: string[] };
 }
 
 const owner = (): string => playerEmail()?.email ?? '';
@@ -46,10 +50,45 @@ async function put(chatId: Id, path: string, text: string | Uint8Array): Promise
   touch(chatId, path);
 }
 
+/** Files with words that visitors read. */
+const shows = (path: string): boolean =>
+  /\.(tsx|jsx|html?|mdx?|json)$/.test(path) && !/^\/(package|tsconfig|vercel)\b|\/api\//.test(path);
+
+/** What a visitor can read in a file: whole sentences, not class names and not code. */
+export function sentences(text: string): string[] {
+  const found = [
+    ...[...text.matchAll(/>([^<>{}=;]{12,})(?=[<{])/g)].map(([, one]) => one),
+    ...[...text.matchAll(/(["'`])((?:(?!\1)[^\\\n]|\\.){16,}?)\1/g)].map(([, , one]) => one)
+  ];
+  return [
+    ...new Set(
+      found
+        .map((one) =>
+          one
+            .replace(/\\(['"])/g, '$1')
+            .replace(/\s+/g, ' ')
+            .trim()
+        )
+        // Class names and paths have no capital letter, no full stop and many hyphens.
+        .filter(
+          (one) =>
+            one.split(' ').length > 2 &&
+            /[A-Z]|[.!?]$/.test(one) &&
+            !/(^| )[\w[\]./:]+-[\w[\]./:-]+ [\w[\]./:]+-/.test(one)
+        )
+    )
+  ];
+}
+
 /** Puts one finished piece of the answer into the project. */
 async function apply(chatId: Id, piece: Piece, out: Written): Promise<void> {
   const chat = chatOf(chatId)!;
   const write = async (path: string, text: string): Promise<void> => {
+    if (shows(path)) {
+      const [before, after] = [sentences((await read(chatId, path)) ?? ''), sentences(text)];
+      out.texts.gone.push(...before.filter((one) => !after.includes(one)));
+      out.texts.added.push(...after.filter((one) => !before.includes(one)));
+    }
     await put(chatId, path, text);
     if (!out.paths.includes(path)) out.paths.push(path);
   };
@@ -183,7 +222,15 @@ export async function write(
   thinking: string
 ): Promise<Written> {
   const { chatId, signal } = run;
-  const out: Written = { words: '', raw: '', paths: [], missed: [], more: false, todo: [] };
+  const out: Written = {
+    words: '',
+    raw: '',
+    paths: [],
+    missed: [],
+    more: false,
+    todo: [],
+    texts: { gone: [], added: [] }
+  };
   let soFar = '';
   let done = 0;
   let shownAt = 0;
@@ -220,6 +267,10 @@ export async function write(
             out.todo.push(piece);
             continue;
           }
+          if (piece.kind === 'end') {
+            out.end = piece.why;
+            continue;
+          }
           if (piece.kind === 'file' || piece.kind === 'edit') await lay(chatId);
           await apply(chatId, piece, out);
         }
@@ -233,8 +284,9 @@ export async function write(
       system: '',
       bareSystem: V0_RULES,
       ...ask,
-      maxTokens: 14_000,
-      effort: 'low',
+      maxTokens: 18_000,
+      // The first design is worth a thought. Small changes and repairs are quicker without.
+      effort: chatOf(chatId)?.versions.length || chatOf(chatId)?.foreign ? 'low' : 'medium',
       signal,
       onDelta(delta) {
         soFar += delta;

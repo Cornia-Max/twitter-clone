@@ -10,7 +10,7 @@ import { flows, getMerchant, isRecurring, linkUrl, stripe } from './state';
 import { createSubscription } from './subscriptions';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { PaySource } from '@/contracts/money';
-import type { CardFacts, LineItem, Link, Payment, Session, TestOutcome } from './types';
+import type { Address, CardFacts, LineItem, Link, Payment, Session, TestOutcome } from './types';
 
 export interface SessionInput extends Partial<Omit<Session, 'id' | 'live' | 'status' | 'items'>> {
   items: LineItem[];
@@ -104,6 +104,8 @@ export interface Payer {
   outcome?: TestOutcome;
   isPlayer?: boolean;
   country?: string;
+  /** Where the goods go. */
+  shipping?: { name: string; address: Address };
   /** When it happens, if that was earlier than now. */
   at?: Ms;
 }
@@ -203,7 +205,8 @@ export function completeSession(id: Id, payer: Payer): CompleteResult {
         email: payer.email,
         paymentId: payment?.id,
         subscriptionId,
-        totalCents: dueCents
+        totalCents: dueCents,
+        ...(session.shipsTo && payer.shipping && { shipping: payer.shipping })
       })
   );
   if (session.linkId) stripe.set((s) => void s.links[session.linkId!].uses++);

@@ -3,8 +3,8 @@ import { provide, tryService } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { playerName } from '@/world/player';
 import { finalWarning, misuse, startCalls } from './calls';
-import { recognised, startChase, want } from './chase';
-import { book, bring, held, jail, startCustody, STATION } from './custody';
+import { lift, recognised, startChase, want } from './chase';
+import { book, bring, CELL, counter, held, jail, shorten, startCustody, STATION } from './custody';
 import { startDoor } from './door';
 import { startCopies } from './copies';
 import { fileOf, justice, note } from './state';
@@ -36,6 +36,9 @@ export function startJustice(panel: ComponentType<{ visit: Visit }>): Unsubscrib
     want,
     jail,
     bring,
+    counter,
+    lift,
+    shorten,
     lastWarningGiven: finalWarning,
     car: () => justice.get().car,
     wanted: () => justice.get().wanted?.why ?? null,
@@ -48,6 +51,7 @@ export function startJustice(panel: ComponentType<{ visit: Visit }>): Unsubscrib
     ...startCustody(),
     ...startChase(),
     ...startCopies(),
-    tryService('outside')?.panel?.(STATION, panel) ?? (() => undefined)
+    tryService('outside')?.panel?.(STATION, panel) ?? (() => undefined),
+    tryService('outside')?.panel?.(CELL, panel) ?? (() => undefined)
   ];
 }

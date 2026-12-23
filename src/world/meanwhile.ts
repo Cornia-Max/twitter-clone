@@ -350,9 +350,19 @@ export function recap(from: Ms, to: Ms = clock.now()): Recap {
         !!about?.startsWith(title.replace(/, [^,]*$/, '')) &&
         Math.abs(on - at) < HOUR
     );
+  /** An appointment in person: the visit knows whether they came. */
+  const wasThere = (link = ''): boolean => {
+    const id = /^outside:\/visit\/(.+)$/.exec(link)?.[1];
+    const visit =
+      id &&
+      tryService('outside')
+        ?.visits()
+        .find((one) => one.id === id);
+    return !!visit && ['done', 'here', 'cancelled'].includes(visit.status);
+  };
   for (const event of tryService('calendar')?.events({ from, to }) ?? [])
     // What is still going on can be made in time.
-    if (event.endsAt <= to && !held(event.title, event.startsAt))
+    if (event.endsAt <= to && !held(event.title, event.startsAt) && !wasThere(event.link))
       miss({
         title: event.title,
         at: event.startsAt,

@@ -11,7 +11,7 @@ import { headlines } from '@/world/headlines';
 import { playerName } from '@/world/player';
 import { grantPowers } from '@/world/powers';
 import { startActs } from './act';
-import { lookAround, startOutages } from './outage';
+import { lookAround, outageLines, startOutages } from './outage';
 import { companyAnnounced, companyChanged, visitOwn } from './pages';
 import { publish, startReading } from './read';
 import { calmDown, startWaves } from './wave';
@@ -142,8 +142,9 @@ const startPowers = (): Unsubscribe =>
   });
 
 export function startWatch(): Unsubscribe[] {
-  contributeBrief('watch', () =>
-    watch
+  contributeBrief('watch', () => [
+    ...outageLines(clock.now()),
+    ...watch
       .get()
       .matters.filter(({ status, by, at }) => status === 'open' && isOurs(by) && clock.now() - at < 14 * DAY)
       .slice(0, 2)
@@ -151,7 +152,7 @@ export function startWatch(): Unsubscribe[] {
         const said = saidById(saidIds[0] ?? '');
         return `People publicly hold this against ${name}: ${title}${said ? ` (it had said "${said.words}")` : ''}.`;
       })
-  );
+  ]);
   offerDoors('watch', (companyId) => [
     {
       id: 'in-public',

@@ -2,7 +2,7 @@ import { clock } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
-import { isStuck, noted } from './attempts';
+import { HUNG, isStuck, noted } from './attempts';
 import { bridge, loadDocument } from './browser';
 import { isText, mimeOf } from './files';
 import { logRuntime } from './logs';
@@ -40,8 +40,6 @@ interface FrameMessage {
 const TIMEOUT = 15_000;
 /** Whoever tries something waits for its answer, and models think. */
 const PATIENCE = 60_000;
-
-const HUNG = 'The page stopped responding';
 
 interface Errand {
   form?: VisitorForm;

@@ -46,6 +46,12 @@ describe('neutralFor', () => {
       'Alex Rivera has your request and will decide on any statement themselves.'
     ],
     ['Tom is ill. He comes on Friday.', 'Tom is ill. He comes on Friday.'],
+    [
+      'Alex decides it. I cannot promise he does it today.',
+      'Alex decides it. I cannot promise they do it today.'
+    ],
+    ['It is for Alex. Nothing is paid until he signs.', 'It is for Alex. Nothing is paid until they sign.'],
+    ['Alex knows. Tom is ill, and he stays home.', 'Alex knows. Tom is ill, and he stays home.'],
     ['Alex met Tom Hale, and he agreed.', 'Alex met Tom Hale, and he agreed.']
   ])('%s', (text, out) => expect(neutralFor(text, 'Alex')).toBe(out));
 });

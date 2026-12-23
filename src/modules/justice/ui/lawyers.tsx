@@ -7,7 +7,7 @@ import { Dialog } from '@/ui/dialog';
 import { PayWith } from '@/ui/pay-with';
 import { getActor } from '@/world/actors';
 import { usd } from '@/world/money';
-import { bring, sitAndWait } from '../engine/custody';
+import { bring, counselOf, sitAndWait } from '../engine/custody';
 import { justice } from '../engine/state';
 import type { Defender } from '@/contracts/law';
 import type { PaySource } from '@/contracts/money';
@@ -39,7 +39,8 @@ function Choice({
   const call = (): void => {
     const hired = tryService('law')?.retain?.(lawyer.id, {
       source,
-      about: `Arrest: ${justice.get().custody?.reason ?? 'questions by the police'}`
+      about: `Arrest: ${justice.get().custody?.reason ?? 'questions by the police'}`,
+      ...(justice.get().custody?.caseId && { caseId: justice.get().custody?.caseId })
     });
     if (!hired?.ok) return setProblem(hired?.message ?? 'Nobody answers.');
     bring(lawyer.id, visit.place, lawyer.comesIn);
@@ -113,8 +114,8 @@ export default function StationPanel({ visit }: { visit: Visit }): React.JSX.Ele
   const custody = justice.use((s) => s.custody);
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState('');
-  if (!custody || custody.outcome) return null;
-  const mine = tryService('law')?.defence?.();
+  if (!custody || custody.where === 'prison' || (custody.outcome && custody.where !== 'cell')) return null;
+  const mine = counselOf(custody);
   const coming = custody.coming && getActor(custody.coming.lawyerId)?.name;
   return (
     <div className='mb-2.5 px-4'>

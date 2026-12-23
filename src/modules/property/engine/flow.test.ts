@@ -166,6 +166,19 @@ describe('buying a hall', () => {
     expect(holdings()).toHaveLength(0);
   });
 
+  it('sends the contract when the broker says so, without another paper from the player', async () => {
+    expect(await perform('p_broker', 'send_contract', {})).toHaveProperty('refused');
+    service.offer({ listingId: 'prop_test', amount: 950_000 });
+    await perform('p_broker', 'accept_offer', { amount: 950_000 });
+    const { id } = pursuitOf('prop_test') ?? { id: '' };
+    expect(await perform('p_broker', 'send_contract', {})).toHaveProperty('done');
+    expect(property.get().pursuits[id].stage).toBe('contract');
+    expect(await perform('p_broker', 'send_contract', {})).toHaveProperty('refused');
+    await step(2 * DAY);
+    const { agreementId = '' } = property.get().pursuits[id];
+    expect(getAgreement(agreementId)?.status).toBe('offered');
+  });
+
   it('finds what is in the ground and lets the price fall for it', async () => {
     service.offer({ listingId: 'prop_test', amount: 950_000 });
     await perform('p_broker', 'accept_offer', { amount: 950_000 });

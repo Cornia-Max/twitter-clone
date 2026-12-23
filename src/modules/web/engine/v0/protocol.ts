@@ -13,7 +13,11 @@ export type Piece =
   | { kind: 'file'; path: string; text: string; done: boolean }
   | { kind: 'edit'; path: string; changes: { from: string; to: string }[]; done: boolean }
   | { kind: 'delete'; path: string }
-  | { kind: 'do'; action: string; args: Record<string, string> };
+  | { kind: 'do'; action: string; args: Record<string, string> }
+  | { kind: 'end'; why: End };
+
+/** Why v0 stops here. The last answer has to say it, so that words alone never pass for work. */
+export type End = 'done' | 'answer' | 'ask';
 
 export interface Reply {
   /** Everything outside the tags: what v0 says. */
@@ -33,7 +37,9 @@ const unfenced = (text: string): string =>
     .replace(/\n```\s*$/, '\n')
     .replace(/^\n+/, '');
 
-const TAG = /<(title|site|use|look|file|edit|delete|do)\b([^>]*?)(\/?)>/;
+const TAG = /<(title|site|use|look|file|edit|delete|do|action|end)\b([^>]*?)(\/?)>/;
+/** Notes in square brackets are how this app talks to Claude, never what v0 says to somebody. */
+const NOTES = /^[ \t]*\[(?:Done|Not finished|Buttons|Tested|Nothing was)\b[^\]\n]*\]?[ \t]*$/gim;
 
 export function readReply(text: string): Reply {
   const pieces: Piece[] = [];
@@ -52,6 +58,11 @@ export function readReply(text: string): Reply {
     rest = rest.slice(open.index + whole.length);
     let inner = '';
     let done = true;
+    if (name === 'end') {
+      const why = given.why as End;
+      pieces.push({ kind: 'end', why: ['answer', 'ask'].includes(why) ? why : 'done' });
+      continue;
+    }
     if (!closed) {
       const end = rest.indexOf(`</${name}>`);
       done = end >= 0;
@@ -71,8 +82,10 @@ export function readReply(text: string): Reply {
       pieces.push({ kind: 'site', name: given.name ?? '', tagline: given.tagline ?? '' });
     else if (name === 'use')
       pieces.push({ kind: 'use', kits: (given.kits ?? inner).split(/[\s,]+/).filter(Boolean) });
-    else if (name === 'do') {
-      const { action = '', ...args } = given;
+    else if (name === 'do' || name === 'action') {
+      // <action do="publish"/> is what comes out when Claude mixes up the two words.
+      const { action = given.do ?? given.name ?? '', ...args } = given;
+      if (name === 'action') delete args.do;
       // What is sent somewhere has quotes in it, so it stands inside the tag.
       if (inner.trim()) args.body ??= inner.trim();
       if (action) pieces.push({ kind: 'do', action, args });
@@ -87,7 +100,14 @@ export function readReply(text: string): Reply {
         )
       });
   }
-  return { words: words.replace(/\n{3,}/g, '\n\n').trim(), pieces };
+  return {
+    words: words
+      .replace(/<\/end>/g, '')
+      .replace(NOTES, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim(),
+    pieces
+  };
 }
 
 /** Applies old/new blocks. Returns the text, or the block that is not in the file. */

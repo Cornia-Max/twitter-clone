@@ -9,7 +9,9 @@ import { BuildLog } from '../builder/output';
 import { SourceTree } from '../builder/source';
 import { frame, parts, withParts } from './kit';
 import { CRYPTO } from './kit/data';
+import { emptyPromises } from './promises';
 import { applyChanges, readReply } from './protocol';
+import { sentences } from './writing';
 
 vi.mock('../builder/packages', async (original) => ({
   ...(await original<object>()),
@@ -49,6 +51,20 @@ describe('what v0 answers', () => {
     });
   });
 
+  it('ends with a reason, and never talks like the app', () => {
+    const { words, pieces } = readReply(
+      'It is online.\n[Done for this answer: published]\n[Not finished: Stopped.]\n<end why="done"/>'
+    );
+    expect(words).toBe('It is online.');
+    expect(pieces).toEqual([{ kind: 'end', why: 'done' }]);
+  });
+
+  it('is understood when the two words of an action are mixed up', () => {
+    expect(readReply('<action do="publish" message="First"/>').pieces).toEqual([
+      { kind: 'do', action: 'publish', args: { message: 'First' } }
+    ]);
+  });
+
   it('can be read at any moment without showing half a tag', () => {
     for (let end = 0; end < ANSWER.length; end++) {
       const { words, pieces } = readReply(ANSWER.slice(0, end));
@@ -63,6 +79,36 @@ describe('what v0 answers', () => {
       text: 'a\n    <p>$& Bye</p>\nb'
     });
     expect(applyChanges(file, [{ from: 'nowhere', to: '' }])).toEqual({ missing: 'nowhere' });
+  });
+});
+
+describe('what the pages say', () => {
+  const page = `<p className="mt-4 text-lg text-muted-foreground">Pause your plan any time, or cancel it.</p>
+    <a href="/sign-up">Create your API key in the dashboard.</a><p>14-day free trial for every team.</p>`;
+
+  it('is read as sentences', () => {
+    expect(sentences(page)).toEqual([
+      'Pause your plan any time, or cancel it.',
+      'Create your API key in the dashboard.',
+      '14-day free trial for every team.'
+    ]);
+  });
+
+  it('has to be true of what the site can do', () => {
+    const plans = (trial: string): string =>
+      `{"plans":[{"key":"pro","name":"Pro","description":"","features":[],"prices":[{"key":"pro_monthly","amount":900,"interval":"month"${trial}}]}]}`;
+    const files = new Map([
+      ['/app/page.tsx', page],
+      ['/lib/plans.json', plans('')]
+    ]);
+    const kits = withParts(['billing']);
+    expect(emptyPromises(files, kits)).toHaveLength(3);
+    files.set('/lib/plans.json', plans(',"trialDays":14'));
+    files.set('/app/api/keys/route.ts', 'await query("INSERT INTO keys (id) VALUES (?)", [newId()]);');
+    expect(emptyPromises(files, kits)).toEqual([expect.stringContaining('pause')]);
+    expect(
+      emptyPromises(new Map([['/app/page.tsx', '<p>Cancel or change your plan any time.</p>']]), kits)
+    ).toEqual([]);
   });
 });
 
@@ -103,6 +149,25 @@ describe('the ready parts', () => {
       'STRIPE_SECRET_KEY',
       'STRIPE_WEBHOOK_SECRET'
     ]);
+  });
+
+  it('sell things that are sent, next to plans or alone', async () => {
+    for (const wanted of [['shop'], ['shop', 'billing']]) {
+      const own = withParts(wanted);
+      const tree = { ...files, ...parts(own, 'ada@example.com') };
+      if (!own.includes('billing'))
+        for (const path of Object.keys(tree))
+          if (/billing|pricing|plan-button|admin/.test(path)) delete (tree as Record<string, string>)[path];
+      const { manifest } = await runBuild(
+        {
+          tree: SourceTree.from({ ...tree, '/app/page.tsx': files['/app/page.tsx'], '/app/globals.css': '' }),
+          env: {},
+          seed: 'test'
+        } as never,
+        new BuildLog()
+      );
+      expect(manifest.functions.map(({ route }) => route)).toContain('/api/shop/[action]');
+    }
   });
 
   it('hash the way everybody else does', async () => {

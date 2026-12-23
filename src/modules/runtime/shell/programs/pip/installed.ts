@@ -59,7 +59,8 @@ export async function complete(
 ): Promise<void> {
   if (version.includes('+') || (await p.fs.exists(folder(site, name, version)))) return;
   const release = await releaseOf(p, `${normalizeDist(name)} ${version}`).catch(() => null);
-  if (release) await record(p, site, bin, release);
+  // Who may not write there has the package all the same.
+  if (release) await record(p, site, bin, release).catch(() => undefined);
 }
 
 export async function forget(

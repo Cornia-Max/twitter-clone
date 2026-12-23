@@ -28,6 +28,7 @@ const ROOMS: [string, PlaceKind, string][] = [
   ...KINDS.map((kind): [string, PlaceKind, string] => [kind, kind, '']),
   ['the seat of a government', 'government', 'seat:'],
   ['a hearing', 'government', 'hearing:'],
+  ['a cell', 'government', 'cell:'],
   ['a border', 'airport', 'on:border:'],
   ['a plane', 'other', 'on:plane:'],
   ['a train', 'other', 'on:train:'],

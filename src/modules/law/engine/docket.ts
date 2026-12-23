@@ -2,6 +2,8 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
+import { homeOf } from './cast';
 import { caseOf, law } from './state';
 import type {} from '@/contracts/events';
 import type { Id, Ms } from '@/contracts/common';
@@ -141,11 +143,15 @@ export function dropDeadlines(id: Id, at: Ms, kinds?: Deadline['kind'][]): void 
     });
 }
 
-/** Courts open on weekdays. Moves a date that falls on a weekend to the next Monday, as the rules of every court do. */
+/** Whether the courts and offices where the player lives are shut all day: a weekend or a public holiday. */
+export const isShut = (at: Ms, timeZone = homeOf().timezone): boolean =>
+  /Sat|Sun/.test(new Date(at).toLocaleDateString('en-US', { weekday: 'short', timeZone })) ||
+  !!tryService('calendar')?.holiday(homeOf().countryCode, at, timeZone);
+
+/** Moves a date that falls on a weekend or a holiday to the next working day, as the rules of every court do. */
 export function courtDay(at: Ms, hour = 17, timeZone = 'UTC'): Ms {
   const clockOnTheWall = new Intl.DateTimeFormat('en-US', {
     timeZone,
-    weekday: 'short',
     hour: 'numeric',
     minute: 'numeric',
     hourCycle: 'h23'
@@ -153,7 +159,7 @@ export function courtDay(at: Ms, hour = 17, timeZone = 'UTC'): Ms {
   const read = (time: Ms): Record<string, string> =>
     Object.fromEntries(clockOnTheWall.formatToParts(time).map(({ type, value }) => [type, value]));
   let day = at;
-  while (/Sat|Sun/.test(read(day).weekday)) day += DAY;
+  while (isShut(day, timeZone)) day += DAY;
   const parts = read(day);
   const now = Number(parts.hour) + Number(parts.minute) / 60;
   return Math.floor((day + (hour - now) * HOUR) / MINUTE + 0.01) * MINUTE;

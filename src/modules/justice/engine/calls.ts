@@ -1,9 +1,10 @@
-import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { clock, DAY, SECOND } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { deliverEmail } from '@/world/comms';
 import { getPlayer, playerName } from '@/world/player';
-import { fileOf, fileText, note } from './state';
+import { policeHere } from '@/world/police';
+import { fileOf, note } from './state';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 import type { JusticeService } from '@/contracts/justice';
 
@@ -15,32 +16,22 @@ declare module '@/kernel/scheduler' {
 }
 
 /** The force that answers for the player's address. */
-export const FORCES: Record<string, { name: string; domain: string; unit: string }> = {
-  JM: {
-    name: 'Jamaica Constabulary Force',
-    domain: 'jcf.gov.jm',
-    unit: 'Police Emergency Communication Centre'
-  },
-  IE: { name: 'An Garda Síochána', domain: 'garda.ie', unit: 'Command and Control Centre' },
-  NZ: { name: 'New Zealand Police', domain: 'police.govt.nz', unit: 'Emergency Communications Centre' }
-};
-export const forceHere = (): { name: string; domain: string; unit: string } => {
-  const home = getPlayer()?.home;
-  return (
-    FORCES[home?.countryCode ?? ''] ?? {
-      name: `${home?.city ?? 'City'} Police`,
-      domain: 'police.example',
-      unit: 'Control room'
-    }
-  );
-};
+export const forceHere = policeHere;
 
 /** How a car that was sent about the calls themselves is recognised again. */
 export const NEEDLESS = 'without an emergency from this phone';
 
-/** Somebody who has had the last letter knows what comes next. */
-export const finalWarning = (): boolean =>
-  fileOf('police').some(({ kind, text }) => kind === 'warning' && text.startsWith('Final'));
+/**
+ * Somebody who has had the last letter knows what comes next. One that was still on its way when they rang the last time
+ * has warned nobody.
+ */
+export function finalWarning(): boolean {
+  const file = fileOf('police');
+  const lastCall = Math.max(0, ...file.filter(({ kind }) => kind === 'call').map(({ at }) => at));
+  return file.some(
+    ({ kind, text, at }) => kind === 'warning' && text.startsWith('Final') && (!lastCall || at < lastCall)
+  );
+}
 
 /** The control room writes down what the caller said, not what it answered. */
 const ownWords = (talk: string): string => {
@@ -64,7 +55,8 @@ export const misuse: JusticeService['misuse'] = ({ ref, count, what, dialled }) 
     schedule(
       'justice.warning',
       { ref, count, dialled },
-      { in: chaos.float(1, 3) * MINUTE, key: `justice:warning:${ref}` }
+      // A machine writes it as soon as the call is closed: a warning is only worth something before the next one.
+      { in: chaos.float(8, 25) * SECOND, key: `justice:warning:${ref}` }
     );
   if (count < 4) return null;
   const warned = fileOf('police').filter(({ kind }) => kind === 'warning').length;
@@ -78,11 +70,21 @@ export const misuse: JusticeService['misuse'] = ({ ref, count, what, dialled }) 
 function warn({ ref, count, dialled }: { ref: string; count: number; dialled: string }, at: Ms): void {
   const force = forceHere();
   const last = count > 2;
-  const subject = `${last ? 'Final warning' : 'Warning'}: misuse of ${dialled} (${ref})`;
+  const german = getPlayer()?.home.countryCode === 'DE';
+  const subject = german
+    ? `${last ? 'Letzte Verwarnung' : 'Verwarnung'}: Missbrauch des Notrufs ${dialled} (${ref})`
+    : `${last ? 'Final warning' : 'Warning'}: misuse of ${dialled} (${ref})`;
+  // An office there writes in German. What it means stands below it.
+  const original = german
+    ? `Guten Tag, ${playerName()},\n\nvon Ihrem Anschluss gingen ${count} Anrufe bei der ${dialled} ein, ohne dass ein Notfall vorlag. Wer absichtlich Notrufe missbraucht, macht sich nach § 145 StGB strafbar. ${last ? 'Dies ist die letzte Verwarnung. Beim nächsten Mal kommt eine Streife zu Ihnen, und es wird Anzeige erstattet.' : 'Dies ist eine förmliche Verwarnung. Sie wird zu den Akten genommen.'}\n\n${force.unit}, ${force.name}\n\n---\nEnglish translation\n\n`
+    : '';
   deliverEmail({
-    from: { name: force.name, email: `emergency.communications@${force.domain}` },
+    from: {
+      name: force.name,
+      email: `${german ? 'leitstelle' : 'emergency.communications'}@${force.domain}`
+    },
     subject,
-    text: `${playerName()}\n\nReference: ${ref}\n\nOur records show ${count} calls to ${dialled} from the telephone registered to you in which no emergency was reported. While an operator speaks to you, somebody else waits.\n\n${last ? 'You have been warned before. This is the final warning. If it happens again, officers will be sent to you at once, and you can be arrested and brought before the court.' : 'This is a formal warning. It is kept on file. Calling an emergency number without a reason is an offence.'}\n\nIf you believe this is a mistake, reply to this message and quote the reference.\n\n${force.unit}\n${force.name}`,
+    text: `${original}${playerName()}\n\nReference: ${ref}\n\nOur records show ${count} calls to ${dialled} from the telephone registered to you in which no emergency was reported. While an operator speaks to you, somebody else waits.\n\n${last ? 'You have been warned before. This is the final warning. If it happens again, officers will be sent to you at once, and you can be arrested and brought before the court.' : 'This is a formal warning. It is kept on file. Calling an emergency number without a reason is an offence.'}\n\nIf you believe this is a mistake, reply to this message and quote the reference.\n\n${force.unit}\n${force.name}`,
     category: 'primary',
     important: true,
     provenance: 'simulated',

@@ -4,7 +4,7 @@ import { NotebookDocument, keepDocument, loadDrive, openDocument, storeNotebook 
 import { openFromGitHub } from './github';
 import { hubModelOf, openFromHub } from './hub';
 import { parseNotebook, serializeNotebook } from './nbformat';
-import { vfs } from '@/kernel/vfs';
+import { basename, vfs } from '@/kernel/vfs';
 import { example } from '../gallery';
 import type { NotebookFile } from './nbformat';
 import type { VStat } from '@/kernel/vfs';
@@ -29,8 +29,14 @@ export function placeOf(path: string): Place {
   if (plain === '/signup' || plain.startsWith('/signup/')) return { kind: 'signup' };
   if (plain.startsWith('/drive/')) {
     const file = tryService('googleDrive')?.fileAt(plain);
-    return file ? { kind: 'notebook', key: driveKey(file.path) } : { kind: 'unknown' };
+    if (!file) return { kind: 'unknown' };
+    return {
+      kind: 'notebook',
+      key: file.volume === DRIVE ? driveKey(file.path) : `shared:${file.volume}${file.path}`
+    };
   }
+  if (plain.startsWith('/shared/'))
+    return { kind: 'notebook', key: `shared:${plain.slice('/shared/'.length)}` };
   if (plain.startsWith('/notebook/'))
     return { kind: 'notebook', key: `drive:${plain.slice('/notebook'.length)}` };
   const shown = /^\/notebooks\/([\w-]+)\.ipynb$/.exec(plain);
@@ -51,12 +57,22 @@ export async function openByKey(key: string): Promise<NotebookDocument> {
       throw new NotFoundError('This notebook is not in your Drive any more.');
     return loadDrive(rest);
   }
+  if (key.startsWith('shared:')) return openShared(key, rest);
   if (key.startsWith('github:')) return openFromGitHub(rest);
   if (key.startsWith('hf:')) return openFromHub(rest);
   const found = example(rest);
   if (!found) throw new NotFoundError('There is no such example.');
   const file = found.file();
   return keepDocument(new NotebookDocument(key, found.title, file, serializeNotebook(file), null));
+}
+
+/** A notebook of somebody else: it can be read and run, but stays as it is until the player saves a copy. */
+async function openShared(key: string, rest: string): Promise<NotebookDocument> {
+  const [volume, path] = [rest.slice(0, rest.indexOf('/')), rest.slice(rest.indexOf('/'))];
+  if (!(await vfs.exists(volume, path)))
+    throw new NotFoundError('This notebook is not shared with you any more.');
+  const text = await vfs.readText(volume, path);
+  return keepDocument(new NotebookDocument(key, basename(path), parseNotebook(text), text, null));
 }
 
 /** Every notebook in Drive, last changed first. */

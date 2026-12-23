@@ -26,7 +26,7 @@ export interface Done {
   /** Visitors may notice: everything is tested again afterwards. */
   changed?: boolean;
   /** Only the person can say yes to this. */
-  offer?: { label: string; note?: string };
+  offer?: { label: string; note?: string; args?: Record<string, string> };
   /** A page of this world where the person adds what only they know. */
   open?: { url: string; label: string };
   /** The conversation goes on in that of a project. */

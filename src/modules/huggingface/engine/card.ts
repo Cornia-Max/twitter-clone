@@ -138,7 +138,8 @@ export function libraryOf(
     // Any script can write a config.json. It is one for transformers when it names a kind of model.
     return !config || config.modelType || config.architecture ? 'transformers' : undefined;
   if (has(files, /\.keras$/)) return 'keras';
-  if (has(files, /\.(joblib|pkl|skops)$/)) return 'sklearn';
+  // Next to a checkpoint of torch a pickle is a vocabulary or a list of settings.
+  if (has(files, /\.(joblib|pkl|skops)$/) && !has(files, /\.(pth?|ckpt|bin|safetensors)$/)) return 'sklearn';
   if (has(files, /\.onnx$/)) return 'onnx';
   return undefined;
 }

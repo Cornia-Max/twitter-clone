@@ -1,5 +1,5 @@
 import type { Cents, Id, Ms } from './common';
-import type { Place } from './outside';
+import type { Place, Visit } from './outside';
 
 /** An officer as a scene knows them. */
 export interface Officer {
@@ -42,6 +42,8 @@ export interface Taken {
   maxFineCents: Cents;
   /** What the police knows about it, one sentence each. */
   facts: string[];
+  /** The case whose hearing they missed, when it was a warrant of the court. */
+  caseId?: Id;
 }
 
 export interface JusticeService {
@@ -63,7 +65,20 @@ export interface JusticeService {
   /** From the arrest on: station, lawyer, bail. */
   book(taken: Taken): void;
   /** Where the player is locked up, and until when. */
-  held(): { place: Place; why: string; until: Ms; next?: { at: Ms; label: string } } | null;
+  held(): {
+    place: Place;
+    why: string;
+    until: Ms;
+    next?: { at: Ms; label: string };
+    /** What waits for them right where they are: the counter of the station, their own hearing. */
+    visit?: { id: Id; label: string };
+    /** In a cell there is always somebody to talk to. */
+    inside?: { label: string; visit: () => Omit<Visit, 'id' | 'status'> };
+  } | null;
+  /** Somebody walks into a police station. When that one is looked for, the counter has something to say about it. */
+  counter?(place: Place): Omit<Visit, 'id' | 'status'> | null;
+  /** The court has set a new day: nobody has to fetch them for the old one any more. */
+  lift?(caseId: Id): void;
   /** Why the police look for the player, or null. */
   wanted?(): string | null;
   /** Somebody who is wanted was recognised there and is kept until a car comes. */
@@ -74,6 +89,8 @@ export interface JusticeService {
   bring?(lawyerId: Id, place: Place, after?: Ms): void;
   /** Time to be spent inside, by order of a court. */
   jail(input: { days: number; caseId: Id; why: string }): void;
+  /** A higher court has made that shorter: `days` in all, 0 for free now. */
+  shorten?(caseId: Id, days: number): void;
 }
 
 declare module '@/kernel/services' {

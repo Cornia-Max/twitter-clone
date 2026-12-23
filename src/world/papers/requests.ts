@@ -263,6 +263,37 @@ const cabinetFor = (company: Company | undefined): string =>
 
 const PROOF_OF_FUNDS =
   /\b(?:bank (?:letter|statement|reference|confirmation)|proof of funds|letter from (?:the|your|a) bank)\b/i;
+/** Papers with one name everywhere: named in a mail and left without a paper by the reader, they are still that paper. */
+const BY_NAME: [RegExp, string][] = [
+  [/\bW-?[89]\b|\btaxpayer (?:identification )?form\b/i, 'tax'],
+  [/\b(?:EIN|CP ?575)\b.{0,20}\b(?:letter|notice|confirmation)\b|\bIRS (?:letter|notice)\b/i, 'ein'],
+  [
+    /\bcertificate of (?:incorporation|formation)\b|\barticles of (?:incorporation|organization)\b/i,
+    'formation'
+  ],
+  [/\bcertificate of good standing\b/i, 'good_standing'],
+  [/\bcertificate of insurance\b/i, 'insurance'],
+  [/\b(?:operating agreement|bylaws)\b/i, 'agreement'],
+  [/\bproof of (?:business )?address\b/i, 'address']
+];
+const byName = (text: string): string[] =>
+  BY_NAME.flatMap(([name, id]) => (name.test(text) ? [id] : [])).slice(0, 1);
+/** Nothing was found that could be handed over or said for it. */
+const bare = ({
+  papers,
+  files,
+  write,
+  outside,
+  fact,
+  question
+}: {
+  papers: string[];
+  files: unknown[];
+  write?: unknown;
+  outside?: unknown;
+  fact?: string | null;
+  question?: unknown;
+}): boolean => !papers.length && !files.length && !write && !outside && !fact && !question;
 const reading = new Map<Id, Promise<Asked | undefined>>();
 
 /** What was missing when it was read is there now: a company, a website, an account. Then it is read again. */
@@ -272,6 +303,9 @@ export function outgrown(asked: Asked): boolean {
   if (!company || company.status !== 'active') return false;
   return (
     !asked.companyId ||
+    asked.needs.some(
+      (need) => bare(need) && !need.lacks && byName(need.text).some((id) => !!kindOf(id, company))
+    ) ||
     asked.needs.some(
       ({ lacks }) =>
         (lacks === 'website' && playerSites().length > 0) || (lacks === 'bank' && !!bankOf(company))
@@ -359,6 +393,7 @@ async function read(message: Message): Promise<Asked | undefined> {
       one = { ...said, papers: ['bank_letter'], lacks: 'nothing', fact: null, question: null };
       late = true;
     }
+    if (bare(one)) one = { ...one, papers: byName(one.text) };
     const papers = company ? [...new Set(one.papers)].filter((id) => kindOf(id, company)) : [];
     const chosen = one.files.flatMap((n) => files[n - 1] ?? []).map(({ volume, path }) => ({ volume, path }));
     const need: Need = {

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { usd } from '@/world/money';
 import { applyForEnforcement, chooseHearing, payJudgment } from '../engine/actions';
 import { termsOf } from '../engine/courts';
@@ -35,7 +36,8 @@ export function CaseActions({ file, skin }: { file: LegalCase; skin: Skin }): Re
       ))}
       {upcoming && file.hearingAt && file.kind === 'criminal' && (
         <p className={skin.note}>
-          <b>Hearing: {courtTime(file.hearingAt)}</b>. You have to come yourself.
+          <b>Hearing: {courtTime(file.hearingAt)}</b>.{' '}
+          {tryService('justice')?.held() ? 'You will be brought there.' : 'You have to come yourself.'}
         </p>
       )}
       {upcoming && file.hearingAt && file.kind !== 'criminal' && (

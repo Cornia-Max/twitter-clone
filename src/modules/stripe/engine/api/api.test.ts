@@ -203,6 +203,46 @@ describe('resources', () => {
     );
   });
 
+  it('asks where the goods go, and tells the shop', async () => {
+    const order = (countries: string): string =>
+      `mode=payment&success_url=https://a.dev/ok&line_items[0][price_data][currency]=usd&line_items[0][price_data][unit_amount]=1400&line_items[0][price_data][product_data][name]=Tape&line_items[0][quantity]=2&${countries}`;
+    const { body } = await call(
+      'POST',
+      'checkout/sessions',
+      order(
+        'shipping_address_collection[allowed_countries][0]=US&shipping_address_collection[allowed_countries][1]=CA'
+      )
+    );
+    expect(body).toMatchObject({
+      shipping_address_collection: { allowed_countries: ['US', 'CA'] },
+      collected_information: null
+    });
+    completeSession(String(body.id), {
+      name: 'Bo',
+      email: 'bo@example.com',
+      card: { brand: 'visa', last4: '4242', expMonth: 1, expYear: 2030, country: 'US', funding: 'credit' },
+      shipping: {
+        name: 'Bo Lind',
+        address: { line1: '12 Mill Road', city: 'Madison', state: 'WI', zip: '53703', country: 'US' }
+      }
+    });
+    expect((await call('GET', `checkout/sessions/${body.id}`)).body).toMatchObject({
+      amount_total: 2800,
+      collected_information: {
+        shipping_details: { name: 'Bo Lind', address: { line1: '12 Mill Road', postal_code: '53703' } }
+      }
+    });
+    expect(
+      (
+        await call(
+          'POST',
+          'checkout/sessions',
+          order('shipping_address_collection[allowed_countries][0]=Texas')
+        )
+      ).body.error.param
+    ).toBe('shipping_address_collection[allowed_countries]');
+  });
+
   it('runs a checkout session to the end', async () => {
     const session = await call(
       'POST',

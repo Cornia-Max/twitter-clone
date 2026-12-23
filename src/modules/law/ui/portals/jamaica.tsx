@@ -58,6 +58,7 @@ const caribDay = (at: number): string => new Date(at).toLocaleDateString('en-GB'
 export default function SupremeCourtJamaica({ path, host, navigate }: SurfaceProps): React.JSX.Element {
   const { parts } = routeOf(path);
   const [page, id, action, entryId] = parts;
+  const parish = host === 'parishcourt.gov.jm';
   const cases = law.use((s) => s.cases);
   const mine = Object.values(cases).filter((c) => c.host === host && c.filedAt && isPublic(c));
   const file = page === 'case' ? mine.find((c) => c.id === id) : undefined;
@@ -94,11 +95,21 @@ export default function SupremeCourtJamaica({ path, host, navigate }: SurfacePro
               </button>
             </nav>
           </div>
-          <button
-            aria-label='The Supreme Court of Jamaica'
-            className={cn(styles.banner, 'block aspect-[898/182] w-full rounded-b-lg')}
-            onClick={() => navigate('/')}
-          />
+          {parish ? (
+            <button
+              className='block w-full rounded-b-lg border-x border-b border-[#1558a8] bg-[#e4edf8] px-4 py-6 text-left text-[#0e47a1]'
+              onClick={() => navigate('/')}
+            >
+              <span className='block text-[22px] font-bold'>Parish Courts of Jamaica</span>
+              <span className='text-[13px]'>Corporate Area, Criminal Division, Half Way Tree</span>
+            </button>
+          ) : (
+            <button
+              aria-label='The Supreme Court of Jamaica'
+              className={cn(styles.banner, 'block aspect-[898/182] w-full rounded-b-lg')}
+              onClick={() => navigate('/')}
+            />
+          )}
         </header>
         <div className='flex flex-col gap-4 pt-4 @2xl:flex-row'>
           <nav className='shrink-0 rounded-md border border-[#1558a8] p-0.5 pt-2 @2xl:w-[168px]'>
@@ -119,6 +130,14 @@ export default function SupremeCourtJamaica({ path, host, navigate }: SurfacePro
             {!page && <Home navigate={navigate} cases={mine} />}
             {page === 'about' && (
               <Page title='About The Court'>
+                {parish && (
+                  <p>
+                    A Parish Judge decides here without a jury, on criminal matters that are not for the
+                    Supreme Court and on civil claims of up to one million Jamaican dollars. Whoever is
+                    convicted can appeal to the Court of Appeal, by word of mouth at once or in writing within
+                    fourteen days.
+                  </p>
+                )}
                 <p>
                   The Supreme Court hears serious civil and criminal matters of the whole island. Claims of up
                   to one million Jamaican dollars belong to the Parish Courts. The registry of the Civil
@@ -129,7 +148,7 @@ export default function SupremeCourtJamaica({ path, host, navigate }: SurfacePro
                 </p>
               </Page>
             )}
-            {page === 'court-list' && <CourtList cases={mine} navigate={navigate} />}
+            {page === 'court-list' && <CourtList host={host} cases={mine} navigate={navigate} />}
             {page === 'judgments' && (
               <Page title='Judgments'>
                 {mine
@@ -213,7 +232,7 @@ const Home = ({
         </p>
       ))}
       <p>
-        <Link onClick={() => navigate('/court-list')}>Court List (Civil Division)</Link>
+        <Link onClick={() => navigate('/court-list')}>Court List</Link>
       </p>
     </div>
     <p>
@@ -225,12 +244,14 @@ const Home = ({
 
 function CourtList({
   cases,
+  host,
   navigate
-}: Pick<SurfaceProps, 'navigate'> & { cases: LegalCase[] }): React.JSX.Element {
+}: Pick<SurfaceProps, 'navigate' | 'host'> & { cases: LegalCase[] }): React.JSX.Element {
+  const division = host === 'parishcourt.gov.jm' ? 'Criminal' : 'Civil';
   const now = useNow(60_000);
   const listed = cases.filter((c) => c.stage !== 'closed' && c.hearingAt && c.hearingAt > now);
   return (
-    <Page title='Court List (Civil Division)'>
+    <Page title={`Court List (${division} Division)`}>
       {listed.map((c) => (
         <p key={c.id}>
           <b>{courtTime(c.hearingAt ?? 0)}</b>, {c.judge?.name}:{' '}
@@ -239,7 +260,7 @@ function CourtList({
           </Link>
         </p>
       ))}
-      {!listed.length && <p>No civil matters are listed for the coming weeks.</p>}
+      {!listed.length && <p>No {division.toLowerCase()} matters are listed for the coming weeks.</p>}
     </Page>
   );
 }
@@ -284,18 +305,21 @@ function CaseView({
   file,
   navigate
 }: Pick<SurfaceProps, 'navigate'> & { file: LegalCase }): React.JSX.Element {
+  const criminal = file.kind === 'criminal';
   const rows = [
-    ['Claim No.', file.docket],
+    [criminal ? 'Case No.' : 'Claim No.', file.docket],
     ['Court', file.court],
-    ['Claimant', file.plaintiff.name],
-    ['Defendant', file.defendant.name],
+    [criminal ? 'Prosecution' : 'Claimant', file.plaintiff.name],
+    [criminal ? 'Accused' : 'Defendant', file.defendant.name],
+    ['Charge', criminal ? file.cause : ''],
     ['Filed', caribDay(file.filedAt ?? file.openedAt)],
     ['Judge', file.judge?.name ?? ''],
     ['Hearing', file.hearingAt && file.stage !== 'closed' ? courtTime(file.hearingAt) : ''],
     [
       'Judgment',
       file.judgment
-        ? `For ${file[file.judgment.winner].name}, ${usd(file.judgment.amountCents + file.judgment.costsCents)}`
+        ? (file.judgment.sentence ??
+          `For ${file[file.judgment.winner].name}, ${usd(file.judgment.amountCents + file.judgment.costsCents)}`)
         : ''
     ]
   ];

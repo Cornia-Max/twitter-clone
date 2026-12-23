@@ -10,6 +10,7 @@ import { currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
 import { playerEmail } from '@/world/comms';
 import { playerName } from '@/world/player';
+import { NOT_DONE } from '@/world/powers';
 import { CHECKS, rulesAt } from './country';
 import { takeOver } from './holding';
 import { brokerOf, factsOf, firmOf, leavesAt } from './market';
@@ -832,7 +833,22 @@ export function brokerPowers(actor: Actor): Power[] {
         one.currency
       ) / (one.deal === 'lease' ? 36 : 1);
     if (pursuit.agreementId) return [];
+    const paper = one.deal === 'lease' ? 'lease' : 'purchase contract';
+    const power = pursuit.checks.find(({ kind, done }) => kind === 'grid' && done);
     return [
+      {
+        id: 'send_contract',
+        what: `have the ${paper} for ${where} drawn up and sent to the player to sign: ${cash(agreed, one.currency)}${one.deal === 'lease' ? ` a month over ${pursuit.months ?? 60} months, deposit ${pursuit.guaranteeMonths ?? 3} months` : ''}. It reaches them through DocuSign within two days, whatever you say about bringing it. The lawyers need no further paper from the player for it, also none about the electricity: ${power ? `the utility has answered the player's question about that${power.found.length ? ', and it found something' : ` and confirmed ${one.powerKw} kW`}` : `the listing names ${one.powerKw} kW, and whoever wants the utility's word on it orders that on the page of the building`}.`,
+        weight: 0.4,
+        when: 'talk',
+        allow: () => (pursuit.stage === 'exclusive' ? true : 'the lawyers are drafting it already'),
+        run: () => {
+          const asked = wantContract(pursuit.id);
+          return asked.ok
+            ? `The ${paper} for ${where} is being drawn up and goes to ${playerName()} through DocuSign within two days.`
+            : `${NOT_DONE}${asked.message}`;
+        }
+      },
       {
         id: 'lower_agreed_price',
         what: `lower the agreed ${cash(agreed, one.currency)} for ${where} because of what the inspections found (${found.map(({ text }) => text).join('; ') || 'nothing so far'}). amount: the new figure in ${unit}. The owner gives back at most ${cash(worth * 0.7, one.currency)}, and only if the player asks and names the finding.`,

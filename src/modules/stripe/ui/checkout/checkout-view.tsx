@@ -74,6 +74,7 @@ export function CheckoutView({
             lockEmail={!!session.email && !!session.customerId}
             phone={link?.collectPhone}
             address={link?.collectAddress}
+            shipsTo={session.shipsTo}
             terms={
               session.mode === 'subscription'
                 ? `By confirming your ${trial ? 'trial' : 'subscription'}, you allow ${merchant.name} to charge you ${usd(dueCents || sessionTotal({ ...session, trialDays: 0 }).dueCents)} and for future payments in accordance with their terms. You can always cancel your subscription.`

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { cancelTask, pendingTasks } from '@/kernel/scheduler';
 import { agreements } from '@/world/agreements';
 import { getActor } from '@/world/actors';
 import { issueCard, money, openAccount } from '@/world/money';
@@ -28,7 +29,15 @@ import {
 } from './communities';
 import { creatorOf, earnings, requirements, setPayoutAccount, startEarning } from './creator';
 import { createFolder, folders, listPosts, lists, moveToFolder, saveList, toggleMember } from './lists';
-import { brandMark, brandsPerDay, brandWrites, mentionsAny, partners, postWorth } from './partners';
+import {
+  brandMark,
+  brandsPerDay,
+  brandWrites,
+  mentionsAny,
+  partners,
+  postWorth,
+  scoutBrands
+} from './partners';
 import { join, leave, membershipOf, planOf, premium, startPremium } from './premium';
 import { deactivate, setProtected } from './privacy';
 import {
@@ -277,6 +286,27 @@ describe('partnerships', () => {
     expect(brandsPerDay(60_000, 0)).toBeLessThan(0.15);
     expect(brandsPerDay(5_000_000, 0)).toBeGreaterThan(1);
     expect(brandsPerDay(1e9, 1)).toBeLessThanOrEqual(2.5);
+  });
+  it('brings the few offers that count when weeks are skipped', () => {
+    seen('loud', 40_000_000, 1);
+    const offers = (from: number): number => {
+      let count = 0;
+      for (let half = 0; half < 28; half++) {
+        scoutBrands(mine(), from + half * 12 * HOUR);
+        for (const { id } of pendingTasks('x.brands')) {
+          cancelTask(id);
+          count++;
+        }
+      }
+      return count;
+    };
+    const lived = offers(clock.now());
+    const speed = vi.spyOn(clock, 'speed').mockReturnValue(0);
+    const skipped = offers(clock.now() + 14 * DAY);
+    speed.mockRestore();
+    expect(lived).toBeGreaterThan(6);
+    expect(skipped).toBeGreaterThan(1);
+    expect(skipped).toBeLessThan(5);
   });
   it('knows a brand under any spelling', () => {
     expect(mentionsAny('Trying @LumaDesk this week', ['Luma Desk'])).toBe(true);

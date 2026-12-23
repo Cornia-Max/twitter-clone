@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
-import { onBack } from '@/os/api';
+import { onBack, useOnScreen } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { Dialog } from '@/ui/dialog';
 import { hasWebGl } from '@/ui/map';
@@ -285,6 +285,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   const talking = voices.speaking ?? (last?.say ? last.by : undefined);
   const speaking = talking !== 'player' && scene.status !== 'over' ? talking : undefined;
   const custody = scene.status === 'live' ? directionOf(scene)?.stay : undefined;
+  const lockedUp = !!tryService('justice')?.held();
   const extra = scene.status === 'live' ? panelOf(scene) : undefined;
   // Police, courts, crews: real institutions, played.
   const official = !!directionOf(scene);
@@ -300,26 +301,28 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
     void loadRoom(scene.place).then((found) => !gone && setRoom(found));
     return () => void (gone = true);
   }, [scene.place]);
+  // Somebody who locks the phone or reads a mail in between is not somebody who says nothing.
+  const looking = useOnScreen('outside');
   useEffect(() => {
+    if (!looking) return;
     const timer = setInterval(() => {
       // Nobody waits for an answer to something that is still being said.
       if (document.visibilityState === 'visible' && !waiting.current && !wordsInTheAir())
         silence(clock.now());
     }, 5000);
     return () => clearInterval(timer);
-  }, []);
+  }, [looking]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' });
   }, [lines.length, scene.thinking, scene.status, scene.bill]);
-  // What Haiku suggests takes room away below: the last words stay in sight.
+  // Suggestions and the keyboard take room away below: the last words, or the bill, stay in sight.
   useEffect(() => {
     const box = list.current;
     if (!box) return;
     let height = box.clientHeight;
     const watch = new ResizeObserver(() => {
-      const lost = height - box.clientHeight;
+      if (box.clientHeight < height) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
       height = box.clientHeight;
-      if (lost > 0) box.scrollTop += lost;
     });
     watch.observe(box);
     return () => watch.disconnect();
@@ -424,7 +427,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
           className='pointer-events-auto flex h-10 items-center gap-2 rounded-full bg-black/45 px-4 text-[14px] font-medium outline-none hover:bg-black/60 focus-visible:ring-2 focus-visible:ring-white'
         >
           {scene.byVideo ? <VideoOff size={17} /> : <LogOut size={17} />}{' '}
-          {scene.byVideo ? 'Hang up' : shut ? 'Step away' : 'Leave'}
+          {scene.byVideo ? 'Hang up' : shut ? 'Step away' : lockedUp ? 'Turn away' : 'Leave'}
         </button>
       )}
     </div>
@@ -535,7 +538,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
               <Pill
                 tone='primary'
                 className='mt-4 w-full'
-                icon={scene.byVideo ? undefined : <DoorOpen size={18} />}
+                icon={scene.byVideo || lockedUp ? undefined : <DoorOpen size={18} />}
                 onClick={dismiss}
               >
                 {scene.byVideo
@@ -544,9 +547,11 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                     ? 'Go with them'
                     : scene.place.kind === 'home'
                       ? 'Done'
-                      : scene.passing || scene.place.kind === 'street'
+                      : lockedUp
                         ? 'Go on'
-                        : 'Go outside'}
+                        : scene.passing || scene.place.kind === 'street'
+                          ? 'Go on'
+                          : 'Go outside'}
               </Pill>
             </section>
           )}
@@ -698,14 +703,22 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
         className={cn('w-full max-w-[330px] rounded-[28px] p-6 font-google', SURFACE)}
       >
         <h2 className='text-[21px] font-medium'>
-          {custody ? 'You cannot leave' : scene.byVideo ? 'Hang up?' : 'Leave now?'}
+          {custody
+            ? 'You cannot leave'
+            : scene.byVideo
+              ? 'Hang up?'
+              : lockedUp
+                ? 'Turn away from them?'
+                : 'Leave now?'}
         </h2>
         <p className={cn('mt-2 text-[14.5px]', SOFT)}>
           {custody
             ? custody
-            : here.length && live
-              ? 'They will notice, and draw their own conclusions.'
-              : 'There is nobody to say goodbye to.'}
+            : lockedUp
+              ? 'You stay where you are. You can come back to them whenever you like.'
+              : here.length && live
+                ? 'They will notice, and draw their own conclusions.'
+                : 'There is nobody to say goodbye to.'}
         </p>
         <div className='mt-6 flex justify-end gap-2'>
           <Pill tone='outline' onClick={() => setLeaving(false)}>
@@ -719,7 +732,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                 void leave();
               }}
             >
-              {scene.byVideo ? 'Hang up' : 'Leave'}
+              {scene.byVideo ? 'Hang up' : lockedUp ? 'Turn away' : 'Leave'}
             </Pill>
           )}
         </div>

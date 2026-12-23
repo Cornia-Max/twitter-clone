@@ -131,11 +131,13 @@ export async function counselFor(
   return { firm, lawyer: name, actorId: id };
 }
 
+/** A court has a handful of judges, and people meet the same one again. */
+export const seatOf = (court: Pick<Court, 'id' | 'small'>, caseId: Id): string =>
+  `judge:${court.id}:${rng(`seat:${caseId}`).int(1, court.small ? 2 : 5)}`;
+
 /** Judges are invented too, one name per court and case. */
 export function judgeFor(court: Court, caseId: Id): NonNullable<LegalCase['judge']> {
-  // A court has a handful of judges, and people meet the same one again.
-  const seat = rng(`seat:${caseId}`).int(1, court.small ? 2 : 5);
-  const seed = `judge:${court.id}:${seat}`;
+  const seed = seatOf(court, caseId);
   const r = rng(seed);
   const middle = r.pick([...'ABCDEFGHJKLMNPRSTW']);
   const id = `judge_${r.int(1, 2 ** 40).toString(36)}`;

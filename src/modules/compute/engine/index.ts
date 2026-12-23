@@ -76,7 +76,7 @@ import {
   watchSuspensions
 } from './pods/pods';
 import { setBid } from './pods/bids';
-import { closeCluster, openCluster, pauseCluster, resumeCluster, shareKeys } from './pods/cluster';
+import { closeCluster, letIn, openCluster, pauseCluster, resumeCluster, shareKeys } from './pods/cluster';
 import { setMaxPrice } from './pods/spot-price';
 import { setTimers } from './pods/timers';
 import { tendBoots } from './pods/boot';
@@ -199,6 +199,7 @@ const usageIn = (usage: Record<string, UsageRecord>, range: { from: Ms; to: Ms }
 
 export const cloud: CloudService = {
   openCluster,
+  letIn,
   pauseCluster,
   resumeCluster,
   closeCluster,

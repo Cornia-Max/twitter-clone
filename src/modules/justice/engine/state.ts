@@ -1,6 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
+import { byTheirName } from '@/world/player';
 import type { Id, Ms } from '@/contracts/common';
 import type { FileEntry, Office, Officer, Taken } from '@/contracts/justice';
 import type { Place } from '@/contracts/outside';
@@ -24,12 +25,18 @@ export interface Custody extends Taken {
   caseId?: Id;
   /** A lawyer who was called and is not there yet. */
   coming?: { lawyerId: Id; at: Ms };
+  /** Days taken off a sentence for how somebody behaved inside. */
+  daysOff?: number;
+  /** How often the case was called while they sat there and nobody brought them up. */
+  notBroughtUp?: number;
 }
 
 export interface Wanted {
   since: Ms;
   why: string;
   caseId?: Id;
+  /** When somebody last looked for them. */
+  searchedAt?: Ms;
 }
 
 /** A copy of the own file, as the law lets everybody ask for it. */
@@ -59,6 +66,8 @@ export const justice = createSlice(
     /** A car that is on its way with a warrant, and who sits in it. */
     car: null as { sentAt: Ms; arrivesAt: Ms } | null,
     team: null as { tries: number; officers: Officer[] } | null,
+    /** The next real prison, looked up when somebody is arrested: a judge does not wait for a map. */
+    prison: null as Place | null,
     copies: [] as CopyRequest[],
     corrections: [] as Correction[]
   }),
@@ -69,7 +78,8 @@ export const fileOf = (office?: Office): FileEntry[] =>
   justice.get().file.filter((entry) => !office || entry.office === office);
 
 export function note(entry: Omit<FileEntry, 'id' | 'at'> & { at?: Ms }): void {
-  const text = entry.text.trim().replace(/\s+/g, ' ').slice(0, 500);
+  // It is read by whoever it is about, and there they have a name.
+  const text = byTheirName(entry.text.trim().replace(/\s+/g, ' ')).slice(0, 500);
   if (!text) return;
   justice.set((s) => {
     const known = s.file.find(

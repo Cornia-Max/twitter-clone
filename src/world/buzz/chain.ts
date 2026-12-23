@@ -14,7 +14,10 @@ export function led(cause: Id | undefined, who: Id, text: string, at: Ms = clock
   // A letter or a call comes with lines for the envelope.
   const clean = text
     .replace(/^\s*(to|from|who|when):.*$/gim, '')
-    .replace(/^\s*(subject|about|why):\s*/gim, '')
+    // The subject is a sentence of its own, or it runs into the first line of the letter.
+    .replace(/^\s*(?:subject|about|why):[ \t]*(.*)$/gim, (_, line: string) =>
+      !line.trim() || /[.!?]\s*$/.test(line) ? line : `${line.trim()}.`
+    )
     .trim()
     .replace(/\s+/g, ' ')
     .slice(0, 300);

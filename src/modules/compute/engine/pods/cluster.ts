@@ -1,13 +1,14 @@
 import { hash } from '@/kernel/rng';
 import { vfs } from '@/kernel/vfs';
 import { mustSku } from '../catalog';
-import { sshKeys } from '../keys';
+import { everyKey, keyBody, keyProblem, sshKeys, wholeKey } from '../keys';
 import { addMachine, liveMachines, patchMachine, setStatus } from '../machines';
 import { ensureAccount, rateChanged } from '../market/billing';
+import { POLICY } from '../market/providers';
 import { simNow, sync } from '../sim';
 import { beginBoot, bootTime } from './boot';
 import { dispose, halt } from './end';
-import type { ClusterOrder, Machine } from '@/contracts/compute';
+import type { CloudProvider, ClusterOrder, Machine } from '@/contracts/compute';
 import type { Id } from '@/contracts/common';
 
 export const PER_NODE = 8;
@@ -26,10 +27,12 @@ export function openCluster(order: ClusterOrder): Id[] {
   const { clusterId, provider, skuId, gpuCount, name, operator, region, regionId, until } = order;
   if (ofCluster(clusterId).length) return ofCluster(clusterId).map(({ id }) => id);
   sync();
-  ensureAccount(provider);
+  const home = provider in POLICY ? (provider as CloudProvider) : undefined;
+  if (home) ensureAccount(home);
   const sku = mustSku(skuId);
   const at = simNow();
-  const keys = sshKeys(provider).map(({ publicKey }) => publicKey);
+  // Whoever has no console here is given the keys the player uses everywhere else.
+  const keys = home ? sshKeys(home).map(({ publicKey }) => publicKey) : everyKey();
   const nodes = Math.ceil(gpuCount / PER_NODE);
   const ids: Id[] = [];
   for (let node = 0; node < nodes; node++) {
@@ -100,6 +103,18 @@ export function resumeCluster(clusterId: Id): void {
 export function closeCluster(clusterId: Id, reason: string): void {
   for (const { id } of ofCluster(clusterId)) dispose(id, reason);
   rateChanged();
+}
+
+export function letIn(clusterId: Id, publicKey: string): string | null {
+  const line = wholeKey(publicKey);
+  const problem = keyProblem(line);
+  if (problem) return problem;
+  for (const { id } of ofCluster(clusterId))
+    patchMachine(id, (m) => {
+      const known = m.authorizedKeys ?? [];
+      if (!known.some((one) => keyBody(one) === keyBody(line))) m.authorizedKeys = [...known, line];
+    });
+  return null;
 }
 
 /** Keys saved after the machines were handed over. */

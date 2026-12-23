@@ -7,7 +7,7 @@ import { accountOfActor } from './accounts';
 import { allPeople } from './population';
 import { illustrate, makePiece, splitPicture, startPictures, wantedGifs, withPictures } from './pictures';
 import { postLine, putPosts, storedPost, writtenPost } from './posts';
-import { accounts, posts, session, worldSeed } from './state';
+import { accounts, isOut, posts, session, worldSeed } from './state';
 import type { MediaItem } from '@/contracts/common';
 import type { StoredPost } from './types';
 
@@ -61,33 +61,49 @@ it('holds a post back until its picture is ready, and then lets both go out toge
   let done: (item: MediaItem | null) => void = () => undefined;
   vi.mocked(draw).mockReturnValue(new Promise((resolve) => void (done = resolve)));
   illustrate(post.id, 'The graph from the report');
-  expect(storedPost(post.id)?.createdAt).toBe(now + 4 * MINUTE);
-  expect(storedPost(post.id)?.waves?.[0].at).toBe(now + 4 * MINUTE);
   vi.setSystemTime(now + 2000);
   runDueTasks(clock.now());
   await vi.waitFor(() => expect(draw).toHaveBeenCalledOnce());
   expect(vi.mocked(draw).mock.calls[0][0].brief).toContain('We measured it.');
   vi.setSystemTime(now + 2 * MINUTE);
+  expect(isOut(storedPost(post.id), clock.now())).toBe(false);
   done(picture);
   await vi.waitFor(() => expect(storedPost(post.id)?.media).toEqual([picture]));
-  expect(storedPost(post.id)?.createdAt).toBe(clock.now());
+  expect(isOut(storedPost(post.id), clock.now())).toBe(true);
+  expect(storedPost(post.id)?.createdAt).toBe(now + 2 * MINUTE);
+  expect(storedPost(post.id)?.waves?.[0].at).toBe(now + 2 * MINUTE);
   for (const off of stop) off();
 });
 
-it('does not slip a picture under a post that everybody has read without one', async () => {
+it('keeps the picture of a post over which days are skipped, and the day it was meant for', async () => {
   const stop = startPictures();
   vi.mocked(draw).mockImplementation(async () => {
-    vi.setSystemTime(now + 20 * MINUTE);
+    vi.setSystemTime(now + 30 * HOUR);
     return Promise.resolve(picture);
   });
   illustrate(post.id, 'The graph from the report');
   vi.setSystemTime(now + 2000);
   runDueTasks(clock.now());
-  await vi.waitFor(() => expect(draw).toHaveBeenCalledOnce());
-  await Promise.resolve();
-  expect(storedPost(post.id)?.media).toEqual([]);
-  expect(storedPost(post.id)?.createdAt).toBe(now + 4 * MINUTE);
+  await vi.waitFor(() => expect(storedPost(post.id)?.media).toEqual([picture]));
+  expect(storedPost(post.id)?.createdAt).toBe(now);
+  expect(isOut(storedPost(post.id), clock.now())).toBe(true);
   for (const off of stop) off();
+});
+
+it('lets a post go out without a picture that never gets done', async () => {
+  vi.useFakeTimers({ now });
+  const stop = startPictures();
+  vi.mocked(draw).mockReturnValue(new Promise(() => undefined));
+  illustrate(post.id, 'The graph from the report');
+  vi.advanceTimersByTime(2000);
+  runDueTasks(clock.now());
+  await vi.advanceTimersByTimeAsync(3 * MINUTE);
+  expect(isOut(storedPost(post.id), clock.now())).toBe(false);
+  await vi.advanceTimersByTimeAsync(2 * MINUTE);
+  expect(isOut(storedPost(post.id), clock.now())).toBe(true);
+  expect(storedPost(post.id)?.media).toEqual([]);
+  for (const off of stop) off();
+  vi.useRealTimers();
 });
 
 it('separates what is written from what is shown', () => {

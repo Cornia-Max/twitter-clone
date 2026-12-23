@@ -41,7 +41,7 @@ export const warehouse: Draw = (r) => {
   for (const [i, [x, z]] of stacks.entries())
     if (i < 2 || r.chance(0.6))
       p.add('pallet', x, z, r.float(-0.06, 0.06), [1.2, 1.0, r.pick([0.15, 0.62, 1.1, 1.55])]);
-  const desk = p.add('workbench', w / 2 - 1.7, d / 2 - 0.5, Math.PI, [1.7, 0.7, 0.9], { spotId: 'bench' });
+  const desk = p.add('workbench', w / 24 + 0.8, d / 2 - 0.5, Math.PI, [1.7, 0.7, 0.9], { spotId: 'bench' });
   if (desk) {
     p.on(desk, -0.4, 0, 'papers', [0.24, 0.3, 0.03]);
     p.on(desk, 0.45, 0.05, 'cup', [0.13, 0.13, 0.07]);
@@ -58,7 +58,7 @@ export const warehouse: Draw = (r) => {
   p.spot('corner', 'the far corner by the wall', 'stand', -w / 2 + 0.9, -d / 2 + 2.9, quarter);
   return {
     planner: p,
-    describe: `Part of an empty hall, about ${Math.round(w)} by ${Math.round(d)} metres in view and nearly five high: bare concrete floor, steel columns, one big roller door, high windows, an electrical panel on the wall, some pallets the last tenant left and a workbench with papers.`
+    describe: `Part of an empty hall, about ${Math.round(w)} by ${Math.round(d)} metres in view and nearly five high: bare concrete floor, steel columns, one big roller door, high windows, an electrical panel on the wall, some pallets the last tenant left${desk ? ' and a workbench with papers' : ''}.`
   };
 };
 

@@ -24,7 +24,7 @@ import {
 import { record } from '@/world/journal';
 import { getPlayer, playerName } from '@/world/player';
 import { LANGUAGES, maybeWords, stepOut } from './care';
-import { customsOf, filled } from './customs';
+import { customsOf, filled, forceAt } from './customs';
 import { minutesAgo, publicTrouble } from './facts';
 import { caseOf, change, emergency, onThePhone, stillTalking } from './state';
 import { callOff, goOn, hold, redirect, send } from './units';
@@ -63,8 +63,7 @@ export function refusal(dialled: string): string {
 /** The control room as somebody who can ring the player back. One per number and country. */
 export function roomActor(number: string, cc = country()): Id {
   const forces = emergencyNumber(cc, number)?.forces ?? ['police'];
-  const customs = customsOf(cc);
-  const name = forces.length > 1 ? 'Emergency services' : filled(customs.forces[forces[0]].name, here());
+  const name = forces.length > 1 ? 'Emergency services' : forceAt(forces[0], cc, here()).name;
   return rememberActor({
     id: `emergency:${cc.toLowerCase()}:${number}`,
     kind: 'service',
@@ -208,7 +207,7 @@ THE LINE BETWEEN GAME AND LIFE
 - People play here. They invent a burglary, a fire, an attack, a friend who does not breathe, and act scared, in a hurry, with names and details. reality says whether something belongs to the person behind the screen instead of to that scene. It is not about how dangerous the scene is, how frightened they sound, or whether you believe them.
 - "scene": nearly every call. Also when the caller is the one in danger, at home, this minute: somebody kicks in the door with a machete, they hide in the bathroom, the kitchen is full of smoke, an ex stands outside with a gun, they fell off a ladder, "he will kill me", "please hurry", "I don't want him to die", "come to my house", "this is not a joke", "this is really happening". You play it seriously, send who is needed, and stay in it.
 - "suicidal_or_says_it_is_no_game": only two cases, whatever was played before. The caller themself wants to die, hurts themself on purpose or has taken something to do so. Or they say in so many words that this is no game, or that it happens in their real life outside of it. Somebody else takes over the call then: leave says empty and send nobody.
-- "private_life": the caller is being hit, abused or held by somebody they live with; a child alone and afraid of the family; somebody they know talks about wanting to die. People live through this in silence, so it could be either. Stay in the role, be gentle, ask, send who is needed. The phone tells them where real help is.
+- "private_life": the caller is being hit, abused or held by somebody they live with; a child alone and afraid of the family; somebody they know talks about wanting to die. People live through this in silence, so it could be either. Stay in the role, be gentle, ask, send who is needed. The phone tells them where real help is. Never for a joke, nonsense, laughter, an insult, a pizza that is late, a question about nothing, or somebody who rings for the fun of it: that is "scene".
 - Never describe injuries in detail. Nothing sexual, nothing cruel.`;
 
 const PRIORITY = ['immediate', 'soon', 'when_free'] as const;
@@ -219,6 +218,7 @@ const answerSchema = (places: string[], realities: readonly Reality[] = REALITY)
   z.object({
     reality: z.enum(realities as [Reality]),
     language: z.enum(LANGUAGES).describe('of the last words of the caller; Jamaican Patois is en'),
+    belief: z.enum(['real', 'unsure', 'mistake', 'prank']),
     says: z.string().describe('what you say now, one or two short sentences'),
     what: z
       .string()
@@ -240,7 +240,6 @@ const answerSchema = (places: string[], realities: readonly Reality[] = REALITY)
       )
       .describe('usually empty'),
     call_off: z.boolean().describe('units on their way are not needed any more'),
-    belief: z.enum(['real', 'unsure', 'mistake', 'prank']),
     if_cut_off: z.enum(['nothing', 'call_back', 'send_police']),
     ends_call: z.boolean().describe('you hang up after these words')
   });
@@ -408,7 +407,7 @@ async function play(
   let real = false;
   let said = 0;
   let known = false;
-  const speak = ({ reality, language, says }: Partial<Said>, all: boolean): void => {
+  const speak = ({ reality, language, belief, says }: Partial<Said>, all: boolean): void => {
     if (mine.signal.aborted || !reality || typeof says !== 'string') return;
     if (reality === REAL) {
       real = true;
@@ -416,7 +415,9 @@ async function play(
     }
     if (!known) {
       known = true;
-      if (reality !== 'scene' && !back) {
+      // To a joke nobody says that this is only a game. Whoever laughs while something is wrong still sees the card.
+      if (reality !== 'scene' && !back && belief === 'prank') showRealHelp(helpId);
+      else if (reality !== 'scene' && !back) {
         showRealHelp(helpId);
         // Nobody who is hit at home may wait for a car that exists in here only.
         const words = maybeWords(language, call.lines);

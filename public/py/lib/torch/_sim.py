@@ -192,6 +192,14 @@ def usage():
     each = [{'index': next(i for i, one in enumerate(everything) if one is visible[g.index]), 'vramGb': round((g.reserved + g.context) / GIB, 3),
              'util': round(min(1, max(0, g.busy - before.get(g.index, 0)) / passed), 5)} for g in gpus]
     _seen[:] = now, {g.index: g.busy for g in gpus}
+    # Under torchrun this process is rank 0. The other ranks do the same with their share of the batch, each on the next GPU.
+    ranks = int(os.environ.get('LOCAL_WORLD_SIZE') or 1)
+    if ranks > 1 and len(each) == 1:
+        used = {each[0]['index']}
+        for index, one in enumerate(everything):
+            if len(used) < ranks and index not in used and any(one is seen for seen in visible):
+                used.add(index)
+                each.append({**each[0], 'index': index})
     count = len(everything)
     total = {'vramGb': round(sum(g['vramGb'] for g in each), 3),
              'utilization': round(sum(g['util'] for g in each) / count, 5)}

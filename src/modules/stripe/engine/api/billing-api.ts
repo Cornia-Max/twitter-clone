@@ -32,7 +32,7 @@ import {
 import { paymentError } from '../api-objects';
 import { readItems } from './catalog-api';
 import { cardError, cents, invalid, missingParam, notFound } from './errors';
-import { bool, metadataOf, obj, objects, str } from './form';
+import { bool, metadataOf, obj, objects, str, strings } from './form';
 import { page } from './page';
 import { methodFor } from './payments-api';
 import type { Context, Handler } from './context';
@@ -174,6 +174,13 @@ export const checkoutSessions: Handler = (ctx, kind, id) => {
     if (couponId && stripe.get().coupons[couponId]?.live !== live)
       throw notFound('coupon', couponId, 'discounts[0][coupon]');
     const expires = cents(str(params, 'expires_at'), 'expires_at');
+    const countries = strings(obj(params, 'shipping_address_collection'), 'allowed_countries');
+    const unknown = countries.find((code) => !/^[A-Z]{2}$/.test(code));
+    if (unknown)
+      throw invalid(
+        `Invalid shipping_address_collection[allowed_countries]: ${unknown} is not a two-letter country code`,
+        'shipping_address_collection[allowed_countries]'
+      );
     return apiSession(
       createSession(live, {
         mode,
@@ -191,6 +198,7 @@ export const checkoutSessions: Handler = (ctx, kind, id) => {
           1
         ),
         metadata: metadataOf(params),
+        ...(countries.length && { shipsTo: countries }),
         uiMode: embedded ? 'embedded_page' : 'hosted_page',
         expiresAt: expires ? Math.min(expires * 1000, clock.now() + DAY) : undefined
       })

@@ -61,8 +61,8 @@ export class Session implements PythonSession {
       };
       this.show(this.pending ? 'busy' : 'idle', '');
       setTimeout(() => {
-        // A program would have started by now, so this is a notebook. Its first cell should not have to wait.
-        if (!this.used && this.current === taken) void taken.ask('prepare');
+        // The first cell of a notebook should not have to wait.
+        if (!this.options.terminal && !this.used && this.current === taken) void taken.ask('prepare');
         warmUp();
       }, NOTEBOOK_MS);
       return taken;

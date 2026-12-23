@@ -21,7 +21,8 @@ import {
 } from './docket';
 import { notifyPlayer, nudge, stayUntil, submit, undoDefault, writeToPlayer } from './filing';
 import { absent, arrangeHearing, defaultJudgment, setHearing } from './hearing';
-import { isCriminal, writeVerdict } from './criminal';
+import { appealConviction, isCriminal, writeVerdict } from './criminal';
+import { arrangeDuty, dutyDue } from './duties';
 import { closeCase, enterJudgment, maybeClose, settlePayment } from './judgment';
 import { appealRuling, draft, judge, ruleOn, takeTurn } from './minds';
 import { debtorOf, levy, outstanding, reachable, receive } from './money';
@@ -335,6 +336,7 @@ async function decide(file: LegalCase, why: string | undefined, at: Ms): Promise
 async function appeal(file: LegalCase, entryId: Id | undefined, at: Ms): Promise<void> {
   const notice = file.entries.find(({ id }) => id === entryId);
   if (!notice || !file.judgment || file.stage !== 'appeal') return;
+  if (isCriminal(file)) return appealConviction(file, notice, at);
   const { result, amountCents, reasons } = await appealRuling(file, notice);
   const court = courtOf(file);
   const winner = result === 'reversed' ? other(file.judgment.winner) : file.judgment.winner;
@@ -463,7 +465,8 @@ const RUN: Record<Step, (file: LegalCase, job: Job, at: Ms, since: Ms) => Promis
   decide: (file, { why }, at) => decide(file, why, at),
   appeal: (file, { entryId }, at) => appeal(file, entryId, at),
   collect: (file, _, at) => collect(file, at),
-  counsel: (file, { why }, at) => advise(file, why, at)
+  counsel: (file, { why }, at) => advise(file, why, at),
+  duty: (file, _, at) => arrangeDuty(file, at)
 };
 
 /** What their lawyer would do in his sleep: no claim is lost because nobody could be asked. */
@@ -562,6 +565,16 @@ async function passed(file: LegalCase, d: Deadline, at: Ms): Promise<void> {
 async function enforceOrder(file: LegalCase, d: Deadline, at: Ms): Promise<void> {
   const order = file.orders.find(({ id }) => id === d.entryId);
   if (!order || order.doneAt) return maybeClose(file.id, at);
+  const duty = dutyDue(file, at);
+  if (duty === 'goes_on')
+    return void setDate(file.id, {
+      kind: 'order',
+      side: d.side,
+      what: order.text,
+      dueAt: at + 30 * DAY,
+      setAt: at,
+      entryId: order.id
+    });
   if (d.side !== file.playerIs) {
     markDone(file.id, order.id, `${file[d.side].name} reported compliance.`, at);
     return maybeClose(file.id, at);

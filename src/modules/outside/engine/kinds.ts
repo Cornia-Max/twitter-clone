@@ -79,6 +79,8 @@ const KNOWN: Record<string, Category> = {
   government: c('government', 'Government office', 'civic', 'office'),
   embassy: c('government', 'Embassy', 'civic', 'office'),
   police: c('government', 'Police station', 'civic', 'always'),
+  prison: c('government', 'Prison', 'civic', 'always'),
+  police_cell: c('government', 'Police cell', 'civic', 'always'),
   fire_station: c('government', 'Fire station', 'civic', 'always'),
   post_office: c('shop', 'Post office', 'civic', 'office'),
   post: c('shop', 'Post office', 'civic', 'office'),

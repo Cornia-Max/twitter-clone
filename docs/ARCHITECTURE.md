@@ -592,7 +592,8 @@ bold leads, the others do their part. Read the lines with your name on them befo
   the abilities of `openDesk` are part of it anyway. Without an app the record is shown in the customer area of the real
   website, `https://<host>/customer` in Chrome (module `customers`), in the colours and type of its front page.
   Whoever sells a plan can always give free time, lower its price or pay back the last payment (`plans.ts`); an app only adds
-  what is its own. What papers prove is read by code from the files themselves (`proof.ts`), and whatever the player already said
+  what is its own. A cloud without an app here hands over its machines all the same (`machines.ts`, `handover.ts`): real nodes with
+  addresses from the first day of the order, listed in the customer area and open to the player's keys. What papers prove is read by code from the files themselves (`proof.ts`), and whatever the player already said
   counts as said (`heard` in `rules.ts`). Invoices, automatic payment and what an unpaid one will cost stand in `bills.ts`; a skip
   stops the day before something is lost over a bill.
 - **A reserved cluster at Spheron** (`src/modules/spheron/engine/reserve.ts`) is a contract, a deposit, a start date and machines:

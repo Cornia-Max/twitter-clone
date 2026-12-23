@@ -172,7 +172,8 @@ async function prepare(): Promise<void> {
         { id: 'e', title: 'Interview with Priya N.', startsAt, endsAt: startsAt + HOUR, source: 'player' }
       ],
       add: (event) => ({ ...event, id: 'e' }),
-      remove: () => undefined
+      remove: () => undefined,
+      holiday: () => undefined
     });
   }
   if (params.has('quiet') || notifications.get().items.length) return;

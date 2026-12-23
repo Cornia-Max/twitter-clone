@@ -7,7 +7,7 @@ import { provide, tryService } from '@/kernel/services';
 import { officialOf } from '@/world/governments';
 import { objectWith } from '@/world/partners';
 import { grantPowers } from '@/world/powers';
-import { arrive, giftPowers, unsent } from './gifts';
+import { arrive, giftPowers, presents, unsent } from './gifts';
 import { hear } from './hear';
 import { companiesNamed } from './list';
 import { lapse } from './offers';
@@ -25,6 +25,7 @@ export function startBrands(): Unsubscribe[] {
   provide('brands', {
     hears: (handle) => !officialOf(handle),
     named: companiesNamed,
+    presents,
     gifts: (accountId) =>
       brands
         .get()

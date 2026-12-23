@@ -318,7 +318,11 @@ def take(sources, first, wanted, given=(), anything=False):
             return
         seen.add((name, source.path))
         if name not in source.binds:
-            if asked and not hasattr(builtins, name):
+            other = next((one for one in sources if any(not isinstance(one.parts[i]['node'], (ast.Import, ast.ImportFrom))
+                                                        for i in one.binds.get(name, ()))), None)
+            if asked and other:
+                find(name, other, True)
+            elif asked and not hasattr(builtins, name):
                 missing.append(name)
             return
         for index in source.binds[name]:
@@ -402,10 +406,30 @@ def _function(name, args, body):
     return code
 
 
+def _without_own_imports(code, sources):
+    """`from model import GPT` of a file in the repository: transformers fetches one file and would look for a package `model`."""
+    ours = {source.module for source in sources}
+    lines = code.split('\n')
+    for node in sorted((n for n in ast.walk(ast.parse(code)) if isinstance(n, (ast.Import, ast.ImportFrom))),
+                       key=lambda n: -n.lineno):
+        if isinstance(node, ast.Import):
+            whole = [alias.name for alias in node.names if alias.name.split('.')[0] in ours]
+            if whole:
+                raise Problem(f'`import {whole[0]}` finds nothing on another machine. Everything {whole[0]}.py defines is copied by '
+                              'its name: use the names directly, without importing them.')
+        elif node.level or (node.module or '').split('.')[-1] in ours:
+            again = '; '.join(f'{alias.asname} = {alias.name}' for alias in node.names if alias.asname not in (None, alias.name))
+            line = lines[node.lineno - 1]
+            lines[node.lineno - 1:node.end_lineno] = [f'{line[:node.col_offset]}{again or "pass"}']
+    return re.sub(r'^\s*pass\n(?=\s*\S)', '', '\n'.join(lines), flags=re.M)
+
+
 def _module(about, sources, first, constants, functions, given, header):
     """A Python file: imports, constants, what was copied, and the functions that were written for it."""
+    functions = [_without_own_imports(one, sources) for one in functions]
     constants = (constants or '').strip()
     try:
+        constants = _without_own_imports(constants, sources)
         fixed = _globals(constants)[1] if constants else set()
     except SyntaxError as error:
         raise Problem(f'`constants` is not valid Python: {error}') from None
