@@ -52,6 +52,8 @@ interface Work {
   slips?: number;
   /** They were shown once what is still missing. */
   reminded?: boolean;
+  /** It has a folder of its own. Whatever was begun before there were such folders lies in the home folder. */
+  apart?: true;
 }
 export const works = createSlice('hands.work', () => ({ byJob: {} as Record<Id, Work> }), {
   compact: ({ byJob }) => ({
@@ -526,7 +528,8 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
   const lane = job.unasked ? 'ambient' : 'react';
   const desk = deskOf(actor);
   // Nothing of theirs lies between the files of a job, so whatever is published from there belongs to it.
-  desk.workIn(folderFor(job));
+  const begun = works.get().byJob[job.id];
+  desk.workIn(!begun || begun.apart ? folderFor(job) : null);
   const worker: Worker = { actor, job, desk, keys: (service) => keysOf(actor.id, service) };
   const tools = toolsFor(worker);
 
@@ -547,7 +550,8 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
           brief: text,
           briefedAt: now,
           turns: [],
-          heardAt: lines.at(-1)?.at ?? now
+          heardAt: lines.at(-1)?.at ?? now,
+          apart: true
         })
     );
   } else if (now - (works.get().byJob[job.id].briefedAt ?? job.startedAt) > 3 * HOUR)

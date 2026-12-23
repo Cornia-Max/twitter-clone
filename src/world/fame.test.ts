@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as brainApi from '@/brain';
 import { slices } from '@/kernel/slice';
 import { rememberActor } from './actors';
-import { fameOf, famesIn, fameText, fansAmong, knownFor, stanceLine, stanceOf } from './fame';
+import { fameOf, famesIn, fameText, fansAmong, knownFor, stanceLine, stanceOf, type Fame } from './fame';
 import { orgActor, findOrg } from './orgs';
 import { persona } from './personas';
 import { seats } from './seats';
@@ -39,6 +39,20 @@ it('asks once what people think of a well-known name and remembers it', async ()
   expect(json).toHaveBeenCalledTimes(1);
   expect(fameText(one!, 'post')).toMatch(/takes for granted: it makes Claude; /);
   expect(fameText(one!, 'post')).toMatch(/nobody asks who that is, whether it is true, for proof/);
+});
+
+it('asks once more when an earlier question got next to nothing about its fans', async () => {
+  const json = vi.spyOn(brainApi.brain, 'json').mockResolvedValue(answer as never);
+  await fameOf(anthropic());
+  const all = slices.exportAll() as { fame: { byId: Record<string, Fame> } };
+  const kept = Object.values(all.fame.byId)[0];
+  const thin = (full?: true) => ({ fame: { byId: { [kept.id]: { ...kept, full, fans: ['Claude Code'] } } } });
+  slices.importAll({ ...all, ...thin() });
+  expect((await fameOf(anthropic()))?.fans).toHaveLength(4);
+  expect(json).toHaveBeenCalledTimes(2);
+  slices.importAll({ ...all, ...thin(true) });
+  expect((await fameOf(anthropic()))?.fans).toHaveLength(1);
+  expect(json).toHaveBeenCalledTimes(2);
 });
 
 it('gives everybody one opinion, and most of them are fans', async () => {

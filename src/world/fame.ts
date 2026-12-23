@@ -43,6 +43,8 @@ export interface Fame {
   rivals: string[];
   critics: string[];
   jokes: string[];
+  /** Asked for full lists: as many as there are, also when they are few. */
+  full?: true;
   /** Somebody who governs, or an office: people stand for it or against it, and nobody uses it. */
   politics?: true;
   /** Of 100 people who come across what it posts. */
@@ -99,8 +101,14 @@ const Answer = z.object({
 const LASTS = 60 * DAY;
 /** More believers than anything has: an earlier version misread the shares. */
 const MOST_FANS = 70;
+/** Fewer than this and everybody who loves it says the same. */
+const ENOUGH = 4;
 const isFresh = (kept: Fame | undefined): kept is Fame =>
-  !!kept?.names && kept.shares.fan <= MOST_FANS && clock.now() - kept.at < LASTS;
+  !!kept?.names &&
+  kept.shares.fan <= MOST_FANS &&
+  // An earlier question got two entries where nine were wanted.
+  (kept.known !== 'everybody' || kept.full || kept.fans.length >= ENOUGH) &&
+  clock.now() - kept.at < LASTS;
 /** Told what is on their mind, people talk of nothing else: a kind of people is nothing to say, and tests are for others. */
 const NOT_SAID =
   /^(people|those|teams|users|fans|developers|folks) (who|that|which)\b|system card|benchmark|\bevals?\b/i;
@@ -178,8 +186,7 @@ async function learn(actor: Actor, lane: Lane): Promise<Fame | undefined> {
       schema: Answer
     });
   const first = await ask();
-  // With two things to say, a hundred people say the same two things.
-  const thin = first.known === 'everybody' && tidy(first.fans, 9).length < 4;
+  const thin = first.known === 'everybody' && tidy(first.fans, 9).length < ENOUGH;
   const answer = thin
     ? await ask(
         `Asked before, you gave ${first.fans.length} things its fans say: ${JSON.stringify(first.fans)}. That is not enough for a crowd of them.\n`
@@ -203,7 +210,7 @@ async function learn(actor: Actor, lane: Lane): Promise<Fame | undefined> {
   const plain = plainly(actor);
   const share = (value: number): number => Math.round((part(value) / total) * 100);
   const fame: Fame = {
-    ...{ id: actor.id, name: actor.name, at: clock.now(), known: answer.known },
+    ...{ id: actor.id, name: actor.name, at: clock.now(), known: answer.known, full: true },
     names: tidy(answer.names ?? [], 6),
     settled: tidy(answer.settled, 7),
     fans: tidy(answer.fans, 9),

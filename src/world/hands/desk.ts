@@ -175,13 +175,13 @@ class Computer implements Desk {
     return (this.shell = shell);
   }
 
-  workIn(folder: string): void {
-    const at = `${this.home}/${folder}`;
+  workIn(folder: string | null): void {
+    const at = folder === null ? undefined : `${this.home}/${folder}`;
     if (this.memory.job === at) return;
     // The next command opens the terminal there.
     this.shell?.dispose();
     this.shell = null;
-    this.keep({ job: at, cwd: at });
+    this.keep({ job: at, cwd: at ?? this.home });
   }
 
   /** On machines from before, the logins that were set for them lie in the home folder. */
