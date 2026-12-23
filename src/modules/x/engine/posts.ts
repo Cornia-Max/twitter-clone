@@ -4,7 +4,7 @@ import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
 import { readable } from '@/world/pay';
 import { shown } from '@/world/pictures/look';
-import { cleanHandle, makeWay, realAccountId, wordsOf } from './accounts';
+import { actorOfAccount, cleanHandle, makeWay, realAccountId, wordsOf } from './accounts';
 import { crowdBeyond, finalMetrics, metricsAt, movedOn, noMetrics, progress } from './metrics';
 import {
   accounts,
@@ -50,6 +50,18 @@ export const postsBy = (accountId: Id, now = clock.now()): StoredPost[] => {
 export const repliesTo = (id: Id, now = clock.now()): StoredPost[] => {
   const { byId } = posts.get();
   return (postIndex().children.get(id) ?? []).map((child) => byId[child]).filter((post) => isOut(post, now));
+};
+
+/** Who quoted it, newest first. */
+export const quotesOf = (id: Id, now = clock.now()): StoredPost[] => {
+  const { byId } = posts.get();
+  return (
+    (postIndex().quotes.get(id) ?? [])
+      .map((one) => byId[one])
+      // An answer that holds an old post against its author is no quote of it for others to read.
+      .filter((post) => isOut(post, now) && post.status === 'live' && !post.replyToId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  );
 };
 
 /** What others wrote under the posts of an account, or with its name in it, newest first. */
@@ -100,6 +112,7 @@ export function viewPost(
     judgedAt: _judged,
     mirroredAt: _mirrored,
     making: _making,
+    point: _point,
     ...plain
   } = post;
   return {
@@ -359,17 +372,36 @@ export function cleanText(text: string, author?: string, limit = 280): string {
   if (author) out = out.replace(new RegExp(`^@?${author}\\s*:\\s*`, 'i'), '');
   out = out.replace(/^(?:quote|reply|post)\s*:\s*/i, '');
   if (/^["“].*["”]$/s.test(out)) out = out.slice(1, -1).trim();
-  out = out.replace(/\s*—\s*/g, ', ').replace(/\n{3,}/g, '\n\n');
+  out = out
+    .replace(/\s*—\s*/g, ', ')
+    .replace(/\n{3,}/g, '\n\n')
+    // Broken off in the middle of a list of thoughts.
+    .replace(/[,;]\s*$/, '');
   if (out.length <= limit) return out;
   const cut = out.slice(0, limit - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), limit * 0.7)).trimEnd()}…`;
+}
+
+const bare = (text: string): string => ` ${(text.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) ?? []).join(' ')} `;
+
+/** Claude sometimes types the note about how somebody writes along with what they write: "…, a joke at the end". */
+export function withoutNotes(text: string, voice: string | undefined): string {
+  const note = bare(voice ?? '');
+  let out = text;
+  for (let least = 3; ; least = 2) {
+    const at = Math.max(...[', ', '. ', '; ', '\n'].map((mark) => out.trimEnd().lastIndexOf(mark)));
+    const tail = bare(out.slice(at + 1));
+    if (at < 1 || tail.trim().split(' ').length < least || !note.includes(tail)) return out;
+    out = out.slice(0, at).trimEnd();
+  }
 }
 
 /** Something a simulated or fictional person wrote. */
 export function writtenPost(draft: Draft): StoredPost {
   const { author, replyTo } = draft;
   const id = statusId(draft.at);
-  const text = cleanText(draft.text, author.handle, author.verified === 'none' ? 280 : 900);
+  const said = withoutNotes(draft.text, actorOfAccount(author)?.voice);
+  const text = cleanText(said, author.handle, author.verified === 'none' ? 280 : 900);
   return {
     id,
     authorId: author.id,
@@ -423,7 +455,10 @@ export function bystanderWave(options: {
     views,
     likes,
     reposts: Math.round(likes * r.float(0.02, 0.18)),
-    replies: crowd ? 0 : Math.round(views * r.float(0.0005, 0.003)),
+    // They are written when somebody opens it. What nobody liked nobody answers.
+    replies: crowd
+      ? Math.min(90, Math.round(likes * r.float(0.004, 0.03)))
+      : Math.round(views * r.float(0.0005, 0.003) + r.float(0, 4) * appeal),
     quotes: crowd ? 0 : Math.round(likes * r.float(0, 0.04)),
     bookmarks: Math.round(likes * r.float(0.01, 0.12))
   };
@@ -485,6 +520,21 @@ export function describeAge(ms: Ms): string {
 export function readersOf(post: StoredPost): number {
   const { views, likes } = finalMetrics(post);
   return Math.max(views, likes * 45);
+}
+
+/** What else was said in the same conversation: neither above a post nor below it. */
+export function besides(post: StoredPost): StoredPost[] {
+  const { byId } = posts.get();
+  return (postIndex().threads.get(post.rootId) ?? [])
+    .map((id) => byId[id])
+    .filter(
+      (one) =>
+        one.id !== post.id &&
+        one.status === 'live' &&
+        !ancestorsOf(one).some(({ id }) => id === post.id) &&
+        !ancestorsOf(post).includes(one)
+    )
+    .sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** The posts above one, root first. */

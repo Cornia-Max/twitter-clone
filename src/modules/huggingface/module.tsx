@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { start, ticks } from './engine';
+import { catchUp, start, ticks } from './engine';
 import type { ModuleDef } from '@/contracts/module';
 
 const Hub = lazy(() => import('./ui/hub'));
@@ -15,10 +15,10 @@ const huggingface: ModuleDef = {
       home: '/',
       store: {
         developer: 'Hugging Face, Inc.',
-        category: 'Developer tools',
-        rating: 4.6,
-        reviews: '3.1K',
-        downloads: '100K+',
+        category: 'Developer Tools',
+        rating: 0,
+        reviews: 'No reviews yet',
+        downloads: '0+',
         sizeMb: 18,
         summary: 'The AI community building the future',
         description:
@@ -43,7 +43,8 @@ const huggingface: ModuleDef = {
     }
   ],
   start,
-  ticks
+  ticks,
+  catchUp
 };
 
 export default huggingface;

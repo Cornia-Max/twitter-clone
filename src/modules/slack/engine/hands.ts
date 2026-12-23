@@ -234,7 +234,7 @@ function toolsOf({ actor }: Worker): Tool[] {
   if (orders.length)
     tools.push({
       name: 'as_company',
-      what: `Does one of the following as ${inside.name}, in its own accounts, pages and products. It is live for everybody at once. Only what the boss wants or your job allows.\n${orders.map(({ id, what }) => `  ${id}: ${what}`).join('\n')}`,
+      what: `Does one of the following as ${inside.name}, in its own accounts, pages and products. It is live for everybody at once. Only what the boss wants or your job allows. The names, numbers and dates below are read live from those accounts and right: no page has to be opened for them first. What the boss has decided is done here at once, whatever a colleague still asks about it. A card, a post or a page is written by the action itself from what stands there now and from your text: a draft, a document or a file that was only talked about is never waited for.\n${orders.map(({ id, what }) => `  ${id}: ${what}`).join('\n')}`,
       input: z.object({
         action: z.enum(orders.map(({ id }) => id) as [string, ...string[]]),
         text: z.string().describe('what the action needs as text, or ""'),

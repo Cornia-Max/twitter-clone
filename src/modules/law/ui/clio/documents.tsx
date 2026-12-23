@@ -74,12 +74,14 @@ export function Documents({ matter, go }: { matter: Engagement; go: Go }): React
             onClick={async () => {
               const files = await pickFiles({ multiple: true });
               law.set((s) => {
-                for (const { name, url } of files)
+                for (const { name, url, mime, sizeBytes } of files)
                   s.engagements[matter.id].documents.push({
                     id: newId('mdoc'),
                     at: clock.now(),
                     name,
                     url,
+                    mime,
+                    sizeBytes,
                     text: '',
                     kind: 'upload',
                     status: 'none'

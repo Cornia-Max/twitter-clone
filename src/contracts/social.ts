@@ -224,6 +224,26 @@ export interface SocialService {
     media?: MediaItem[];
     sharedPostId?: Id;
   }): Promise<void>;
+  /** What one post of this account is worth to an advertiser, by the views its posts usually get. */
+  postWorth(accountId: Id): { views: number; low: Cents; high: Cents };
+  /**
+   * A real company or public figure whose profile is known here does something with a post of the player, at a moment that
+   * may lie ahead. The words are the caller's; X shows them as simulated, tells the player and brings their readers along.
+   * Gives back the id of what was written.
+   */
+  comeBy(input: {
+    postId: Id;
+    /** The player's account that hears of it. */
+    accountId: Id;
+    handle: string;
+    does: 'reply' | 'quote' | 'like' | 'repost' | 'follow';
+    text?: string;
+    /** Answers this post in the same thread instead. */
+    toPostId?: Id;
+    /** What a picture with it shows. It is drawn before the post is seen. */
+    picture?: string;
+    at: Ms;
+  }): Id | undefined;
   /** Net daily buzz around the player, 0..1; drives press, signups, donations and candidates elsewhere. */
   buzz(): number;
   /** Public mood towards the player, -1..1. */

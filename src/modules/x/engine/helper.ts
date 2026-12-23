@@ -1,11 +1,12 @@
 import { bus } from '@/kernel/bus';
+import { clock, DAY } from '@/kernel/clock';
 import { oneLine } from '@/brain/quote';
 import { helpIn } from '@/world/helper';
 import { accountById, actorOfAccount, viewAccount } from './accounts';
 import { conversationOf, lineOf, messagesOf, sendMessage } from './dms';
 import { ancestorsOf, authorOf, storedPost } from './posts';
 import { block, createPost, lengthLimit } from './publish';
-import { isMine, myId } from './state';
+import { dms, isMine, myId, posts, xNotifications } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { XPost } from '@/contracts/social';
 import type { Line, Step } from '@/world/helper';
@@ -32,6 +33,34 @@ const lineFor = (post: XPost): Line => {
     at: post.createdAt
   };
 };
+
+const followersOf = (id: Id | undefined): number => {
+  const account = accountById(id ?? '');
+  return account ? viewAccount(account).followers : 0;
+};
+
+/** Replies, quotes and mentions without an answer of the player's: nobody answers all of them, so the loudest. */
+function unanswered(since: number): Id[] {
+  const answered = new Set(
+    Object.values(posts.get().byId).flatMap((p) => (p.replyToId && isMine(p.authorId) ? [p.replyToId] : []))
+  );
+  return xNotifications
+    .get()
+    .items.flatMap((n) => {
+      const post = ['reply', 'mention', 'quote'].includes(n.kind) ? storedPost(n.postId) : undefined;
+      return n.at >= since &&
+        n.accountId === myId() &&
+        post?.status === 'live' &&
+        !isMine(post.authorId) &&
+        post.text.trim().length > 12 &&
+        !answered.has(post.id)
+        ? [{ id: post.id, ears: followersOf(post.authorId) + post.metrics.likes * 50 }]
+        : [];
+    })
+    .sort((a, b) => b.ears - a.ears)
+    .slice(0, 4)
+    .map(({ id }) => id);
+}
 
 const blockStep = (accountId: Id, handle: string): Step => ({
   id: 'block',
@@ -94,7 +123,8 @@ export const startHelping = (): Unsubscribe[] => [
     path: (ref) => {
       const post = storedPost(ref);
       return post ? `/${authorOf(post)?.handle ?? 'i'}/status/${post.id}` : '/';
-    }
+    },
+    waiting: (since) => unanswered(Math.max(since, clock.now() - 1.5 * DAY))
   }),
   helpIn('x_dm', {
     read: (ref) => {
@@ -133,6 +163,20 @@ export const startHelping = (): Unsubscribe[] => [
       }
     },
     path: (ref) => `/messages/${ref}`,
+    waiting: (since) => {
+      const { conversations, messages } = dms.get();
+      const last = new Map(messages.map((m) => [m.conversationId, m]));
+      return [...last]
+        .flatMap(([id, m]) => {
+          const chat = conversations[id];
+          return chat?.accountId === myId() && !chat.muted && m.at >= since && !isMine(m.fromId)
+            ? [{ id, ears: followersOf(m.fromId), at: m.at }]
+            : [];
+        })
+        .sort((a, b) => b.ears - a.ears || b.at - a.at)
+        .slice(0, 8)
+        .map(({ id }) => id);
+    },
     listen: (arrived) => bus.on('x.dm.received', ({ conversationId }) => arrived(conversationId))
   })
 ];

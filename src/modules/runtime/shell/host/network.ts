@@ -1,7 +1,9 @@
+import { clock } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { isOnline } from '@/os/api';
 import { getPlayer } from '@/world/player';
+import { existsHere, pageAt } from '@/world/sites';
 import type { Host } from './host';
 import type { Machine } from '@/contracts/compute';
 import type { NetFailure, SimRequest, SimResponse } from '@/contracts/web';
@@ -63,6 +65,13 @@ export async function lookupDns(
       if (web.domains().some((d) => d.name === parts.slice(i).join('.')))
         return { status: i ? 'NXDOMAIN' : 'NOERROR', answers: [], authority: [] };
   }
+  // The site of somebody who exists only here. No public name server has heard of it.
+  if (existsHere(`https://${name}/`) && !pageAt(`https://${name}/`))
+    return {
+      status: 'NOERROR',
+      answers: type === 'A' ? [{ name, type, ttl: 300, data: plausible(name) }] : [],
+      authority: []
+    };
   const net = tryService('net');
   if (!net) return null;
   try {
@@ -183,6 +192,36 @@ export function listen(host: Host, port: number, server: LocalServer): (() => vo
 export const isListening = (host: Host, port: number): boolean =>
   local.has(`${host.key}:${port}`) || host.record.daemons.some((d) => d.data.port === String(port));
 
+const webPage = (status: number, body: string, method: string): SimResponse => ({
+  status,
+  headers: { 'content-type': 'text/html; charset=utf-8', date: new Date(clock.now()).toUTCString() },
+  body: method === 'HEAD' ? '' : body
+});
+/** What Chrome shows at an address that exists only in this world. */
+async function pageHere({ url, method }: SimRequest): Promise<SimResponse | null> {
+  if (!isOnline()) return null;
+  const answer = (status: number, body: string): SimResponse => webPage(status, body, method);
+  const published = pageAt(url);
+  if (published) {
+    const safe = (text: string): string =>
+      text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+    const { marked } = await import('marked');
+    return answer(
+      200,
+      `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>${safe(published.title)}</title>\n</head>\n<body>\n<h1>${safe(published.title)}</h1>\n${await marked(published.body)}</body>\n</html>\n`
+    );
+  }
+  if (method !== 'GET' && method !== 'HEAD') return answer(405, '');
+  const { hostname } = new URL(url);
+  const page = await tryService('sites')
+    ?.visit(url)
+    .catch(() => {
+      // It has to be written first, and nobody can.
+      throw new NetProblem('ETIMEDOUT', hostname);
+    });
+  return page ? answer(page.status === 'missing' ? 404 : 200, page.html) : null;
+}
+
 /** An HTTP request from a program on this machine. Rejects with a NetFailure. */
 export async function request(
   host: Host,
@@ -212,8 +251,18 @@ export async function request(
   const net = tryService('net');
   if (!net) throw new NetProblem('ERR_INTERNET_DISCONNECTED', url.hostname);
   try {
+    if (existsHere(full.url) && !net.isUp(url.hostname)) {
+      const page = await pageHere(full);
+      if (page) return page;
+    }
     return await net.fetch(full);
   } catch (error) {
+    // A site with a program of its own behind it, like a newspaper that exists only here.
+    if (failureCode(error) === 'ENOTFOUND' && /^(GET|HEAD)$/.test(full.method) && net.isUp(url.hostname)) {
+      const { siteHtml } = await import('./site-page');
+      const html = await siteHtml(full.url);
+      if (html) return webPage(200, html, full.method);
+    }
     if (navigator.onLine && isOnline()) throw error;
     throw new NetProblem('ERR_INTERNET_DISCONNECTED', url.hostname);
   }

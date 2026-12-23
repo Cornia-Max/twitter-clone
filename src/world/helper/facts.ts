@@ -7,15 +7,17 @@ import { agreementsWith } from '@/world/agreements';
 import { inHomeTime } from '@/world/brief';
 import { mail, sms } from '@/world/comms';
 import { holdings, standing } from '@/world/holdings';
+import { roleIn } from '@/world/inname';
 import { overlap, readJournal } from '@/world/journal';
 import { money, usd } from '@/world/money';
-import { companyFor, factsOf } from '@/world/papers/facts';
-import { KINDS } from '@/world/papers/kinds';
+import { companyById, companyFor, factsOf } from '@/world/papers/facts';
+import { kindsFor } from '@/world/papers/kinds';
 import { lineOf } from '@/world/papers/make';
 import { getPlayer, playerName } from '@/world/player';
 import { getBrand } from '@/ui/brands';
 import { isOurs } from './state';
 import type { Agreement } from '@/contracts/agreements';
+import type { Company } from '@/contracts/company';
 import type { Ms } from '@/contracts/common';
 import type { Talk } from './types';
 
@@ -49,12 +51,13 @@ export function conversation({ lines, with: other }: Talk): string {
 const duty = (o: Agreement['obligations'][number], who: string): string =>
   `${o.by === 'player' ? 'you' : who} ${o.status === 'met' ? 'did' : 'must'}: ${o.text}${o.dueAt && o.status !== 'met' ? ` (by ${day(o.dueAt)})` : ''}${o.status === 'missed' ? ' (missed)' : ''}`;
 
-function contracts({ actorId }: Talk): string[] {
+function contracts({ actorId, companyId }: Talk): string[] {
   if (!actorId) return [];
   return agreementsWith(actorId)
     .filter(
       ({ status, offeredAt }) => ['offered', 'signed'].includes(status) || clock.now() - offeredAt < 90 * DAY
     )
+    .filter((a) => (companyId ? a.companyId === companyId : !roleIn(a.companyId)))
     .slice(-4)
     .map((a) =>
       oneLine(
@@ -75,8 +78,9 @@ function contracts({ actorId }: Talk): string[] {
 }
 
 /** What the other side's own customer page shows the player. */
-function record({ actorId }: Talk): string[] {
-  const file = actorId ? fileOf(actorId) : undefined;
+function record({ actorId, companyId }: Talk): string[] {
+  // What they keep is a file on the player as a customer, not on a company they run.
+  const file = actorId && !companyId ? fileOf(actorId) : undefined;
   if (!file) return [];
   const list = (label: string, all: string[]): string | false =>
     all.length > 0 && `${label}: ${all.join('; ')}`;
@@ -141,20 +145,38 @@ export const saidIn = ({ subject = '', lines }: Talk): string =>
 
 /** Whoever pays or proves something does it with a card or a paper, never with a number in a chat. */
 const PRIVATE = /^(For payments to the company|Bank of the company|Money of the owner|Owners|Income so far)$/;
+/** What a public text may hold. A number, an address or a tax number in a post stays there for everybody. */
+const PUBLIC = /^(Company|Legal name|Website|X account|What the company does|Products|Founded|Offices)$/;
+
+/** The company a conversation runs for: the one whose mailbox it lies in, or one of the player's own. */
+export const companyIn = (talk: Talk): Company | undefined =>
+  talk.companyId ? companyById(talk.companyId) : companyFor(saidIn(talk));
 
 function self(talk: Talk): string[] {
-  const company = companyFor(saidIn(talk));
+  const company = companyIn(talk);
+  const tells = (label: string): boolean => !talk.open || PUBLIC.test(label);
+  const role = roleIn(talk.companyId);
+  if (talk.companyId && company)
+    return [
+      // Whoever plays them remembers somebody else in this chair and would doubt it.
+      role
+        ? `${playerName()} is the ${role.title} of ${company.name}, since ${day(role.since)}. That is settled: whoever else you remember in this office does not hold it here. They decide, sign and speak for ${company.name} to staff, clients, courts and the press, ${role.seated ? `alone up to ${usd(role.aloneCents, { compact: true })}, above that with its board` : 'without asking anybody'}.`
+        : `${playerName()}, for ${company.name}:`,
+      ...factsOf(company)
+        .filter(({ label }) => tells(label))
+        .map(({ label, value }) => oneLine(`${label}: ${value}`))
+    ];
   const domains = (tryService('web')?.domains() ?? []).filter(({ releasedAt }) => !releasedAt).slice(-30);
   const elsewhere = [
     ...Object.keys(holdings.get().items).map(standing),
-    getPlayer()?.phone && `Their phone, only for somebody who has to call them: ${getPlayer()?.phone}`,
+    !talk.open && getPlayer()?.phone && `Their phone, only for somebody who has to call them: ${getPlayer()?.phone}`,
     domains.length > 0 && `Domains they own: ${domains.map(({ name }) => name).join(', ')}`
   ].filter((line) => !!line) as string[];
   if (!company) return [`${playerName()}. They have no company of their own.`, ...elsewhere];
   return [
     `${playerName()}, for the company ${company.legalName}:`,
     ...factsOf(company)
-      .filter(({ label }) => !PRIVATE.test(label))
+      .filter(({ label }) => !PRIVATE.test(label) && tells(label))
       .map(({ label, value }) => oneLine(`${label}: ${value}`)),
     ...elsewhere
   ];
@@ -191,9 +213,9 @@ export function knowledge(talk: Talk): string {
 
 /** Papers that can really go along with an answer. */
 export function cabinet(talk: Talk): string {
-  const company = talk.papers ? companyFor(saidIn(talk)) : undefined;
+  const company = talk.papers ? companyIn(talk) : undefined;
   if (!company) return '<papers>\nNothing can be attached here.\n</papers>';
-  const lines = KINDS.flatMap((kind) => {
+  const lines = kindsFor(company).flatMap((kind) => {
     const { title, state, asks } = lineOf(company, kind);
     // What costs money or needs an answer first is ordered on the card in the mail, not by a sentence.
     if (!['ready', 'make'].includes(state) || asks.length > 0) return [];

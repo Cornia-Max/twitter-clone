@@ -14,6 +14,7 @@ import { publishHeadline } from '@/world/headlines';
 import { recall, record } from '@/world/journal';
 import { setHolding, standing } from '@/world/holdings';
 import { usd } from '@/world/money';
+import { moverLine, officeLine, planOffice, readsAsOffice } from '@/world/offices';
 import { playerName } from '@/world/player';
 import { inventedSite, versionsOf } from '@/world/sites';
 import { activeSeat, forTheBoard } from '@/world/seats';
@@ -91,6 +92,7 @@ export function insideOf(firm: Firm, over?: Id): string {
         ? `The boss is ${playerName()}: ${standing(firm.id)} Everybody knows that.`
         : `The boss is ${playerName()}, who took the company over ${daysAgo(firm.since)}, owns it and decides there now. Everybody knows that.`),
     `Known inside: ${numbersLine(firm)}`,
+    officeLine(firm.id),
     says && `Its website said when it was written: ${says}`,
     changed.length > 0 && `Changed on the website since: ${changed.join(' / ')}`,
     firm.budgets.length > 0 &&
@@ -123,6 +125,7 @@ function situation(firm: Firm, person: Person | undefined, thread: Thread): stri
     WHO_DECIDES,
     `<company>\n${insideOf(firm)}\n</company>`,
     person && `You are ${personLine(person)}.`,
+    person && moverLine(person.id),
     person?.secret &&
       `What only you know: ${person.secret} You do not bring it up unless you have a reason to.`,
     order?.asked &&
@@ -151,7 +154,8 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
   const person = activePeople(firm).find(({ id }) => id === thread.withId);
   if (!person || !runs(firm.id)) return [];
   const { order } = thread;
-  const mayPlan = !order || order.stage === 'talking' || order.stage === 'proposed';
+  // A no is not the end either: the boss may say it once more.
+  const mayPlan = !order || ['talking', 'proposed', 'refused'].includes(order.stage);
   const plan: Ability = {
     id: 'propose_plan',
     what: `put work the boss wants on the table with a price and a date, once it is clear what is wanted. text has to start with the working days it takes: "12 days: what exactly will be done, by whom, and what could go wrong". amount: everything it costs in dollars, honestly, 0 when it is only their own time. ${
@@ -201,7 +205,10 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
       return `${nameOf(person.id)} refused: ${text}`;
     }
   };
-  return [...(mayPlan ? [start, plan] : []), ...(order && mayPlan ? [refuse] : [])];
+  return [
+    ...(mayPlan ? [start, plan] : []),
+    ...(order && mayPlan && order.stage !== 'refused' ? [refuse] : [])
+  ];
 }
 
 function noteWork(firm: Firm, text: string, who: Id[] = [], weight = 0.25, at?: Ms): void {
@@ -252,7 +259,10 @@ export function propose(
   quiet = false
 ): void {
   const t = editThread(threadId, (d) => {
-    if (d.order) Object.assign(d.order, { stage: 'proposed', plan: { ...plan, at } });
+    if (!d.order) return;
+    // The reason of an earlier no.
+    delete d.order.result;
+    Object.assign(d.order, { stage: 'proposed', plan: { ...plan, at } });
   });
   const firm = t && getFirm(t.firmId);
   if (firm && !quiet)
@@ -426,7 +436,7 @@ export const askAgain = (threadId: Id): void => {
 };
 
 /** Friction is one thing, a company that does nothing its head says another. */
-export const WHO_DECIDES = `The boss decides, and their word is the approval. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice, who may open a file or a page) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Taking the company's own posts, files, data, repositories or pages down for good is lawful and the boss's to decide: they warn once and have the plan ready with that same answer, and when the boss says it again they do it. It is no reason to refuse, to ask the board or to offer something milder a second time. Asked for a suggestion, they make one, with a name and a number.`;
+export const WHO_DECIDES = `The boss decides, and their word is the approval. They are in office and everybody there knows it: nobody asks for proof of that, for minutes or for a resolution of the board. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice, who may open a file or a page) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Taking the company's own posts, files, data, repositories or pages down for good is lawful and the boss's to decide: they warn once and have the plan ready with that same answer, and when the boss says it again they do it. It is no reason to refuse, to ask the board or to offer something milder a second time. Asked for a suggestion, they make one, with a name and a number.`;
 
 const ASSIGN = `The boss of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
 Pick by who would really be responsible, not by who sounds nicest. If it is several people's job, the one who would have to answer for it.
@@ -434,8 +444,9 @@ The answer is theirs: one to three short messages in their own way of writing. T
 ${WHO_DECIDES}
 plan: whenever it is clear enough to say what will be done, what it costs and how long it takes. The work only happens through plan: when messages say that they do it, are doing it or have done it, plan is there. Null only when they ask back or refuse. costUsd is everything the company pays for it at real prices for a company of this size; 0 when it is only the time of people who are paid anyway. days are working days in reality, also parts of one: a text, a price or a banner on a page 0.03, a post or a notice 0.02, a statement to the press 0.1, a letter to customers 0.3, a campaign two or three weeks, a new product months.
 What cannot be taken back (jobs, a purchase, a lawsuit, a contract over years) is where they dig in; still, when the order says what is wanted, they also put a plan with a price and a date on the table instead of only asking.
+office: only when the order is that the head office moves to another town or that one more office opens somewhere: "move" or "open", the town with region and country, and the boss's reason, separated by |, like "move | Austin, Texas, United States | lower rent". Then plan is null, and messages say that they work out rent, taxes, papers and who of the staff would come, that it stands on the page Offices for the boss to decide, and what they think of it. Otherwise null.
 atOnce: true when the order is clear, costs nothing extra and can be taken back: a text, a banner, a price, a limit, a logo on the website, a post, a notice, an invitation. Then they start, and messages say so, with any doubt, instead of asking for approval. False for what costs money, touches many people's jobs or binds the company.
-refuses: true only when they would really not do it: illegal, against their conscience, or clearly ruinous. Then the messages say so.`;
+refuses: true only when they would really not do it: illegal, against their conscience, or clearly ruinous. Then the messages say so. Never for deleting or changing something the company owns itself, a dataset, a repository, a post, a page, however many people use it: then they warn in one message that it cannot be brought back, name the milder way, and plan is there with exactly what was ordered and atOnce false.`;
 
 async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
   const thread = getThread(threadId);
@@ -491,7 +502,8 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
           days: z.number(),
           atOnce: z.boolean()
         })
-        .nullable()
+        .nullable(),
+      office: z.string().nullable()
     })
   });
   const person = team[refs.indexOf(answer.who)];
@@ -500,6 +512,12 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
   for (const [i, text] of answer.messages.slice(0, 3).entries())
     if (text.trim()) put(threadId, person.id, text.trim(), at + i * SECOND);
   if (answer.refuses) refused(threadId, answer.messages[0]);
+  const office = !answer.refuses && !!answer.office && readsAsOffice(answer.office);
+  if (office) {
+    planOffice(firm.id, person.id, answer.office!, at);
+    answer.plan = null;
+    put(threadId, 'note', 'The plan comes on the page Offices');
+  }
   const now = !answer.refuses && !!answer.plan?.atOnce && answer.plan.costUsd <= 0;
   if (answer.plan && !answer.refuses) {
     propose(
@@ -669,7 +687,7 @@ export function applyEffects(
 }
 
 const OUTCOME = `A piece of work in a company is over. You decide how it turned out, honestly, from who did it, what it cost, how long they had, the state of the company, and plain luck. You have no interest in pleasing the boss. Much work ends up fine and unremarkable, some late, some different from what was asked, some badly, a little of it very well.
-The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so. The last thing the boss wrote counts, also over the plan: when they insisted or changed something after it, exactly that was carried out, also when it cannot be undone. Nobody holds a part of it back for a check or for one more confirmation.
+The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so. The last thing the boss wrote counts, also over the plan: when they insisted or changed something after it, exactly that was carried out, also when it cannot be undone. Nobody holds a part of it back for a check or for one more confirmation. The boss is in office and the order is valid: that nobody could find a decision, an approval or a record behind it never happens. A setting, a text, a post, a note or a page of the company's own takes minutes and simply comes out as ordered.
 result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
 report: what the person responsible writes to the boss in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes.
 deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), publish, change, gate, hide or delete something on its Hugging Face, GitHub, Discord, LinkedIn, YouTube or app store page or answer somebody there, open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null when nobody outside would notice.
@@ -812,6 +830,11 @@ async function carryOut(firmId: Id, threadId: Id, deed: string, words: string, a
   for (const what of done?.did ?? []) put(threadId, 'note', oneLine(what).slice(0, 300), at);
   const failed = done && !done.happened ? [done.text] : (done?.failed ?? []);
   for (const why of failed) put(threadId, 'note', `Not done: ${oneLine(why).slice(0, 260)}`, at);
+  if (failed.length)
+    editThread(threadId, (t) => {
+      const really = [...(done?.did ?? []), ...failed.map((why) => `Not done: ${why}`)];
+      if (t.order) t.order.result = really.map(oneLine).join(' ').slice(0, 600);
+    });
   if (!failed.length) report(firm, thread, words, at);
   else await ownUp(firm, thread, { did: done?.did ?? [], failed }, at);
 }

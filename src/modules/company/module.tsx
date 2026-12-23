@@ -25,7 +25,7 @@ const definition: ModuleDef = {
         sizeMb: 11,
         summary: 'Start a company from your phone',
         description:
-          'Add a logo, type a name, sign. The company is registered in Delaware on the spot, with its tax number and all its papers.\n\n• Checks the name while you type\n• LLC or corporation\n• Papers in Files and in your mail\n• Change the logo or the name later, keep several companies, close one\n\nThis app exists only in this world. The companies it registers have no legal effect.'
+          'Add a logo, type a name, sign. It is registered in Delaware on the spot, or in any other country with its own forms, fees and offices, with a tax number and all its papers.\n\n• Checks the name while you type\n• LLC, Limited, GmbH and what else there is\n• Papers in Files and in your mail\n• Change the logo or the name later, keep several companies, close one\n\nThis app exists only in this world. The companies it registers have no legal effect.'
       }
     }
   ],

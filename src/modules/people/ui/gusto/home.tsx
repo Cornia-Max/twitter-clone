@@ -15,7 +15,7 @@ import { plural } from '@/ui/format';
 import { useEmployees } from '@/world/company';
 import { usePlayer } from '@/world/player';
 import { loadedCost } from '../../engine/pay';
-import { draftRows, nextRun, totalsOf } from '../../engine/payroll';
+import { draftRows, isUnpaid, nextRun, totalsOf } from '../../engine/payroll';
 import { whenText } from '../../engine/situation';
 import { hiring, nameOf, payroll, staff, work } from '../../engine/state';
 import { daysOff } from '../../engine/staff';
@@ -47,7 +47,7 @@ export function useTodos(): Todo[] {
   if (!setup) return [];
   const todos: Todo[] = [];
   for (const run of runs)
-    if (run.owedSince || run.status === 'failed' || (run.status === 'missed' && run.rows.length))
+    if (isUnpaid(run) || run.status === 'failed' || (run.status === 'missed' && run.rows.length))
       todos.push({
         key: run.id,
         icon: <CircleAlert size={20} />,

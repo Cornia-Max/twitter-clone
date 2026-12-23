@@ -21,7 +21,7 @@ import { PayWith } from '@/ui/pay-with';
 import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
 import { useActor } from '@/world/actors';
-import { payObligation, useAgreements } from '@/world/agreements';
+import { payObligation, paysFromBooks, useAgreements } from '@/world/agreements';
 import { companies } from '@/world/company';
 import { mail, sms } from '@/world/comms';
 import { usd } from '@/world/money';
@@ -478,7 +478,8 @@ function Duty({
   onTell: () => void;
 }): React.JSX.Element {
   const [paying, setPaying] = useState(false);
-  const [source, setSource] = useState<PaySource | null>(null);
+  const books = paysFromBooks(agreement);
+  const [source, setSource] = useState<PaySource | null>(books ? { accountId: 'books' } : null);
   const [error, setError] = useState('');
   const mine = duty.by === 'player';
   const kind = duty.check?.kind;
@@ -545,7 +546,11 @@ function Duty({
           }
         >
           <p>{duty.text}</p>
-          <PayWith value={source} onChange={setSource} allowAccounts autoSelect showBalance />
+          {books ? (
+            <p>From the books of {books}</p>
+          ) : (
+            <PayWith value={source} onChange={setSource} allowAccounts autoSelect showBalance />
+          )}
           {error && (
             <p role='alert' className='text-[#b3261e] dark:text-[#ff9b93]'>
               {error}

@@ -4,7 +4,7 @@ import { libraryOf, pipelineOf, relationOf, splitCard } from './card';
 import { gainedSince, lastMonth, totalAt } from './growth';
 import { isText } from './inspect';
 import { hasWork, readFile } from './repos';
-import { commits, threads } from './state';
+import { commits, grantOf, threads } from './state';
 import type { RepoRecord, Thread } from './types';
 
 const ago = (at: number, now = clock.now()): string => {
@@ -58,7 +58,8 @@ export async function dossier(repo: RepoRecord, options: { files?: boolean } = {
       `parameters, counted from the files: ${compact(inspection.params)} (${Object.keys(inspection.dtypes ?? {}).join(', ')})`,
     inspection.architecture &&
       `architecture: ${inspection.architecture}, context ${inspection.contextLength ?? 'not stated'}`,
-    type === 'space' && `Space: ${meta.sdk ?? 'no sdk set'}, hardware ${repo.hardware ?? 'cpu-basic'}`,
+    type === 'space' &&
+      `Space: ${meta.sdk ?? 'no sdk set'}, hardware ${grantOf(repo.key)?.hardware ?? 'cpu-basic'}`,
     meta.results.length &&
       `scores the author claims: ${meta.results.map((r) => `${r.dataset} ${r.metric} ${r.value}`).join('; ')} (nobody has verified them)`,
     missing.length && `what is off: ${missing.join('; ')}`
@@ -71,12 +72,19 @@ export async function dossier(repo: RepoRecord, options: { files?: boolean } = {
     .slice(0, 6)
     .map(({ title, author, at }) => `${ago(at)} ${author.name}: ${title}`)
     .join('\n');
+  const short = (text = ''): string => text.replace(/\s+/g, ' ').trim().slice(0, 260);
   const known = threadsOf(repo.key)
     .slice(0, 15)
-    .map(
-      ({ num, title, author, status, pull, events }) =>
-        `#${num} ${pull ? 'pull request' : 'discussion'} "${title}" by ${author.name}, ${status}, ${events.filter(({ kind }) => kind === 'comment').length} comments`
-    )
+    .map(({ num, title, author, status, pull, events }) => {
+      const said = events.filter(({ kind, hidden }) => kind === 'comment' && !hidden);
+      const last = said.length > 1 ? said[said.length - 1] : undefined;
+      return [
+        `#${num} ${pull ? 'pull request' : 'discussion'} "${title}" by ${author.name}, ${status}, ${said.length} comments: ${short(said[0]?.text)}`,
+        last && `  last, ${last.author.name}: ${short(last.text)}`
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
     .join('\n');
   let room = 7000;
   const excerpts: string[] = [];

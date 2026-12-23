@@ -7,6 +7,7 @@ import { compact } from '@/ui/format';
 import { useActor } from '@/world/actors';
 import { hostOf } from '@/world/employers';
 import { usd } from '@/world/money';
+import { useMovedTo } from '@/world/offices';
 import { factsAbout, publicFacts } from '@/world/public-facts';
 import { CompanyLogo } from './logo';
 import type { ReactNode } from 'react';
@@ -156,7 +157,9 @@ export function CompanyAbout({
   }, [id]);
 
   const found = data?.for === id ? data.found : null;
+  const moved = useMovedTo(id);
   const rows = rowsOf(found, known);
+  if (moved) rows.unshift({ label: 'Moved to', value: moved, kind: 'fact', from: 'Decided in this world' });
   const text = known?.facts.description ?? (actor?.bio || found?.about);
   const waiting = able && !known && state === 'reading';
   return (

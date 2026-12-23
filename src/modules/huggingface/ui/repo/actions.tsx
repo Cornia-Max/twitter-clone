@@ -4,6 +4,7 @@ import { toast } from '@/os/api';
 import { CodeBlock, copyText } from '@/ui/code-block';
 import { useMe } from '../../engine/me';
 import { report } from '../../engine/review';
+import { isPinned, togglePin } from '../org';
 import { snippetsOf } from './snippets';
 import { btn, btnDark, Drop, Icon, input, link, Modal, Notice, useFollow, useNav } from '../kit';
 import prose from '../prose.module.css';
@@ -113,9 +114,10 @@ export function UseMenu({ repo }: { repo: RepoView }): React.JSX.Element {
   );
 }
 
+const ENDPOINTS = 'https://endpoints.huggingface.co';
 const PARTNERS: [label: string, to: string][][] = [
   [
-    ['HF Inference Endpoints', 'https://endpoints.huggingface.co'],
+    ['HF Inference Endpoints', ENDPOINTS],
     ['HF Jobs', '/docs/huggingface_hub/guides/jobs']
   ],
   [
@@ -145,7 +147,12 @@ export function DeployMenu({ repo }: { repo: RepoView }): React.JSX.Element {
           i > 0 && ('divider' as const),
           ...list.map(([label, to]) => ({
             label,
-            onSelect: () => follow(to)
+            onSelect: () =>
+              follow(
+                to === ENDPOINTS && repo.type === 'model'
+                  ? `${to}/new?repository=${encodeURIComponent(repo.id)}`
+                  : to
+              )
           }))
         ])
       ]}
@@ -182,6 +189,11 @@ export function MoreMenu({ repo }: { repo: RepoView }): React.JSX.Element {
             onSelect: () =>
               void copyText(`https://huggingface.co${repo.path}`).then((done) => done && toast('Link copied'))
           },
+          repo.mine &&
+            repo.org && {
+              label: isPinned(repo.owner, repo.key) ? 'Unpin from the page' : 'Pin to the page',
+              onSelect: () => togglePin(repo.owner, repo.key)
+            },
           { label: 'Commit history', onSelect: () => navigate(`${repo.path}/commits/main`) },
           !repo.mine &&
             !!repo.record && {

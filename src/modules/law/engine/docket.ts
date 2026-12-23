@@ -34,8 +34,9 @@ export const openDeadlines = (file: LegalCase, side?: Side): Deadline[] =>
 export function nextFor(file: LegalCase): LegalCase['next'] {
   if (file.stage === 'closed') return undefined;
   const mine = openDeadlines(file, file.playerIs).find(({ kind }) => kind !== 'appeal');
+  const heard = file.entries.some(({ kind, at }) => kind === 'minutes' && at >= (file.hearingAt ?? 0));
   const hearing =
-    file.hearingAt && file.stage !== 'judgment' && file.hearing?.mode !== 'papers'
+    file.hearingAt && !heard && file.stage !== 'judgment' && file.hearing?.mode !== 'papers'
       ? { what: 'Hearing', dueAt: file.hearingAt }
       : undefined;
   if (mine && (!hearing || mine.dueAt <= hearing.dueAt)) return { what: mine.what, dueAt: mine.dueAt };

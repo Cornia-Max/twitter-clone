@@ -7,6 +7,8 @@ import { CodeEditor, languageOf } from '@/ui/code-editor';
 import { Media, useMediaUrl, vfsUrl } from '@/ui/media';
 import { mimeOf } from '@/ui/mime';
 import { commit as commitTo, usedBytes } from '../../engine/repos';
+import { MAIN } from '../../engine/branches';
+import { changeAt } from '../../engine/changes';
 import { isText } from '../../engine/inspect';
 import { asPerson } from '../../engine/me';
 import { useHub } from '../../data/client';
@@ -39,11 +41,15 @@ import prose from '../prose.module.css';
 import { Gate } from './gate';
 import { Readme } from './card';
 import { saveFile } from './save';
-import { encodePath, resolveOf, useTextOf } from './text';
+import { linkTo, useRefs } from './revision';
+import { resolveOf, useTextOf } from './text';
 import { useEntries, useVersions } from './tree';
 import type { TreeEntry } from '../../data/api';
 import type { RepoView } from './view';
 import type { Entry, Version } from './tree';
+
+/** Hashes are shown short, as everywhere on the Hub. */
+export const shownRevision = (rev: string): string => (/^[0-9a-f]{40}$/.test(rev) ? rev.slice(0, 7) : rev);
 
 /** Branch, breadcrumb and whatever stands on the right. */
 export function PathBar({
@@ -57,31 +63,32 @@ export function PathBar({
 }): React.JSX.Element {
   const parts = path.split('/').filter(Boolean);
   const { navigate } = useNav();
+  const { branches, tags } = useRefs(repo);
   return (
     <div className='mb-4 flex flex-col gap-3 @3xl:flex-row @3xl:items-center @3xl:justify-between'>
       <div className='flex min-w-0 flex-wrap items-center gap-y-1'>
         <Drop
-          label='Branches'
-          items={[{ label: 'main', onSelect: () => navigate(`${repo.path}/tree/main`) }]}
+          label='Branches and tags'
+          items={[...branches, ...tags].map((name, i) => ({
+            label: i < branches.length ? name : `Tag: ${name}`,
+            onSelect: () => navigate(linkTo({ ...repo, rev: name }, 'tree'))
+          }))}
           trigger={
             <button type='button' className={cn(btn, 'mr-3')}>
               <Icon name='branch' className='mr-1.5 text-gray-700 dark:text-gray-400' />
-              main
+              <span className='max-w-40 truncate'>{shownRevision(repo.rev)}</span>
               <Icon name='caret' className='-mr-1 ml-0.5 text-sm text-gray-500' />
             </button>
           }
         />
-        <A to={`${repo.path}/tree/main`} className='text-gray-800 hover:underline dark:text-gray-300'>
+        <A to={linkTo(repo, 'tree')} className='text-gray-800 hover:underline dark:text-gray-300'>
           {repo.name}
         </A>
         {parts.map((part, i) => (
           <span key={i} className='flex items-center'>
             <span className='mx-1'>/</span>
             {i < parts.length - 1 ? (
-              <A
-                to={`${repo.path}/tree/main/${encodePath(parts.slice(0, i + 1).join('/'))}`}
-                className='hover:underline'
-              >
+              <A to={linkTo(repo, 'tree', parts.slice(0, i + 1).join('/'))} className='hover:underline'>
                 {part}
               </A>
             ) : (
@@ -193,7 +200,7 @@ const XetChip = (): React.JSX.Element => (
 );
 
 function Row({ repo, entry }: { repo: RepoView; entry: Entry }): React.JSX.Element {
-  const to = `${repo.path}/${entry.dir ? 'tree' : 'blob'}/main/${encodePath(entry.path)}`;
+  const to = linkTo(repo, entry.dir ? 'tree' : 'blob', entry.path);
   return (
     <li
       className={cn(
@@ -298,26 +305,25 @@ export function FilesPage({ repo, dir }: { repo: RepoView; dir: string }): React
             {plural(people.length, 'contributor')}
           </span>
         )}
-        <A
-          to={`${repo.path}/commits/main${dir ? `/${encodePath(dir)}` : ''}`}
-          className={cn(btn, 'rounded-full!')}
-        >
+        <A to={linkTo(repo, 'commits', dir)} className={cn(btn, 'rounded-full!')}>
           <Icon name='history' className='mr-1.5' />
           <span className='mr-1 @max-lg:hidden'>History:</span>
-          {versions.length >= 50 && !repo.record ? '50+ commits' : plural(versions.length, 'commit')}
+          {versions.length >= 50 && !repo.record
+            ? '50+ commits'
+            : versions.length > 0 && plural(versions.length, 'commit')}
         </A>
-        {repo.mine && (
+        {(repo.writable || (repo.record && !repo.gated && repo.rev === MAIN)) && (
           <Drop
             label='Contribute'
             align='end'
             items={[
               {
                 label: 'Create a new file',
-                onSelect: () => navigate(`${repo.path}/new/main${dir ? `/${dir}` : ''}`)
+                onSelect: () => navigate(linkTo(repo, 'new', dir))
               },
               {
                 label: 'Upload files',
-                onSelect: () => navigate(`${repo.path}/upload/main${dir ? `/${dir}` : ''}`)
+                onSelect: () => navigate(linkTo(repo, 'upload', dir))
               }
             ]}
             trigger={
@@ -340,11 +346,7 @@ export function FilesPage({ repo, dir }: { repo: RepoView; dir: string }): React
           <ul className={cn('mb-8 rounded-b-lg border', line)}>
             {dir && (
               <li className={cn('grid h-10 items-center border-t px-3 first:border-t-0', line)}>
-                <A
-                  to={`${repo.path}/tree/main${up ? `/${encodePath(up)}` : ''}`}
-                  aria-label='Parent folder'
-                  className='text-gray-500'
-                >
+                <A to={linkTo(repo, 'tree', up)} aria-label='Parent folder' className='text-gray-500'>
                   ..
                 </A>
               </li>
@@ -354,7 +356,7 @@ export function FilesPage({ repo, dir }: { repo: RepoView; dir: string }): React
             ))}
           </ul>
           {entries.length === 0 && <Empty>This repository is empty.</Empty>}
-          {repo.mine && !dir && entries.length <= 2 && <HowToUpload repo={repo} />}
+          {repo.writable && !dir && entries.length <= 2 && <HowToUpload repo={repo} />}
         </>
       )}
     </section>
@@ -373,7 +375,9 @@ function GoTo({
 }): React.JSX.Element {
   const active = value.trim().length > 0;
   const all = useHub<TreeEntry[]>(
-    active && !repo.record ? `${apiOf(repo.type, repo.id)}/tree/main?recursive=true` : null
+    active && !repo.record
+      ? `${apiOf(repo.type, repo.id)}/tree/${encodeURIComponent(repo.rev)}?recursive=true`
+      : null
   );
   const paths = repo.record
     ? repo.record.files.map(({ path }) => path)
@@ -389,7 +393,7 @@ function GoTo({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && found[0]) navigate(`${repo.path}/blob/main/${encodePath(found[0])}`);
+          if (event.key === 'Enter' && found[0]) navigate(linkTo(repo, 'blob', found[0]));
           if (event.key === 'Escape') onChange('');
         }}
         aria-label='Go to file'
@@ -406,7 +410,7 @@ function GoTo({
           {found.map((path) => (
             <li key={path}>
               <A
-                to={`${repo.path}/blob/main/${encodePath(path)}`}
+                to={linkTo(repo, 'blob', path)}
                 className='block truncate px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-800'
               >
                 {path}
@@ -447,7 +451,7 @@ function HowToUpload({ repo }: { repo: RepoView }): React.JSX.Element {
       >
         {`# Log in with a token from https://hf.co/settings/tokens\nhf auth login\n\n# Upload the current folder\nhf upload ${repo.id} .${noun}`}
       </pre>
-      <A to={`${repo.path}/upload/main`} className={cn(btn, 'mt-4')}>
+      <A to={linkTo(repo, 'upload')} className={cn(btn, 'mt-4')}>
         Upload files
       </A>
     </div>
@@ -466,12 +470,12 @@ export function BlobPage({ repo, path }: { repo: RepoView; path: string }): Reac
   const [removing, setRemoving] = useState(false);
   const [plain, setPlain] = useState(false);
   const text = !!entry && isText(path, entry.size) && !entry.nominal && !entry.lfs;
-  const file = useTextOf(repo.type, repo.id, text && repo.access === 'granted' ? path : null);
+  const file = useTextOf(repo.type, repo.id, text && repo.access === 'granted' ? path : null, repo);
   const picture = /^image\//.test(mimeOf(path));
   const media = !text && /^(image|audio|video)\//.test(mimeOf(path)) && !entry?.nominal;
   if (loading) return <Waiting rows={8} className={cn(wrap, 'flex-1 pt-10')} />;
   if (failed) return <Offline reload={reload} what='this file' />;
-  if (!entry) return <NotFound text='404: this file does not exist on the main branch' />;
+  if (!entry) return <NotFound text={`404: this file does not exist on ${shownRevision(repo.rev)}`} />;
   const last = entry.commit && versions.find(({ sha }) => sha === entry.commit?.sha);
   const head =
     last ??
@@ -499,13 +503,15 @@ export function BlobPage({ repo, path }: { repo: RepoView; path: string }): Reac
             {
               label: 'Copy download link',
               onSelect: () =>
-                void copyText(resolveOf(repo.type, repo.id, path)).then((ok) => ok && toast('Link copied'))
+                void copyText(resolveOf(repo.type, repo.id, path, repo.rev)).then(
+                  (ok) => ok && toast('Link copied')
+                )
             },
             {
               label: 'Copy hf CLI command',
               onSelect: () =>
                 void copyText(
-                  `hf download ${repo.id} ${path}${repo.type === 'model' ? '' : ` --repo-type ${repo.type}`}`
+                  `hf download ${repo.id} ${path}${repo.type === 'model' ? '' : ` --repo-type ${repo.type}`}${repo.rev === MAIN ? '' : ` --revision ${repo.rev}`}`
                 ).then((ok) => ok && toast('Command copied'))
             }
           ]}
@@ -530,25 +536,25 @@ export function BlobPage({ repo, path }: { repo: RepoView; path: string }): Reac
           </button>
         )}
         {text && repo.access === 'granted' && (
-          <A to={`${repo.path}/raw/main/${encodePath(path)}`} className={tool}>
+          <A to={linkTo(repo, 'raw', path)} className={tool}>
             <Icon name='raw' className='mr-1.5' />
             Raw
           </A>
         )}
-        <A to={`${repo.path}/commits/main/${encodePath(path)}`} className={tool}>
+        <A to={linkTo(repo, 'commits', path)} className={tool}>
           <Icon name='history' className='mr-1.5' />
           History
         </A>
-        {(repo.mine || (text && !repo.gated)) && (
+        {(repo.writable || (text && !repo.gated && !repo.mine && repo.rev === MAIN)) && (
           <A
-            to={`${repo.path}/edit/main/${encodePath(path)}`}
+            to={linkTo(repo, 'edit', path)}
             className={cn(tool, !repo.mine && 'text-green-600 dark:text-green-500')}
           >
             <Icon name='edit' className='mr-1.5' />
             {repo.mine ? 'Edit' : 'Contribute'}
           </A>
         )}
-        {repo.mine && (
+        {repo.writable && (
           <button type='button' className={tool} onClick={() => setRemoving(true)}>
             <Icon name='delete' className='mr-1.5' />
             Delete
@@ -625,7 +631,7 @@ export function BlobPage({ repo, path }: { repo: RepoView; path: string }): Reac
                   kind: mimeOf(path).startsWith('audio') ? 'audio' : 'video',
                   url: repo.record
                     ? vfsUrl(repo.record.volume, `/${path}`)
-                    : resolveOf(repo.type, repo.id, path),
+                    : resolveOf(repo.type, repo.id, path, repo.rev),
                   alt: path,
                   name: entry.name,
                   provenance: repo.provenance
@@ -642,7 +648,7 @@ export function BlobPage({ repo, path }: { repo: RepoView; path: string }): Reac
           repo={repo}
           path={path}
           onClose={() => setRemoving(false)}
-          onDone={() => navigate(`${repo.path}/tree/main${dir ? `/${encodePath(dir)}` : ''}`)}
+          onDone={() => navigate(linkTo(repo, 'tree', dir))}
         />
       )}
     </section>
@@ -651,7 +657,7 @@ export function BlobPage({ repo, path }: { repo: RepoView; path: string }): Reac
 
 /** The bare text, as a browser shows it. */
 export function RawPage({ repo, path }: { repo: RepoView; path: string }): React.JSX.Element {
-  const file = useTextOf(repo.type, repo.id, repo.access === 'granted' ? path : null);
+  const file = useTextOf(repo.type, repo.id, repo.access === 'granted' ? path : null, repo);
   if (file.loading) return <Waiting rows={5} className='p-4' />;
   return (
     <pre className='flex-1 p-2 font-mono text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]'>
@@ -664,8 +670,11 @@ export function RawPage({ repo, path }: { repo: RepoView; path: string }): React
 }
 
 function Picture({ repo, path }: { repo: RepoView; path: string }): React.JSX.Element | null {
+  const changed = changeAt(repo.key);
   const url = useMediaUrl(
-    repo.record ? vfsUrl(repo.record.volume, `/${path}`) : resolveOf(repo.type, repo.id, path)
+    repo.record || changed?.files?.[path]
+      ? vfsUrl((repo.record ?? changed!).volume, `/${path}`)
+      : resolveOf(repo.type, repo.original ?? repo.id, path, repo.rev)
   );
   return url ? (
     <img
@@ -716,7 +725,11 @@ function Pointer({ repo, entry }: { repo: RepoView; entry: Entry }): React.JSX.E
         {entry.nominal && (
           <>
             <dt className='text-gray-500'>Contents</dt>
-            <dd>The size is right, the weights themselves are not kept in this world.</dd>
+            <dd>
+              {repo.past
+                ? 'Only the size of this old version is still known.'
+                : 'The size is right, the weights themselves are not kept in this world.'}
+            </dd>
           </>
         )}
       </dl>
@@ -764,6 +777,7 @@ function Remove({
             const done = await commitTo(repo.key, {
               title: title.trim() || `Delete ${name}`,
               remove: [path],
+              branch: repo.rev,
               author: asPerson(),
               at: clock.now()
             });
@@ -772,7 +786,7 @@ function Remove({
             else toast(done.error);
           }}
         >
-          Commit changes to main
+          {`Commit changes to ${repo.rev}`}
         </button>
       </div>
     </Modal>

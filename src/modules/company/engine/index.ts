@@ -9,6 +9,7 @@ import { activeEmployees, companies, currentCompany, saveCompany } from '@/world
 import { draw } from '@/world/pictures';
 import { keepsSignatures, startPapers } from '@/world/papers';
 import { getPlayer, playerName } from '@/world/player';
+import { fileAbroad, sheetOfDraft, startAbroad } from './abroad';
 import { canvas, decodeUrl, dropLogo, keepLogo, letterLogo } from './logo';
 import { desk, newDraft, studio } from './state';
 import { parseVfsUrl } from '@/ui/media-url';
@@ -73,7 +74,8 @@ export const holdersOf = (draft: Draft): { name: string; shares: number }[] => {
   const all = draft.kind === 'LLC' ? 100 : draft.shares;
   const theirs = draft.second?.name.trim() ? Math.round((all * draft.second.percent) / 100) : 0;
   return [
-    { name: playerName(), shares: all - theirs },
+    // The one above it, when a company of the player is to own this one.
+    { name: companies.get().items[draft.parent ?? '']?.legalName ?? playerName(), shares: all - theirs },
     ...(theirs ? [{ name: draft.second!.name.trim(), shares: theirs }] : [])
   ];
 };
@@ -91,19 +93,22 @@ export async function file(
   if (!office) return { ok: false, message: 'The register does not answer. Try again in a moment.' };
   const name = plainName(draft.name);
   const logo = draft.logo ?? (await letterLogo(name).catch(() => null));
-  const result = await office.fileOnline(
-    {
-      legalName: legalNameOf(draft.name, draft.kind),
-      type: draft.kind,
-      description: draft.what.trim(),
-      address: draft.address?.trim() || homeAddress(),
-      sharesAuthorized: draft.kind === 'LLC' ? 100 : draft.shares,
-      holders: holdersOf(draft),
-      signature: draft.signature.trim() || playerName(),
-      logoUrl: logo?.url
-    },
-    source
-  );
+  const sheet = sheetOfDraft(draft);
+  const result = sheet
+    ? await fileAbroad(draft, sheet, source, logo)
+    : await office.fileOnline(
+        {
+          legalName: legalNameOf(draft.name, draft.kind),
+          type: draft.kind,
+          description: draft.what.trim(),
+          address: draft.address?.trim() || homeAddress(),
+          sharesAuthorized: draft.kind === 'LLC' ? 100 : draft.shares,
+          holders: holdersOf(draft),
+          signature: draft.signature.trim() || playerName(),
+          logoUrl: logo?.url
+        },
+        source
+      );
   if (!result.ok) {
     if (!draft.logo) void dropLogo(logo);
     return result;
@@ -114,7 +119,8 @@ export async function file(
     if (logo) s.logos[companyId] = logo;
     if (strokes) s.strokes[companyId] = strokes;
     s.draft = null;
-    s.open = companyId;
+    // Offices of other countries take days: that is shown on the page of the company.
+    s.open = sheet ? null : companyId;
   });
   // Money and company belong together, also if the page goes away in the next second.
   await slices.flushAll().catch(() => undefined);
@@ -251,6 +257,7 @@ export function startCompany(): Unsubscribe[] {
     strokes: desk.get().strokes[companyId] || undefined
   }));
   return [
+    ...startAbroad(),
     ...startPapers(),
     bus.on('company.changed', ({ company, event, previous }) => {
       const { id } = company;

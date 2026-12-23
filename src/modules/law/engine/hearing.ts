@@ -14,7 +14,7 @@ import { recordOf } from './minds';
 import { postNotice } from './post';
 import { acceptOffer, makeOffer } from './settle';
 import { allCases, caseOf, courtOf, engagementFor } from './state';
-import { plan } from './steps';
+import { plan, planned } from './steps';
 import type { Ability } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { LegalCase } from '@/contracts/law';
@@ -164,11 +164,21 @@ const contemptOf = (file: LegalCase): Ability => ({
   }
 });
 
+/** What the judge has said at the end counts: nobody pleads again after it. */
+function settledInTheRoom({ id }: LegalCase, visit: Visit): string | undefined {
+  const file = caseOf(id);
+  if (!file || file.judgment || file.stage === 'closed') return 'The case has been decided.';
+  if (file.hearing?.visitId !== visit.id) return 'The hearing was adjourned to another day.';
+  if (planned(id, 'decide')) return 'The judge has reserved the decision and will give it in writing.';
+  return undefined;
+}
+
 /** What can really come out of a hearing. The judge does these, or the other side offers the last one. */
 export function hearingOutcomes(visit: Visit): Ability[] {
   const file = caseOfVisit(visit);
   if (!file || file.stage === 'closed' || file.judgment) return [];
-  const undecided = (): true | string => (caseOf(file.id)?.judgment ? 'the case is already decided' : true);
+  const undecided = (): true | string =>
+    settledInTheRoom(file, visit) ? 'this hearing is already over' : true;
   const max = file.demandCents / 100;
   const contempt = contemptOf(file);
   const things = touchables(file);
@@ -256,8 +266,14 @@ function ended(visit: Visit, summary: string): void {
       by: 'court',
       kind: 'minutes',
       title: `${nameOfHearing(file)} held`,
-      text: summary
+      text: summary,
+      heard: heard
+        .get(visit.id)
+        ?.slice(-18)
+        .map((line) => line.slice(0, LONGEST_LINE))
+        .join('\n')
     });
+    heard.delete(visit.id);
     const now = caseOf(file.id);
     // Judgment, new date or settlement may already have come out of it.
     if (current && now && !now.judgment)
@@ -281,16 +297,22 @@ function ended(visit: Visit, summary: string): void {
   absent(file.id, at);
 }
 
+/** The judge decides days later, and what was said counts more then than the clerk's one sentence about it. */
+const heard = new Map<Id, string[]>();
+const LONGEST_LINE = 260;
+
 /** Civil courts have their order too, only shorter. */
 function direction(visit: Visit, so: SceneSoFar): Direction | undefined {
   const file = caseOfVisit(visit);
   if (!file) return undefined;
+  if (so.words?.length) heard.set(visit.id, so.words);
   if (isCriminal(file)) return trialDirection(file, visit, so);
   const mine = defence(file.id);
+  const settled = settledInTheRoom(file, visit);
   return {
-    text: file.judgment
-      ? 'The case has been decided. The judge closes the hearing; the scene ends (over).'
-      : `The hearing, exchange ${so.turns + 1} of about eight: ${so.turns < 2 ? 'who is here, and the claim in two sentences' : so.turns < 5 ? 'questions to each side with the papers in hand' : so.turns < 7 ? 'closing words of both sides' : 'the judge rules or says when the decision comes'}. The judge gives and takes the word, rules on objections with one word, repeats a question that was dodged. A line that breaks off with a dash was cut off by the player, and the judge does not like it.${mine ? ` The player's lawyer: ${mine.how} They speak for the player without being asked, object and argue. What only the client may hear: "do" is "whispers to you", "say" the whispered words.` : ''}`
+    text: settled
+      ? `${settled} The judge has risen, the clerk collects the files and the next matter is waiting; nobody argues the case any more. A last word in the aisle at most, then the scene ends (over).`
+      : `The hearing, exchange ${so.turns + 1} of about eight: ${so.turns < 2 ? 'who is here, and the claim in two sentences' : so.turns < 5 ? 'questions to each side with the papers in hand' : so.turns < 7 ? 'closing words of both sides' : 'the judge rules or says when the decision comes'}. When the judge announces an outcome (rules, reserves judgment, adjourns), the matching ability is used in that same answer: words alone enter nothing in the record, and the case would hang. The judge gives and takes the word, rules on objections with one word, repeats a question that was dodged. A line that breaks off with a dash was cut off by the player, and the judge does not like it.${mine ? ` The player's lawyer: ${mine.how} They speak for the player without being asked, object and argue. What only the client may hear: "do" is "whispers to you", "say" the whispered words.` : ''}`
   };
 }
 

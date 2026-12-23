@@ -156,10 +156,10 @@ export function usePeriodUsage(): { from: Ms; to: Ms; used: Amounts } {
   return { from, to, used: teamUsage(from, now) };
 }
 
-/** Bills on-demand usage of a period that has ended. */
-function settle(subscription: Subscription, from: Ms, to: Ms): void {
+/** Bills on-demand usage of a period that has ended. Returns what was paid. */
+function settle(subscription: Subscription, from: Ms, to: Ms): Cents {
   const over: Cents = overageCents(teamUsage(from, to));
-  if (over <= 0) return;
+  if (over <= 0) return 0;
   const paid = charge({
     source: subscription.source,
     amountCents: over,
@@ -181,6 +181,25 @@ Update your payment method: https://vercel.com/dashboard/settings/billing`,
       important: true,
       at: to
     });
+  return paid.ok ? over : 0;
+}
+
+function sendReceipt(over: Cents, at: Ms): void {
+  const total = usd(PRO_PRICE + over);
+  deliverEmail({
+    from: { name: 'Vercel Inc.', email: 'invoice+statements@vercel.com' },
+    brand: 'vercel',
+    subject: `Your receipt from Vercel Inc. for ${total}`,
+    text: `${greeting()}
+
+We received your payment of ${total}.
+
+Vercel Pro: ${usd(PRO_PRICE)}${over ? `\nOn-demand usage beyond the included credit: ${usd(over)}` : ''}
+
+Your invoices: https://vercel.com/dashboard/settings/billing`,
+    category: 'updates',
+    at
+  });
 }
 
 export const startPlan = (): (() => void) =>
@@ -188,7 +207,7 @@ export const startPlan = (): (() => void) =>
     if (subscription.id !== vercel.get().subscriptionId) return;
     if (event === 'renewed') {
       const until = clock.now();
-      settle(subscription, vercel.get().proSince ?? subscription.startedAt, until);
+      sendReceipt(settle(subscription, vercel.get().proSince ?? subscription.startedAt, until), until);
       vercel.set((s) => void (s.proSince = until));
     } else if (event === 'canceled') vercel.set((s) => void (s.proSince = null));
   });
@@ -196,6 +215,8 @@ export const startPlan = (): (() => void) =>
 /** Tells the owner once per billing period how far the usage has come. */
 export function warnOfUsage(now: Ms): void {
   const { from } = billingPeriod(now);
+  // Nobody is warned of a second amount once the first one has paused everything.
+  if (reachedLimit(now)) return;
   const warning = warningFor(currentPlan(), teamUsage(from, now));
   const key = `${from}:${warning?.id}`;
   if (!warning || vercel.get().warned.includes(key)) return;

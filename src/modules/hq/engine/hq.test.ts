@@ -11,7 +11,7 @@ import { perform } from '@/world/deeds';
 import { player } from '@/world/player';
 import { affect, book, cashOf, levelsNow, setPlatform } from './books';
 import { acceptBid, merge, putUpForSale, windDown, spinOff } from './exit';
-import { isTooClose } from './opening';
+import { isTooClose, settleFacts } from './opening';
 import { dividendPreview, payIn, payOut } from './money';
 import { allHands, approve, giveOrder } from './talk';
 import { changePolicy, decide, fillQueue, getAccount, lookInside } from './trust';
@@ -202,6 +202,43 @@ describe('getting the keys', () => {
     const names = activePeople(firm).map(({ id }) => getActor(id)?.name);
     expect(names).toEqual(['Lin Qiao', 'Bao Tian', 'Mei Sun']);
     expect(levelsNow(firm)?.headcount).toBe(200);
+  });
+
+  it('does not start broke when nobody could name a number', () => {
+    const settled = settleFacts(
+      getFirm(DEEP)!,
+      { ...facts, numbers: [], servingPercent: 0 } as unknown as Parameters<typeof settleFacts>[1],
+      [],
+      clock.now()
+    );
+    // Twenty, thirty and fifty people in three departments.
+    expect(settled.business!.headcount).toBe(100);
+    expect(settled.business!.cashCents).toBeGreaterThan(settled.business!.payrollCents * 11);
+    expect(settled.figures!.find(({ label }) => label === 'Cash')?.kind ?? 'estimate').toBe('estimate');
+  });
+
+  it('puts the books right of a company that was opened without money', async () => {
+    edit(DEEP, (f) => {
+      f.business = { ...f.business!, at: clock.now(), headcount: 10, cashCents: 0, revenueCents: 0 };
+      f.figures = f.figures.map((one) => (one.label === 'Cash' ? { ...one, value: '$0.00' } : one));
+      f.brokeSince = clock.now();
+    });
+    affect(DEEP, { on: 'mood', by: -0.2, rampDays: 5, why: 'Pay did not arrive' });
+    stops.forEach((stop) => stop());
+    stops = startHq();
+    await flush(6000);
+    const firm = getFirm(DEEP)!;
+    expect(firm.business!.headcount).toBe(200);
+    expect(cashOf(firm)! / 100).toBeGreaterThan(40_000_000);
+    expect(firm.brokeSince).toBeUndefined();
+    expect(firm.effects.map(({ why }) => why)).not.toContain('Pay did not arrive');
+    expect(firm.departments.reduce((sum, { count }) => sum + count, 0)).toBeGreaterThan(150);
+    // Once is enough.
+    const asked = brain.calls.length;
+    stops.forEach((stop) => stop());
+    stops = startHq();
+    await flush(6000);
+    expect(brain.calls.slice(asked).filter(({ task }) => task === 'hq.facts')).toEqual([]);
   });
 
   it('waits for Claude and opens later', async () => {

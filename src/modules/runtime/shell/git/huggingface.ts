@@ -5,8 +5,9 @@ import { failureCode, request } from '../host/network';
 import { Fatal } from '../host/proc';
 import { bodyBytes } from '../programs/net';
 import { bytesOf } from './objects';
-import { parseUrl, units } from './remote';
-import type { HubCommit, HubRepo, HubService, RepoType } from '@/contracts/hub';
+import { units } from './github';
+import { parseUrl } from './remote';
+import type { HubCommit, HubDone, HubRepo, HubService, RepoType } from '@/contracts/hub';
 import type { Proc } from '../host/proc';
 import type { Address } from './remote';
 import type { TreeEntry } from './objects';
@@ -148,20 +149,26 @@ async function past(
   return out;
 }
 
-/** The newest commit there, for whoever may see it. Null: an empty repository. */
-export async function hubHead(p: Proc, address: Address): Promise<string | null> {
+/** The branches there with their newest commit, main first, for whoever may see it. */
+export async function hubBranches(p: Proc, address: Address): Promise<{ name: string; sha: string }[]> {
   const visitor = await visit(p, address, false);
   const found = await look(p, address, visitor);
-  const known = visitor.hub.commits?.(found.id, found.type)[0]?.sha;
-  if (known) return known;
+  const known = visitor.hub.refs?.(found.id, found.type);
+  if (known)
+    return [
+      ...known.branches.map(({ name, sha }) => ({ name: `refs/heads/${name}`, sha })),
+      ...known.tags.map(({ name, sha }) => ({ name: `refs/tags/${name}`, sha })),
+      ...known.pulls
+    ];
   const answer = await p
     .race(request(p.host, { url: `https://huggingface.co/api/${found.type}s/${found.id}` }))
     .catch(() => null);
   p.job.check();
-  return /"sha":\s*"([0-9a-f]{40})"/.exec(answer?.body ?? '')?.[1] ?? null;
+  const sha = /"sha":\s*"([0-9a-f]{40})"/.exec(answer?.body ?? '')?.[1];
+  return sha ? [{ name: 'refs/heads/main', sha }] : [];
 }
 
-/** The files as they are now and how they came about, as the only branch there is. */
+/** The files as they are now and how they came about, branch by branch. */
 export async function fetchHub(
   p: Proc,
   repo: Repo,
@@ -171,12 +178,38 @@ export async function fetchHub(
 ): Promise<{ name: string; sha: string }[]> {
   const visitor = await visit(p, address, false);
   const found = await look(p, address, visitor);
-  if (!found.files.length) return [];
+  const refs = visitor.hub.refs?.(found.id, found.type);
+  const out: { name: string; sha: string }[] = [];
+  for (const { name } of refs?.branches ?? [{ name: 'main' }]) {
+    const then = name === 'main' ? null : await visitor.hub.at?.(found.id, found.type, name);
+    const source = then ? { ...found, files: then.files, volume: then.volume } : found;
+    if (!source.files.length) continue;
+    const list = visitor.hub.commits?.(found.id, found.type, name) ?? [];
+    out.push({
+      name,
+      sha: await fetchLine(p, repo, source, list.slice(0, Math.min(DEEPEST, depth)), remote, name)
+    });
+  }
+  for (const { name, sha } of refs?.tags ?? [])
+    if ((await repo.objects.has(sha)) && !(await repo.ref(`refs/tags/${name}`)))
+      await repo.setRef(`refs/tags/${name}`, sha);
+  return out;
+}
+
+async function fetchLine(
+  p: Proc,
+  repo: Repo,
+  found: HubRepo,
+  list: HubCommit[],
+  remote: string,
+  branch: string
+): Promise<string> {
+  const previous = await repo.ref(`refs/remotes/${remote}/${branch}`);
+  // Nothing has happened there since the last time.
+  if (previous && list[0]?.sha === previous) return previous;
   const { entries, bytes } = await treeOf(p, repo, found);
   const tree = await repo.objects.writeTree(entries);
-  const previous = await repo.ref(`refs/remotes/${remote}/main`);
   const before = previous ? (await repo.objects.commit(previous)).tree : null;
-  const list = (visitor.hub.commits?.(found.id, found.type) ?? []).slice(0, Math.min(DEEPEST, depth));
   const signed = (name: string, at: number) => ({
     name,
     email: `${name}@users.noreply.huggingface.co`,
@@ -191,23 +224,26 @@ export async function fetchHub(
     let have = previous ? steps.findIndex(({ commit }) => commit.sha === previous) : steps.length;
     if (have < 0) have = steps.findIndex((step) => step.tree === before);
     if (have < 0) have = 1;
-    if (previous && !have) return [{ name: 'main', sha: previous }];
+    if (previous && !have) return previous;
     let parent = previous;
     for (const { commit, tree: after } of steps.slice(0, have).reverse()) {
-      const who = signed(commit.author, commit.at);
-      await repo.objects.adoptCommit(commit.sha, {
-        tree: after,
-        parents: parent ? [parent] : [],
-        author: who,
-        committer: who,
-        message: [commit.title, commit.body].filter(Boolean).join('\n\n')
-      });
+      // What two branches have in common is there already.
+      if (!(await repo.objects.has(commit.sha))) {
+        const who = signed(commit.author, commit.at);
+        await repo.objects.adoptCommit(commit.sha, {
+          tree: after,
+          parents: parent ? [parent] : [],
+          author: who,
+          committer: who,
+          message: [commit.title, commit.body].filter(Boolean).join('\n\n')
+        });
+      }
       parent = commit.sha;
     }
     sha = steps[0].commit.sha;
     total += have * 2;
   } else {
-    if (previous && before === tree) return [{ name: 'main', sha: previous }];
+    if (previous && before === tree) return previous;
     const who = signed(found.owner, found.updatedAt);
     sha = await repo.objects.writeCommit({
       tree,
@@ -220,7 +256,7 @@ export async function fetchHub(
   p.err(
     `remote: Enumerating objects: ${total}, done.\nremote: Counting objects: 100% (${total}/${total}), done.\nremote: Compressing objects: 100% (${total}/${total}), done.\nremote: Total ${total} (delta 0), reused 0 (delta 0), pack-reused 0\n${previous ? 'Unpacking' : 'Receiving'} objects: 100% (${total}/${total}), ${units(bytes)}, done.\n`
   );
-  return [{ name: 'main', sha }];
+  return sha;
 }
 
 /** What a pull request there proposes, as a commit on top of main. Null: there is no such pull request. */
@@ -236,7 +272,9 @@ export async function fetchHubPull(
   const change = await visitor.hub.at?.(found.id, found.type, name);
   const parent = await repo.ref(`refs/remotes/${remote}/main`);
   if (!change || !parent) return null;
-  const files = new Map(await repo.tree(parent));
+  const files = change.volume
+    ? (await treeOf(p, repo, { ...found, files: change.files, volume: change.volume })).entries
+    : new Map(await repo.tree(parent));
   for (const [path, text] of Object.entries(change.texts))
     files.set(path, {
       mode: files.get(path)?.mode ?? (/\.sh$/.test(path) ? '100755' : '100644'),
@@ -276,27 +314,49 @@ export async function pushHub(
     throw stop(
       `remote: You are not authorized to push to this repo.\nfatal: unable to access '${page}/': The requested URL returned error: 403`
     );
-  if (branch !== 'main')
-    throw stop(
-      `To ${page}\n ! [remote rejected] ${local} -> ${branch} (only the main branch exists here)\n${failed}`,
-      1
+  const at = { repoId: found.id, type: found.type };
+  const done = (result: HubDone | undefined): void => {
+    if (!result?.ok)
+      throw stop(
+        `To ${page}\n ! [remote rejected] ${local} -> ${branch} (${result?.error ?? 'not possible here'})\n${failed}`,
+        1
+      );
+  };
+  if (!sha) {
+    if (branch === 'main')
+      throw stop(
+        `To ${page}\n ! [remote rejected] main (refusing to delete the current branch: refs/heads/main)\n${failed}`,
+        1
+      );
+    const tagged = hub.refs?.(found.id, found.type)?.tags.some(({ name }) => name === branch);
+    done(
+      tagged ? hub.deleteTag?.({ ...at, name: branch }) : await hub.deleteBranch?.({ ...at, name: branch })
     );
-  if (!sha)
-    throw stop(
-      `To ${page}\n ! [remote rejected] main (refusing to delete the current branch: refs/heads/main)\n${failed}`,
-      1
-    );
-  let { entries: before } = await treeOf(p, repo, found);
+    return null;
+  }
+  if ((await repo.ref(`refs/tags/${local}`)) && !(await repo.ref(`refs/heads/${local}`))) {
+    done(hub.createTag?.({ ...at, name: branch, revision: sha }));
+    return null;
+  }
+  const isNew =
+    branch !== 'main' && !hub.refs?.(found.id, found.type)?.branches.some(({ name }) => name === branch);
+  if (isNew) done(await hub.createBranch?.({ ...at, name: branch }));
+  const then = branch === 'main' ? null : await hub.at?.(found.id, found.type, branch);
+  let { entries: before } = await treeOf(
+    p,
+    repo,
+    then ? { ...found, files: then.files, volume: then.volume } : found
+  );
   const there = await repo.objects.writeTree(before);
   const mine = await repo.history([sha], 400);
-  const numbers = (hub.commits?.(found.id, found.type) ?? []).map((commit) => commit.sha);
+  const numbers = (hub.commits?.(found.id, found.type, branch) ?? []).map((commit) => commit.sha);
   // Clones from before commits had their numbers are recognised by their files.
   const base = mine.some((commit) => numbers.includes(commit.sha))
     ? mine.findIndex((commit) => commit.sha === numbers[0])
     : mine.findIndex(({ tree }) => tree === there);
-  if (base < 0 && !force && found.files.length)
+  if (base < 0 && !force && !isNew && before.size)
     throw stop(
-      `To ${page}\n ! [rejected]        ${local} -> main (fetch first)\n${failed}\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.`,
+      `To ${page}\n ! [rejected]        ${local} -> ${branch} (fetch first)\n${failed}\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.`,
       1
     );
   const fresh = base < 0 ? mine.slice(0, 1) : mine.slice(0, base).reverse();
@@ -325,7 +385,8 @@ export async function pushHub(
         body: rest.join('\n').trim() || undefined,
         add,
         remove,
-        sha: commit.sha
+        sha: commit.sha,
+        branch
       })
     );
     if (!done.ok) {
@@ -335,7 +396,7 @@ export async function pushHub(
         : lines;
       const rule = '-'.repeat(73);
       throw stop(
-        `${[rule, ...said, rule].map((line) => `remote: ${line}`).join('\n')}\nTo ${page}\n ! [remote rejected] ${local} -> main (pre-receive hook declined)\n${failed}`,
+        `${[rule, ...said, rule].map((line) => `remote: ${line}`).join('\n')}\nTo ${page}\n ! [remote rejected] ${local} -> ${branch} (pre-receive hook declined)\n${failed}`,
         1
       );
     }
@@ -344,5 +405,6 @@ export async function pushHub(
     p.err(
       `Enumerating objects: ${count}, done.\nCounting objects: 100% (${count}/${count}), done.\nDelta compression using up to ${p.host.vcpus} threads\nCompressing objects: 100% (${count}/${count}), done.\nWriting objects: 100% (${count}/${count}), ${units(bytes)} | ${units(Math.max(bytes, 1024))}/s, done.\nTotal ${count} (delta 0), reused 0 (delta 0), pack-reused 0\n`
     );
+  if (isNew) return null;
   return from ?? (fresh.length ? null : sha);
 }

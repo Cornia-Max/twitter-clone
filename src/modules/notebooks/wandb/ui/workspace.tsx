@@ -7,8 +7,8 @@ import { finder, metricsOf, sectionsOf } from '../engine/series';
 import { setView, useMe, useView } from '../engine/state';
 import { useNow } from '@/kernel/clock';
 import { ChartSettings, FilterControl, GroupControl, SortControl } from './controls';
-import { NoTracking } from './home';
 import { Button, Count, Empty, FOCUS, Input, MENU, MENU_ITEM } from './kit';
+import { MediaPanel, mediaKeys } from './media';
 import { ChartPanel } from './panel';
 import { groupsOf, linesOf, useListed } from './use-workspace';
 import type { Run } from '../engine/runs';
@@ -156,6 +156,7 @@ interface PanelInfo {
   title: string;
   lines: Line[];
   system?: boolean;
+  media?: boolean;
 }
 
 function Section({
@@ -206,12 +207,14 @@ export function Charts({
   const [query, setQuery] = useState('');
   const now = useNow(4000);
   const sections = useMemo(() => {
-    const logged = sectionsOf(metricsOf(runs)).map(({ name, metrics }) => ({
+    const media = mediaKeys(runs);
+    const logged = sectionsOf([...new Set([...metricsOf(runs), ...media])]).map(({ name, metrics }) => ({
       name,
       panels: metrics.map((metric): PanelInfo => ({
         id: metric,
         title: metric,
-        lines: linesOf(runs, metric, view)
+        lines: linesOf(runs, metric, view),
+        media: media.includes(metric)
       }))
     }));
     const system = SYSTEM.map(({ metric, title }): PanelInfo => ({
@@ -281,21 +284,25 @@ export function Charts({
           closed={view.closedSections.includes(name)}
           onToggle={() => set({ closedSections: toggled(view.closedSections, name) })}
         >
-          {panels.map(({ id, title, lines, system }) => (
-            <ChartPanel
-              key={id}
-              title={title}
-              lines={lines}
-              axis={system ? 'relative' : view.xAxis}
-              smoothing={system ? 'none' : view.smoothing}
-              amount={view.amount}
-              showRaw={view.showRaw}
-              logY={view.logY.includes(id)}
-              yDomain={system && title.includes('(%)') ? [0, 100] : undefined}
-              onLog={system ? undefined : () => set({ logY: toggled(view.logY, id) })}
-              onRemove={() => set({ removed: [...view.removed, id] })}
-            />
-          ))}
+          {panels.map(({ id, title, lines, system, media }) =>
+            media ? (
+              <MediaPanel key={id} title={title} runs={runs} />
+            ) : (
+              <ChartPanel
+                key={id}
+                title={title}
+                lines={lines}
+                axis={system ? 'relative' : view.xAxis}
+                smoothing={system ? 'none' : view.smoothing}
+                amount={view.amount}
+                showRaw={view.showRaw}
+                logY={view.logY.includes(id)}
+                yDomain={system && title.includes('(%)') ? [0, 100] : undefined}
+                onLog={system ? undefined : () => set({ logY: toggled(view.logY, id) })}
+                onRemove={() => set({ removed: [...view.removed, id] })}
+              />
+            )
+          )}
         </Section>
       ))}
       {!shown.length && (
@@ -352,7 +359,6 @@ export function Workspace({
       </div>
       {!runs.length ? (
         <div className='min-h-0 flex-1 overflow-y-auto p-5'>
-          <NoTracking />
           <Empty title='No runs in this project yet'>
             Runs that name <b className='text-(--w-strong)'>{project}</b> show up here while they are going.
           </Empty>

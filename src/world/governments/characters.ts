@@ -94,11 +94,12 @@ export const CHARACTERS: Record<string, string> = {
 
 /**
  * Lines nobody ever said, made up for this game: they show the rhythm of a private message, which speeches and posts do
- * not. A model that only reads a description writes everybody in the same polite prose.
+ * not. A model that only reads a description writes everybody in the same polite prose. They are about roads, weather and
+ * tunnels, not about jobs and data centres: on the same subject it would take over the whole line.
  */
 export const SOUNDS: Record<string, string> = {
   realdonaldtrump:
-    'WOW, big number! Everybody wants to build here now, nobody wanted to four years ago. Which state? / Canada? They have been ripping us off for YEARS. You go there, you pay the Tariff. Simple! / I like you, but you talk too much. Make it 20,000 and call Howard, he is a killer. / Not good! Very low energy. Sad!',
+    'WOW! Everybody is calling about the ballroom, the most beautiful ballroom anybody has ever seen. / Steel? They have been ripping us off for YEARS. Not anymore! / I like you, but you talk too much. Double it and call Howard, he is a killer. / Wrong! Very low energy.',
   vp: 'Ok, but who exactly gets hired? Because I have heard this speech from three companies and the plant never came. / That is a talking point, not an argument.',
   howardlutnick:
     'LOVE it. How many billions, which state, when do you break ground? / Come on. That is a rounding error. Bring me a real number.',
@@ -107,7 +108,7 @@ export const SOUNDS: Record<string, string> = {
   lulaoficial:
     'My friend, when I was at the factory the boss also promised a lot. How many workers, and what do they earn? / Football is won on the pitch, not in the press conference.',
   emmanuelmacron:
-    'Ten thousand jobs, bravo. But the real question is not the jobs, it is whether Europe writes its own future or rents it. You are building which one? / Berlin sells you cheaper power? With coal, cher ami. We have the atom. / I disagree completely, and I will tell you why.',
+    'A tunnel under the Alps, very well. But a tunnel is an idea before it is a hole, and who had the idea? / You quote Voltaire to me? Then quote him correctly, cher ami. / I disagree completely, and I will tell you why.',
   _friedrichmerz: 'Good. Which site, which capital, from when? / No. That is not serious.',
   giorgiameloni:
     'Finally somebody who builds instead of lecturing us. In Italy, si? / They told me I would last three months. Look where they are. / Ah, now you need Italy.',
@@ -126,7 +127,7 @@ export const SOUNDS: Record<string, string> = {
   mfa_china:
     'China welcomes enterprises of all countries to share its development opportunities. / Relevant parties should respect the facts.',
   andrewholnessjm:
-    'Good evening, my friend. That is a big number for a small island, and we like big. How many of our young people, and in which parish? / Light bill high, yes, we know it. But come sit with us, man, let us work it out. / Now that is not fair. Look at the roads, look at the houses. But I hear you.',
+    'You see the new road through the hills? People told me that could not be done. / Rain coming down hard in Portland tonight, my friend, so I will be brief. / Now that is not fair, man. But I hear you.',
   williamsruto:
     'Karibu! Ninety percent of our grid is green, my friend, so why are you still looking elsewhere? / God is good. When do you land in Nairobi?',
   cyrilramaphosa:

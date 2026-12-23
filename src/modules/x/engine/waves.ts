@@ -15,7 +15,12 @@ import {
   commentFields,
   COMMENTING,
   furnish,
+  facing,
+  madeText,
   Newcomers,
+  onePointEach,
+  Points,
+  pointsMade,
   sceneOf,
   sceneText,
   select,
@@ -24,8 +29,8 @@ import {
 } from './crowd';
 import { finalMetrics, READABLE } from './metrics';
 import { seePictures } from './pictures';
-import { ancestorsOf, describeAge, postLine, storedPost } from './posts';
-import { isMine, life, postIndex, posts, setBusy, setTrouble } from './state';
+import { ancestorsOf, besides, describeAge, postLine, storedPost } from './posts';
+import { isMine, life, postIndex, posts, session, setBusy, setTrouble } from './state';
 import type { Lane } from '@/brain';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { StoredPost } from './types';
@@ -95,14 +100,19 @@ export interface CrowdOrder {
   because?: string;
   /** They stood there already and are only read now. */
   quiet?: boolean;
+  /** Only people who show it to their own followers. */
+  quotes?: boolean;
 }
+
+export const ALL_QUOTES =
+  'Every one of these is a quote post: they show the post to their own followers and put a few words above it, so they talk about it and its author to people who have not seen it: "to" is 0.';
 
 /** More comments under one of the player's posts. Returns how many there are now that were not there before. */
 export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number> {
   const post = storedPost(postId);
   const author = accountById(post?.authorId);
   if (!post || !author || post.status !== 'live') return 0;
-  const { at, lane = 'react', quiet } = order;
+  const { at, lane = 'react', quiet, quotes: onlyQuotes } = order;
   const index = postIndex();
   const { byId } = posts.get();
   const under = (index.threads.get(post.rootId) ?? [])
@@ -112,10 +122,12 @@ export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number>
   const said = [...under].sort((a, b) => a.createdAt - b.createdAt);
   // Those with numbers can be answered; the rest is only there so that nobody says it again.
   const existing = said.slice(-14);
-  const older = [...said.slice(0, -14), ...quotes].slice(-30);
+  const elsewhere = post.replyToId ? besides(post) : [];
+  const older = [...elsewhere.slice(-20), ...said.slice(0, -14), ...quotes].slice(-40);
+  const made = pointsMade([...elsewhere, ...said, ...quotes]);
   const audience = await audienceOfPost(post, author, {
     count: Math.min(26, order.count + 8),
-    without: said.map((p) => p.authorId).filter((id) => !isMine(id))
+    without: (onlyQuotes ? quotes : said).map((p) => p.authorId).filter((id) => !isMine(id))
   });
   const { people, mayReply } = audience;
   if (!people.size) return 0;
@@ -132,6 +144,7 @@ export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number>
   });
   const age = at - post.createdAt;
   const Comments = z.object({
+    points: Points,
     newcomers: Newcomers,
     comments: z
       .array(
@@ -161,13 +174,14 @@ ${quoted ? `It quotes: ${postLine(quoted, { limit: 400 })}` : ''}
 ${older.map((p) => `(no number) ${postLine(p, { limit: 110 })}`).join('\n')}
 ${existing.map((p, i) => `${i + 1}. ${postLine(p, { limit: 200 })}`).join('\n')}
 </already_said>
+${madeText(made)}
 <people>
 ${audience.lines}
 </people>
 <situation>
 The post is ${describeAge(age)} old.${order.because ? ` ${order.because}` : age > 3 * DAY ? ' Who comes now found it by searching, through a profile or a link, and knows how it went on.' : age > 4 * HOUR ? ' Who comes now slept, worked, or got it from somebody who shared it.' : ''}
 Who can reply: ${post.whoCanReply}. ${wishes(order.count, strangers, scene)}
-Your first comment has number ${existing.length + 1}.
+Your first comment has number ${existing.length + 1}.${onlyQuotes ? ` ${ALL_QUOTES}` : ''}${onlyQuotes ? '' : ` ${facing(post)}`}
 </situation>${facts ? `\n${facts}` : ''}`,
     schema: Comments
   });
@@ -175,8 +189,9 @@ Your first comment has number ${existing.length + 1}.
   if (!current || current.status !== 'live') return 0;
   const fresh = settle(newcomers.slice(0, strangers));
   for (const [ref, { actor }] of fresh) people.set(ref, actor);
-  const allowed = comments.slice(0, order.count + 3).map((one) => {
+  const allowed = onePointEach(comments.slice(0, order.count + 3), made).map((one) => {
     const actor = people.get(one.by);
+    if (onlyQuotes) return { ...one, kind: 'quote' as const, to: 0 };
     return actor && (one.kind === 'quote' || mayReply(actor)) ? one : { ...one, text: '', what: '' };
   });
   const chosen = select(allowed, existing, older);
@@ -205,19 +220,27 @@ Your first comment has number ${existing.length + 1}.
 const MOST_MORE = 8;
 export const mayShowMore = (opened: number): boolean => opened < MOST_MORE;
 
-/** "Show more replies" at the end of a thread: `write` brings some that stood further down. */
-export async function scrollOn(postId: Id, write: (lane: Lane) => Promise<number>): Promise<void> {
-  const key = `more:${postId}`;
+export const quotesKey = (postId: Id): string => `quotes:${postId}`;
+
+/** "Show more replies" at the end of a thread: `write` brings some that stood further down. The same for its quotes. */
+export async function scrollOn(
+  postId: Id,
+  write: (lane: Lane) => Promise<number>,
+  what: 'more' | 'quotes' = 'more'
+): Promise<void> {
+  const key = what === 'more' ? `more:${postId}` : quotesKey(postId);
+  const place = what === 'more' ? postId : key;
+  if (session.get().busy[key]) return;
   setBusy(key, true);
   setTrouble(key);
   try {
     if (!brainAvailable('live'))
       throw new BrainError(secrets.get().anthropicKey ? 'budget' : 'no_key', 'unavailable');
     const found = await write('live');
-    life.set((s) => void (s.more[postId] = found ? (s.more[postId] ?? 0) + 1 : MOST_MORE));
+    life.set((s) => void (s.more[place] = found ? (s.more[place] ?? 0) + 1 : MOST_MORE));
   } catch (error) {
     if (error instanceof BrainError && error.problem === 'refused')
-      life.set((s) => void (s.more[postId] = MOST_MORE));
+      life.set((s) => void (s.more[place] = MOST_MORE));
     setTrouble(key, troubleText(error));
   } finally {
     setBusy(key, false);

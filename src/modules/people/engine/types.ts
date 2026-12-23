@@ -401,6 +401,8 @@ export interface PayrollRun {
   paidAt?: Ms;
   /** People still waiting for this pay. */
   owedSince?: Ms;
+  /** When the money reaches the accounts, once it was submitted. */
+  arrivesAt?: Ms;
   number: string;
 }
 export interface Contractor {

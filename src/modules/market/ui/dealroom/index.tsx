@@ -71,6 +71,7 @@ export default function DealRooms({ path, navigate }: SurfaceProps): React.JSX.E
             <Approach
               key={query}
               company={new URLSearchParams(query).get('company') ?? ''}
+              buyer={new URLSearchParams(query).get('for')}
               navigate={navigate}
             />
           ) : area === 'holdings' ? (
@@ -155,6 +156,7 @@ function List({
                     {p.name}
                   </b>
                   <span className='mt-1 block text-[14px] leading-5 text-(--d-muted)'>
+                    {p.buyer ? `For ${p.buyer.name}, ` : ''}
                     {percent(p.share)}
                     {price ? ` for ${usd(price, { compact: price >= 1e8 })}` : ''} · {timeAgo(p.movedAt)}
                   </span>
@@ -172,7 +174,7 @@ function List({
 
 function Holdings({ navigate }: Pick<SurfaceProps, 'navigate'>): React.JSX.Element {
   const all = useHoldings()
-    .filter(({ share }) => share > 0)
+    .filter(({ share, parent }) => share > 0 || parent)
     .toSorted((a, b) => b.costCents - a.costCents);
   const [open, setOpen] = useState('');
   return (
@@ -190,8 +192,9 @@ function Holdings({ navigate }: Pick<SurfaceProps, 'navigate'>): React.JSX.Eleme
             >
               <b className='text-[18px] text-(--d-ink)'>{h.name}</b>
               <span className='text-[15px]'>
-                {percent(h.share)}
-                {h.control ? ', you control it' : ''}
+                {h.parent
+                  ? `${h.parent.name} owns ${percent(h.parent.share)}`
+                  : `${percent(h.share)}${h.control ? ', you control it' : ''}`}
               </span>
             </button>
             {open === h.companyId && (
@@ -213,7 +216,7 @@ function Holdings({ navigate }: Pick<SurfaceProps, 'navigate'>): React.JSX.Eleme
                   </p>
                   {h.domain && <p className='text-(--d-muted)'>{h.domain}</p>}
                 </div>
-                {h.share < 0.999 && !h.companyId.startsWith('founder:') && (
+                {!h.parent && h.share < 0.999 && !h.companyId.startsWith('founder:') && (
                   <Btn
                     tone='line'
                     onClick={() => navigate(`/new?company=${encodeURIComponent(h.companyId)}`)}

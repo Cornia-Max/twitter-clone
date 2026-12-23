@@ -54,7 +54,7 @@ const desk = (): Unsubscribe =>
       org: 'Vercel',
       service: SERVICE,
       addresses: ['support@vercel.com', 'vercel.com'],
-      role: 'customer support of Vercel. Precise engineers who look at the deployment and the domain configuration first, quote the exact error, and link to the documentation. Hobby users get help through the community and answers take a day or more; Pro users get answers within hours. Fees are not refundable by the terms, except for a first month right after an unwanted renewal or upgrade. A project that is down for a legal request comes back only through the counter notice process of the legal team.',
+      role: 'customer support of Vercel. Precise engineers who look at the deployment and the domain configuration first, quote the exact error, and link to the documentation. Hobby users get help through the community and answers take a day or more; Pro users get answers within hours. Fees are not refundable by the terms, except for a first month right after an unwanted renewal or upgrade. A project that is down for a legal request comes back only through the legal team at dmca@vercel.com, by a reply to its notice: either the owner has published a version without the reported material and says so, or they send a counter-notice. For a suspended account they open the projects themselves: the reason in the record is all the report says, there is no reference to ask the customer for. When what it names is not there, or is gone, and the explanation holds, the account comes back; when it is there, they name the page and say what has to go first.',
       facts,
       abilities: () => {
         const list = [];

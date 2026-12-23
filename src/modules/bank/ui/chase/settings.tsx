@@ -3,7 +3,7 @@ import { BellRing, FileText, LogOut, MapPin, Pencil, UserRound } from 'lucide-re
 import { Avatar } from '@/ui/avatar';
 import { SharedWallets } from '@/ui/pay';
 import { SimMark } from '@/ui/sim-mark';
-import { currentAccount } from '@/world/accounts';
+import { playerEmail } from '@/world/comms';
 import { playerName, usePlayer } from '@/world/player';
 import { nameOf } from '../../engine/accounts';
 import { bank } from '../../engine/state';
@@ -17,7 +17,7 @@ export function Profile(): React.JSX.Element {
   const { navigate } = useNav();
   const me = usePlayer();
   const accounts = useChase();
-  const google = currentAccount('google');
+  const google = playerEmail();
   const rename = async (id: string, name: string): Promise<void> => {
     const next = await askText('Name this account', name, 'Only you see this name');
     if (next !== undefined)

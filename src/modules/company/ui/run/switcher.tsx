@@ -1,6 +1,7 @@
 import cn from 'clsx';
 import { Building2, Check, Plus } from 'lucide-react';
 import { CompanyLogo } from '@/ui/run-company/logo';
+import { insideOf, sheetFor } from '@/world/companies';
 import { companies } from '@/world/company';
 import { getActor } from '@/world/actors';
 import { useSeats } from '@/world/seats';
@@ -16,7 +17,7 @@ import type { Id } from '@/contracts/common';
 export const STATUS: Record<CompanyStatus, string> = {
   filing: 'Being filed',
   active: 'Active',
-  delinquent: 'Behind with its taxes',
+  delinquent: 'Behind with its filings',
   chapter11: 'In Chapter 11',
   chapter7: 'In Chapter 7',
   dissolved: 'Closed'
@@ -54,7 +55,7 @@ export function Switcher({
           detail={
             other.id === currentId && other.status !== 'dissolved'
               ? 'Other apps act for this one'
-              : STATUS[other.status]
+              : `${STATUS[other.status]}, ${sheetFor(other) ? insideOf(sheetFor(other)!) : 'Delaware'}`
           }
           end={other.id === at ? shown : undefined}
           onClick={() => {

@@ -20,6 +20,10 @@ export interface Limits {
   /** Up to there it says yes to money that comes in. */
   perDealCents: Cents;
   areas: Record<Area, Leave>;
+  /** "Accept by itself": nothing is asked any more, not even what is always the player's. */
+  accept?: boolean;
+  /** No limit for money but what the accounts hold. */
+  free?: boolean;
   /** The most of the day's budget for Claude it may use, 0..1. */
   share: number;
 }
@@ -39,11 +43,16 @@ export interface Pilot extends Limits {
   mine: { id: Id; label: string }[];
   /** What was dealt with, by matter: the state it was in then. */
   handled: Record<Id, string>;
+  /** Questions the player gave back to it, by matter: the state they were in. */
+  given?: Record<Id, string>;
   /** What the player wants done with a matter that is looked at once more. */
   wishes: Record<Id, string>;
   /** Why it is quiet although it is on. */
   quiet?: string;
   lookedAt?: Ms;
+  /** When the player last looked at what it did, and when they last left the phone. */
+  seenAt?: Ms;
+  leftAt?: Ms;
   /** The last day it started something by itself: 2027-01-04. */
   ownDay?: string;
 }
@@ -116,6 +125,8 @@ export interface Matter {
   papers?: string;
   /** What others wrote in it, to judge sums and threats by. */
   theirs?: string;
+  /** What happened, for the player, where nobody wrote it to them. */
+  story?: string;
   /** What an app noticed: spam, an address that is not theirs. */
   warning?: string;
   app: string;
@@ -168,6 +179,10 @@ export interface LogLine {
   after?: Id;
   /** It was started. When the page dies in the middle, nothing is done twice. */
   began?: boolean;
+  /** It would have been a question, and why. The player lets it decide those, too. */
+  unasked?: string;
+  /** Only says that an answer comes. */
+  holding?: boolean;
   /** The player said yes to it. The limits do not count for it any more. */
   approved?: boolean;
   cents: Cents;
@@ -195,6 +210,8 @@ export interface Ask {
   /** Why it does not decide this alone. */
   because: string;
   choices: Choice[];
+  /** What the other side was told in the meantime. */
+  held?: string;
   /** What is done when nobody answers. Never what costs or binds. */
   careful?: string;
   dueAt: Ms;

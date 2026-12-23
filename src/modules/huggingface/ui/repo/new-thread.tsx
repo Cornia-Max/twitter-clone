@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { isConfirmed } from '../../engine/account';
+import { mayPost } from '../../engine/account';
 import { awaitAnswer } from '../../engine/community';
 import { asPerson, useMe } from '../../engine/me';
 import { openThread, threadPath } from '../../engine/threads';
@@ -20,8 +20,8 @@ export function NewThread({
   after: number;
 }): React.JSX.Element {
   const me = useMe();
-  const { navigate } = useNav();
-  const [title, setTitle] = useState('');
+  const { navigate, query } = useNav();
+  const [title, setTitle] = useState(query.get('title') ?? '');
   const [error, setError] = useState<string | null>(null);
   const files = repo.record
     ? repo.record.files.filter(({ lfs }) => !lfs).map(({ path }) => path)
@@ -42,7 +42,7 @@ export function NewThread({
   return (
     <section className={cn(wrap, 'max-w-4xl! flex-1 pt-8 pb-16')}>
       <h1 className='mb-6 text-2xl font-semibold'>{pull ? 'New Pull Request' : 'New Discussion'}</h1>
-      {!isConfirmed(me) ? (
+      {!mayPost(me) ? (
         <Confirm />
       ) : pull ? (
         <>
@@ -80,6 +80,7 @@ export function NewThread({
           <Composer
             action='Start discussion'
             placeholder='Describe the issue or question'
+            start={query.get('description') ?? undefined}
             onSend={(text) => {
               if (title.trim().length < 3) {
                 setError('Give the discussion a title of at least 3 characters');

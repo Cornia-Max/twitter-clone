@@ -8,7 +8,7 @@ import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { customerFile } from '@/world/desks';
 import { inHomeTime, worldBrief } from '@/world/brief';
-import { led } from '@/world/buzz';
+import { led, paced } from '@/world/buzz';
 import { enact, isAboutPlayer, OWN_IDEA, perform, whoIsCalled } from '@/world/deeds';
 import { movedBy } from '@/world/headlines';
 import { controls, standing } from '@/world/holdings';
@@ -391,7 +391,11 @@ async function round(at: Ms, why: string, random: Rng): Promise<boolean> {
         because: because.trim().slice(0, 200),
         ...(who.because && { cause: who.because }),
         // Never two things in the same second: the world is not a queue being emptied.
-        at: at + clamp(hours, 0, 72) * HOUR + random.float(0.2, 9) * MINUTE,
+        // What answers the news of the hour keeps to the pace the player has chosen, like every other answer.
+        at:
+          at +
+          (who.because ? paced(clamp(hours, 0, 72) * HOUR) : clamp(hours, 0, 72) * HOUR) +
+          random.float(0.2, 9) * MINUTE,
         status: 'waiting'
       };
       log.deeds.push(deed);
@@ -531,7 +535,10 @@ async function carryOut(
 /** The player got it, so the player may know why. */
 const isToPlayer = (actorId: Id, powerId: string): boolean => {
   const actor = getActor(actorId);
-  return !!actor && powersOf(actor).some(({ id, toPlayer }) => id === powerId && toPlayer);
+  return (
+    !!actor &&
+    powersOf(actor).some(({ id, toPlayer }) => id === powerId && (toPlayer || /_(player|owner)$/.test(id)))
+  );
 };
 
 export const startBeats = (): Unsubscribe[] => [
@@ -540,8 +547,14 @@ export const startBeats = (): Unsubscribe[] => [
     const [at] = agency.get().missed;
     // While time is being skipped only a few get to think. The rest follows when it runs again.
     if (!at || (!clock.speed() && !brainAvailable('ambient'))) return;
+    const skipping = !clock.speed();
     agency.set((s) => void s.missed.shift());
-    await runBeat(at, 'while the world was closed');
+    const lived = await runBeat(at, 'while the world was closed');
+    // Others were quicker with the few questions a skip may ask: this one is asked as soon as time runs again.
+    if (!lived && skipping && currentPace(clock.now())) {
+      agency.set((s) => void s.missed.unshift(at));
+      if (!clock.speed()) return;
+    }
     nextMissed();
   }),
   bus.on('world.skipping', ({ from, to }) => missed(from, to)),

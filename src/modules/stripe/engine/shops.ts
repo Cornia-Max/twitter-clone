@@ -148,6 +148,16 @@ async function sell(projectId: Id, till: Till, order: Order): Promise<void> {
   sold([payment], { count: 1, totalCents, description, ref: `pay:${payment.id}`, at });
 }
 
+/** The site went off while people were in line: they came while it was up, so they paid before it did. */
+function closeTheLine(projectId: Id, { line, tills }: Shop): void {
+  const [till] = tills;
+  const at = line.at(-1)?.at;
+  const payments = line.reduce((sum, { count = 1 }) => sum + count, 0);
+  if (!till || !at) return;
+  const ref = `web:${projectId}:${till.priceId ?? ''}:${at}`;
+  collect({ amountCents: till.amountCents * payments, payments, description: till.name, ref, at });
+}
+
 const lookAt = (projectId: Id, after: Ms): void =>
   void schedule('stripe.shop', { projectId }, { in: after, key: `stripe.shop:${projectId}` });
 
@@ -164,9 +174,11 @@ export function startShops(): (() => void)[] {
     onTask('stripe.shop', async ({ projectId }, task) => {
       const project = tryService('web')?.project(projectId);
       const merchant = getMerchant();
-      if (!project?.productionId || merchant?.status !== 'active')
-        return change(projectId, (shop) => void (shop.line = []));
       const known = stripe.get().shops[projectId];
+      if (!project?.productionId || merchant?.status !== 'active') {
+        if (known?.line.length && merchant?.status === 'active') closeTheLine(projectId, known);
+        return change(projectId, (shop) => void (shop.line = []));
+      }
       if (known?.deploymentId !== project.productionId)
         if (!(await openTills(projectId, project.productionId))) {
           if (!known?.line.length) return;

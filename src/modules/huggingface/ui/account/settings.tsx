@@ -45,6 +45,7 @@ import {
 } from '../kit';
 import { dateOf } from '../format';
 import { NotFound } from '../frame';
+import { ComputeBilling } from '../endpoints/billing';
 import { Confirm } from '../repo/thread';
 import { AvatarPicker, PASSWORD_NOTE } from './auth';
 import { SignInFirst } from './new';
@@ -498,6 +499,7 @@ function NewToken({ owner, onDone }: { owner: string; onDone: (token: string) =>
 /* ---------------------------------------------------------- billing ------------------------------------------------ */
 
 function BillingTab(): React.JSX.Element {
+  const me = useMe();
   const state = hub.use();
   const pro = isPro(state);
   const { subscription, txns } = money.use((s) => ({
@@ -539,6 +541,7 @@ function BillingTab(): React.JSX.Element {
           )}
         </p>
       </Box>
+      {me && <ComputeBilling username={me.username} />}
       <Box title='Private storage'>
         <div className='h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800'>
           <div
@@ -577,6 +580,7 @@ function BillingTab(): React.JSX.Element {
 
 const PERKS: [string, string][] = [
   ['10× private storage', '1 TB for private repositories instead of 100 GB'],
+  ['20× inference credits', '$2 a month for Inference Providers instead of $0.10'],
   ['Show your support', 'Get a Pro badge on your profile'],
   ['Better chances', 'The support desk answers subscribers first']
 ];
@@ -609,8 +613,7 @@ export function Pro(): React.JSX.Element {
             </li>
           ))}
           <li className='text-sm text-gray-400'>
-            The real plan also has inference credits and ZeroGPU quota. This world has neither, so they are
-            not sold here.
+            The real plan also has ZeroGPU quota. This world has none, so it is not sold here.
           </li>
         </ul>
         <div className={cn('rounded-xl border p-5', line)}>

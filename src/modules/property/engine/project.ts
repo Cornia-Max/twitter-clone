@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { brain, brainAvailable } from '@/brain';
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
@@ -697,6 +697,28 @@ export function hazardHits(hazard: Hazard): void {
     });
     planWorks(project.id, clock.now());
   }
+}
+/** Thieves were on the site. The builder has to buy it again and somebody has to put it in again. */
+export function robbed(projectId: Id, { what, days, at }: { what: string; days: number; at: Ms }): void {
+  const project = projectById(projectId);
+  if (project?.stage !== 'building') return;
+  editProject(projectId, (p) => {
+    const open = p.tasks.filter(({ startedAt, doneAt }) => startedAt && !doneAt);
+    const task =
+      open.find(({ trade }) => trade === 'electrical') ?? open[0] ?? p.tasks.find(({ doneAt }) => !doneAt);
+    if (!task) return;
+    task.delays.push({ days, why: `${what} was stolen from the site`, at });
+    p.tasks = layOut(p.tasks, p.startedAt ?? at);
+    p.log.push({ at, text: `Stolen in the night: ${what}. ${task.title} ${days} days later` });
+  });
+  planWorks(projectId, clock.now());
+  const bid = project.bids.find(({ id }) => id === project.bidId);
+  if (bid)
+    void letter(bid.actorId, {
+      subject: `Theft on site: ${project.name}`,
+      facts: `In the night thieves took ${what} from the site "${project.name}". The crew found it in the morning. It has to be ordered again and put in again: ${days} days. The builder's insurance pays for the material, not for the lost time. Guards at night cost extra and were ${project.plan.security === 'guards' ? 'there, and saw nothing' : 'not ordered'}.`,
+      at: at + 8 * HOUR
+    });
 }
 onEnergised((holdingId, at) => {
   const holding = holdingById(holdingId);

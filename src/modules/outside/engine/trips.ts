@@ -153,6 +153,13 @@ export function setOff(option: TravelOption, to: Place, source?: PaySource): Out
   return { ok: true };
 }
 
+/** On a way that is paid already, with its times fixed by a timetable: see ./journey. */
+export function embark(option: TravelOption, to: Place, extra: Partial<Trip> = {}): void {
+  const from = start();
+  rememberPlace(to);
+  depart(option, from, to, extra);
+}
+
 /** In somebody else's vehicle, on their terms: nobody pays and nobody gets out on the way. */
 export async function ride(to: Place, by: string): Promise<void> {
   const from = start();

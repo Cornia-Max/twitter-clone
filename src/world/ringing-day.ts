@@ -237,7 +237,10 @@ const Calls = (refs: string[], most: number) =>
           sells: z.boolean()
         })
       )
-      .describe(`${most}, or fewer`)
+      // How many is drawn before anybody is asked: "nobody" is no answer to who it is. One is the only lower bound
+      // that the API itself keeps to, and here it is asked again when nothing comes.
+      .min(1)
+      .describe(`exactly ${most}, never empty`)
   });
 
 const today = (at: Ms): string =>
@@ -282,7 +285,7 @@ export async function planDay(at: Ms, most: number, lane: 'react' | 'ambient' = 
       `<ways>\nHow somebody new can have the number:\n${ways.map((way, i) => `${i + 1}. ${way}`).join('\n')}\n</ways>`,
       lately.length > 0 &&
         `<lately>\nRang in the last days:\n${lately.map(({ who, about }) => `- ${who}: ${about}`).join('\n')}\n</lately>`,
-      `Today the phone rings ${most === 1 ? 'once' : `${most} times`}; less only when nobody has a reason for it.${leads ? ` ${most === 1 ? 'It is' : `At least ${Math.ceil(most / 2)} of them ${most < 3 ? 'is' : 'are'}`} for the head of ${leads.name}, by somebody whom the switchboard put through and who wants something of ${leads.name}: a statement, a date, a deal, a favour, a supply. That is reason enough to ring, without a case on file.` : ''}`
+      `Today the phone rings ${most === 1 ? 'once' : `${most} times`}. That is settled, you say who it is: ${most === 1 ? 'one call' : `${most} calls, each by somebody else`}. Whoever has nothing open with the player has something going on in their own life or work that makes them ring.${leads ? ` ${most === 1 ? 'It is' : `At least ${Math.ceil(most / 2)} of them ${most < 3 ? 'is' : 'are'}`} for the head of ${leads.name}, by somebody whom the switchboard put through and who wants something of ${leads.name}: a statement, a date, a deal, a favour, a supply. That is reason enough to ring, without a case on file.` : ''}`
     ]
       .filter(Boolean)
       .join('\n')

@@ -31,6 +31,47 @@ def sleep(seconds, /):
     _mirror.nap(seconds)
 
 
+_real_signal = signal.signal
+
+
+def _signal(number, handler):
+    """The machine sends a program only the signals it takes; the others end it from outside."""
+    before = _real_signal(number, handler)
+    changed = (before == signal.SIG_DFL) != (handler == signal.SIG_DFL)
+    if changed and number in (signal.SIGTERM, signal.SIGHUP, signal.SIGUSR1, signal.SIGUSR2, signal.SIGQUIT):
+        try:
+            _mirror.call('signal.catch', {'signal': int(number), 'on': handler != signal.SIG_DFL})
+        except _mirror.HostError:
+            pass  # no terminal, or a moment in which nobody can wait
+    return before
+
+
+class Leave(SystemExit):
+    """The program is over at once: no exit functions, no threads that finish."""
+
+
+def _leave(status):
+    if not _mirror.process.get('pid'):
+        _real_leave(status)  # The kernel of a notebook dies, and the notebook starts another one.
+    raise Leave(status)
+
+
+def _raise_signal(number):
+    """A signal nobody handles ends the program the way it ends every other one on this machine."""
+    number = int(number)
+    ends = number not in (signal.SIGINT, signal.SIGCHLD, signal.SIGCONT, signal.SIGURG, signal.SIGWINCH)
+    if ends and _mirror.process.get('pid') and signal.getsignal(number) in (signal.SIG_DFL, None):
+        for stream in (sys.stdout, sys.stderr):
+            stream.flush()
+        _mirror.call('shell.signal', {'pid': os.getpid(), 'signal': number})
+        raise Leave(128 + number)
+    return _real_raise_signal(number)
+
+
+_real_leave = os._exit
+_real_raise_signal = signal.raise_signal
+
+
 def _input(prompt='', /):
     from _mirror._kernel import ask
     if sys.stdin is not sys.__stdin__ and sys.stdin is not None:
@@ -90,7 +131,7 @@ _ENDLESS = {'TMonitor', '_RefreshThread'}
 def _start(self):
     """
     One interpreter, one thread: a thread runs when it is started, until it is finished. Producers and consumers that
-    share a queue, streamers and pools work; two endless loops next to each other do not.
+    share a queue, streamers and pools work, and so do servers; two other endless loops next to each other do not.
     """
     if not self._initialized:
         raise RuntimeError('thread.__init__() not called')
@@ -105,8 +146,11 @@ def _start(self):
         threading._active[self._ident] = self
     current = threading.current_thread
     threading.current_thread = threading.currentThread = lambda: self
+    stays = False
     try:
         self.run()
+    except _sockets.StaysUp:
+        stays = True
     except SystemExit:
         pass
     except KeyboardInterrupt:
@@ -115,8 +159,9 @@ def _start(self):
         threading.excepthook(threading.ExceptHookArgs([*sys.exc_info(), self]))
     finally:
         threading.current_thread = threading.currentThread = current
-        threading._active.pop(self._ident, None)
-        self._mirror_done = True
+        if not stays:
+            threading._active.pop(self._ident, None)
+            self._mirror_done = True
 
 
 def _is_alive(self):
@@ -197,7 +242,7 @@ class _Selector:
 
 
 class Loop(asyncio.base_events.BaseEventLoop):
-    def __init__(self):
+    def __init__(self, selector=None):
         super().__init__()
         self._selector = _Selector()
         self._clock_resolution = 1e-3
@@ -212,7 +257,7 @@ class Loop(asyncio.base_events.BaseEventLoop):
         signal.signal(sig, lambda *_: callback(*args))
 
     def remove_signal_handler(self, sig):
-        signal.signal(sig, signal.default_int_handler)
+        signal.signal(sig, signal.default_int_handler if sig == signal.SIGINT else signal.SIG_DFL)
 
     async def create_server(self, factory, host=None, port=None, *, sock=None, **options):
         return await _sockets.serve(self, factory, host, port, sock)
@@ -282,6 +327,7 @@ _disk_of_interpreter = shutil.disk_usage
 
 def install():
     time.sleep = sleep
+    signal.signal = _signal
     shutil.disk_usage = disk_usage
     builtins.input = _input
     getpass.getpass = getpass.unix_getpass = _getpass
@@ -294,7 +340,11 @@ def install():
     os.getloadavg = lambda: tuple(_mirror.machine().get('load', (0.1, 0.1, 0.1)))
     os.get_terminal_size = _terminal_size
     os.uname = _uname
-    os.getpid = lambda: _mirror.host().get('pid', 4242)
+    os.getpid = lambda: _mirror.process.get('pid') or _mirror.host().get('pid', 4242)
+    os._exit = _leave
+    os.abort = lambda: _raise_signal(signal.SIGABRT)
+    signal.raise_signal = _raise_signal
+    os.getppid = lambda: _mirror.process.get('ppid') or 1
     os.getuid = os.geteuid = lambda: 0 if os.environ.get('USER', 'root') == 'root' else 1000
     threading.Thread.start = _start
     threading.Thread.is_alive = _is_alive
@@ -315,6 +365,8 @@ def install():
     asyncio.events._event_loop_policy = Policy()
     asyncio.events._set_running_loop(None)
     asyncio.new_event_loop = asyncio.events.new_event_loop = Loop
+    # Servers like uvicorn ask for this one by name.
+    asyncio.SelectorEventLoop = asyncio.unix_events.SelectorEventLoop = Loop
     from pyodide.webloop import _orig_run
     asyncio.run = asyncio.runners.run = _orig_run
     _process.install()

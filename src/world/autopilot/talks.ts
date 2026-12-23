@@ -2,15 +2,15 @@ import { clock, DAY } from '@/kernel/clock';
 import { mail, sms } from '@/world/comms';
 import { cabinet, conversation, knowledge } from '@/world/helper/facts';
 import { checked } from '@/world/helper/answers';
-import { placeOf, readTalk, whenArrived } from '@/world/helper/state';
+import { placeOf, placesOpen, readTalk, whenArrived } from '@/world/helper/state';
 import { standingOf } from '@/world/helper/auto';
 import { APP_ID } from '@/world/helper/steps';
 import { addSource, isTaken } from './registry';
 import { arrived } from './look';
-import { autopilot, running } from './state';
+import { askFor, autopilot, running } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { HelperApp, Talk } from '@/world/helper/types';
-import type { Act, Area, Matter, Pilot } from './types';
+import type { Act, Area, Ask, Matter, Pilot } from './types';
 
 /* Conversations: whoever wrote and got no answer yet. Reading and sending is what the player's assistant uses too. */
 
@@ -40,6 +40,8 @@ function waiting(): { app: HelperApp; ref: string }[] {
 
 /** With several companies a mail belongs to the one it names, otherwise to the one that was there first. */
 function belongs(pilot: Pilot, talk: Talk): boolean {
+  // The mailbox of a company belongs to that company, also when no deputy decides there.
+  if (talk.companyId) return talk.companyId === pilot.companyId;
   const all = running();
   if (all.length < 2) return true;
   const text = [talk.subject, ...talk.lines.slice(-4).map(({ text }) => text)].join('\n').toLowerCase();
@@ -53,10 +55,19 @@ const theirsIn = ({ lines }: Talk): string =>
     .map(({ text }) => text)
     .join('\n');
 
+const same = (text: string): string => text.replace(/\W+/g, ' ').trim().toLowerCase().slice(0, 80);
+/** The question to the player about it, as long as the last word there is only that an answer comes. */
+function heldIn({ app, ref, lines }: Talk): Ask | undefined {
+  const last = lines.at(-1);
+  const ask = last?.mine ? askFor(`talk:${app}:${ref}`) : undefined;
+  return ask?.held && same(last!.text).includes(same(ask.held)) ? ask : undefined;
+}
+
 /** One conversation as something to decide. Undefined when nobody waits for an answer. */
 export function talkMatter(talk: Talk, area: Area = 'mail'): Matter | undefined {
   const last = talk.lines.at(-1);
-  if (!last || last.mine || talk.closed) return undefined;
+  const held = heldIn(talk);
+  if (!last || (last.mine && !held) || talk.closed) return undefined;
   const { app, ref } = talk;
   const known = knowledge(talk)
     .replace(/<me>[\s\S]*?<\/me>\n?/, '')
@@ -107,10 +118,10 @@ export function talkMatter(talk: Talk, area: Area = 'mail'): Matter | undefined 
     actorId: talk.actorId,
     address: talk.address,
     at: last.at,
-    stamp: talk.stamp,
+    stamp: held?.stamp ?? talk.stamp,
     facts: [known, conversation(talk)].filter(Boolean).join('\n'),
     papers: papers || undefined,
-    theirs: theirsIn(talk),
+    theirs: theirsIn(held ? { ...talk, lines: talk.lines.slice(0, -1) } : talk),
     warning: talk.warning,
     app: APP_ID[app],
     path: placeOf(app)?.path(ref) ?? '/',
@@ -119,10 +130,13 @@ export function talkMatter(talk: Talk, area: Area = 'mail'): Matter | undefined 
 }
 
 async function list(pilot: Pilot): Promise<Matter[]> {
-  const { talks } = autopilot.get();
+  const { talks, asks } = autopilot.get();
   const refs = new Map<string, { app: HelperApp; ref: string }>();
   for (const one of waiting()) refs.set(`${one.app}:${one.ref}`, one);
-  for (const key of Object.keys(talks)) {
+  for (const [app, place] of placesOpen())
+    for (const ref of place.waiting?.(clock.now() - RECENT) ?? []) refs.set(`${app}:${ref}`, { app, ref });
+  const held = asks.filter((a) => a.held && clock.now() - a.at < 2 * RECENT).map((a) => a.matter.slice(5));
+  for (const key of [...Object.keys(talks), ...held]) {
     const at = key.indexOf(':');
     refs.set(key, { app: key.slice(0, at) as HelperApp, ref: key.slice(at + 1) });
   }

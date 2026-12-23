@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { answerAsk, answerFreely } from '@/world/autopilot';
+import { answerAsk, answerFreely, letDecide } from '@/world/autopilot';
 import { inHomeTime } from '@/world/brief';
 import { Button, money, openPlace, TextButton } from './kit';
 import { FIELD, FILL, QUIET } from './tone';
@@ -20,11 +20,11 @@ export function AskCard({ ask }: { ask: Ask }): React.JSX.Element {
       {ask.what && (
         <blockquote
           className={cn(
-            'mt-2 line-clamp-6 rounded-[16px] px-3.5 py-2.5 text-[14.5px] leading-5 [overflow-wrap:anywhere]',
+            'mt-2 rounded-[16px] px-3.5 py-2.5 text-[14.5px] leading-5 [overflow-wrap:anywhere]',
             FILL
           )}
         >
-          {ask.what}
+          <p className='line-clamp-6'>{ask.what}</p>
         </blockquote>
       )}
       <p className='pt-2.5 text-[15.5px] leading-[22px]'>
@@ -52,6 +52,9 @@ export function AskCard({ ask }: { ask: Ask }): React.JSX.Element {
             {label}
           </Button>
         ))}
+        <Button className='grow' onClick={() => letDecide(ask.id)}>
+          Let Autopilot decide
+        </Button>
         {own === null && (
           <Button className='grow' onClick={() => setOwn('')}>
             Something else

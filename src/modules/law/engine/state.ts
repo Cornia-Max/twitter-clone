@@ -89,6 +89,13 @@ export interface LawBill {
   remindedAt?: Ms;
 }
 
+export interface ClientFile {
+  name: string;
+  url: string;
+  mime?: string;
+  sizeBytes?: number;
+}
+
 export interface MatterMessage {
   id: Id;
   at: Ms;
@@ -96,7 +103,7 @@ export interface MatterMessage {
   text: string;
   /** Document that came with it. */
   documentId?: Id;
-  files?: { name: string; url: string }[];
+  files?: ClientFile[];
 }
 
 /** A paper of the matter: an engagement letter, a draft to approve, a copy of what was filed. */
@@ -113,6 +120,8 @@ export interface MatterDocument {
   signedAt?: Ms;
   signedName?: string;
   url?: string;
+  mime?: string;
+  sizeBytes?: number;
 }
 
 export interface MatterTask {
@@ -235,6 +244,18 @@ export const engagementFor = (caseId: Id): Engagement | undefined =>
   Object.values(law.get().engagements).find((e) => e.caseId === caseId && e.status === 'active');
 export const engagementsWith = (lawyerId: Id): Engagement[] =>
   Object.values(law.get().engagements).filter((e) => e.lawyerId === lawyerId);
+
+export function roleOf(actorId: Id): string | undefined {
+  const mine = engagementsWith(actorId).find(({ status }) => status !== 'ended');
+  if (mine) return `the player's lawyer in ${mine.matter}`;
+  for (const file of Object.values(law.get().cases)) {
+    if (file.stage === 'closed') continue;
+    if (file.judge?.actorId === actorId) return `the judge in ${file.title}`;
+    for (const side of [file.plaintiff, file.defendant])
+      if (side.counsel?.actorId === actorId) return `counsel for ${side.name} in ${file.title}`;
+  }
+  return undefined;
+}
 
 /** Cases keep the court they were opened in, even when the player moves away. */
 export const courtOf = (file: Pick<LegalCase, 'courtId'>): Court => law.get().courts[file.courtId];

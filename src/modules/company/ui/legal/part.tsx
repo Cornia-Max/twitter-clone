@@ -1,6 +1,6 @@
 import cn from 'clsx';
 import { ChevronRight, FileCheck2 } from 'lucide-react';
-import { cabinet, KINDS, lineOf, requests } from '@/world/papers';
+import { cabinet, isOrganisation, kindsFor, lineOf, requests } from '@/world/papers';
 import { FOCUS, QUIET, SURFACE } from '../look';
 import type { Company } from '@/contracts/company';
 
@@ -11,7 +11,10 @@ export function LegalPart({ company, open }: { company: Company; open: () => voi
   const waiting = Object.values(asked).filter(
     ({ companyId, none, done, warning }) => companyId === company.id && !none && !done && !warning
   );
-  const ready = KINDS.filter((kind) => lineOf(company, kind).state === 'ready').length;
+  // What the company prints by itself is as good as there.
+  const ready = kindsFor(company).filter((kind) =>
+    ['ready', ...(isOrganisation(company) ? ['make'] : [])].includes(lineOf(company, kind).state)
+  ).length;
   return (
     <section className={cn('mx-3 overflow-hidden rounded-[28px]', SURFACE)}>
       <button

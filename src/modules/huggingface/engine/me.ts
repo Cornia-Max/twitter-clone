@@ -47,11 +47,22 @@ export const domainOf = (namespace: string): string | undefined => NAMESPACES[na
 export const namespaceOf = (domain: string): string | undefined =>
   Object.entries(NAMESPACES).find(([, known]) => known === domain)?.[0];
 
+/** Everywhere it publishes, the main one first. */
+export const namespacesOf = (domain = ''): string[] =>
+  Object.entries(NAMESPACES)
+    .filter(([, known]) => known === domain)
+    .map(([namespace]) => namespace);
+
 /** The signed-in account, once its username is confirmed. */
 export const me = (): (SimAccount & { username: string }) | null => {
   const account = currentAccount(SERVICE);
   return account?.username ? (account as SimAccount & { username: string }) : null;
 };
+/** Why Hugging Face locked the account, if it did: nothing is published or changed until that is settled. */
+export const lockOf = (account: SimAccount | null = me()): string | undefined =>
+  account?.restriction && account.restriction.kind !== 'limited' ? account.restriction.reason : undefined;
+export const LOCKED = '403 Forbidden: Your account has been locked. Write to website@huggingface.co.';
+
 /** People of this world who have an account of their own there, because they work with the player. */
 export const colleagues = createSlice('huggingface.colleagues', () => ({
   byName: {} as Record<string, { actorId: Id; username: string; avatarUrl?: string }>

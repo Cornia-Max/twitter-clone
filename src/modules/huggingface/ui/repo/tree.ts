@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 import { useHub } from '../../data/client';
 import { apiOf, time } from '../../data/api';
+import { historyKey } from '../../engine/branches';
 import { commits } from '../../engine/state';
 import { encodePath } from './text';
 import type { ApiCommit, TreeEntry } from '../../data/api';
-import type { Person } from '../../engine/types';
+import type { Commit, Person } from '../../engine/types';
 import type { RepoView } from './view';
 
 export interface Entry {
@@ -26,6 +27,17 @@ export interface Version {
   signed: boolean;
 }
 
+const NONE: Commit[] = [];
+/** The commits of a repo of this world up to what is shown, newest first. */
+function useHistory({ key, record, rev, past }: RepoView): Commit[] {
+  const { list = NONE } = commits.use((s) => ({
+    // Of a real repo only what was committed to it in this world is known here.
+    list: s.byKey[record ? historyKey(record.key, past?.branch ?? rev) : key]
+  }));
+  const sha = past?.sha;
+  return useMemo(() => (sha ? list.slice(list.findIndex((entry) => entry.sha === sha)) : list), [list, sha]);
+}
+
 /** Folders first, then files, each with the commit that touched it last. */
 export function useEntries(
   repo: RepoView,
@@ -33,9 +45,11 @@ export function useEntries(
 ): { entries: Entry[]; loading: boolean; failed: boolean; missing: boolean; reload: () => void } {
   const record = repo.record;
   const state = useHub<TreeEntry[]>(
-    record ? null : `${apiOf(repo.type, repo.id)}/tree/main${dir ? `/${encodePath(dir)}` : ''}?expand=true`
+    record
+      ? null
+      : `${apiOf(repo.type, repo.id)}/tree/${encodeURIComponent(repo.rev)}${dir ? `/${encodePath(dir)}` : ''}?expand=true`
   );
-  const history = commits.use((s) => ({ list: record ? s.byKey[record.key] : undefined })).list;
+  const history = useHistory(repo);
   return useMemo(() => {
     if (!record) {
       const entries = (state.data ?? []).map(({ type, path, size, lfs, xetHash, lastCommit }) => ({
@@ -56,7 +70,7 @@ export function useEntries(
     }
     const prefix = dir ? `${dir}/` : '';
     const bySha = new Map(
-      (history ?? []).map((entry) => [entry.sha, { sha: entry.sha, title: entry.title, at: entry.at }])
+      history.map((entry) => [entry.sha, { sha: entry.sha, title: entry.title, at: entry.at }])
     );
     const folders = new Map<string, Entry>();
     const files: Entry[] = [];
@@ -89,8 +103,10 @@ export function useVersions(
   path?: string
 ): { versions: Version[]; loading: boolean; failed: boolean; reload: () => void } {
   const record = repo.record;
-  const state = useHub<ApiCommit[]>(record ? null : `${apiOf(repo.type, repo.id)}/commits/main?limit=50`);
-  const history = commits.use((s) => ({ list: record ? s.byKey[record.key] : undefined })).list;
+  const state = useHub<ApiCommit[]>(
+    record ? null : `${apiOf(repo.type, repo.id)}/commits/${encodeURIComponent(repo.rev)}?limit=50`
+  );
+  const history = useHistory(repo);
   return useMemo(() => {
     if (!record)
       return {
@@ -102,15 +118,16 @@ export function useVersions(
           authors: (authors ?? []).map(({ user = 'unknown', avatar }) => ({
             name: user,
             avatarUrl: avatar,
-            provenance: 'mirrored' as const
+            provenance: history?.find(({ sha }) => sha === id)?.author.provenance ?? ('mirrored' as const)
           })),
-          signed: false
+          pr: history?.find(({ sha }) => sha === id)?.pr,
+          signed: !!history?.some(({ sha }) => sha === id)
         })),
         loading: state.loading,
         failed: state.failed,
         reload: state.reload
       };
-    const versions = (history ?? [])
+    const versions = history
       .filter(
         ({ changes }) =>
           !path ||

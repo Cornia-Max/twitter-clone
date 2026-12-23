@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react';
+import { clock, HOUR } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
-import { repos } from './state';
+import { grantOf, repos } from './state';
 import type { ShellIo, ShellSession } from '@/contracts/runtime';
+import type { Id } from '@/contracts/common';
 import type { GradioCall } from '@/contracts/hub';
 import type { RepoKey, RepoRecord } from './types';
 
@@ -56,6 +58,8 @@ interface Running {
   volume: string;
   app: App;
   shell?: ShellSession;
+  /** The lent machine it runs on. */
+  machineId?: Id;
   queue: Event[];
   asked?: (event: Event | null) => void;
   open: Map<number, number>;
@@ -88,6 +92,36 @@ export const readable = (log: string): string =>
 
 const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
+const LENDER = 'Hugging Face Spaces';
+
+/** A community grant puts a GPU into the container. */
+function lent(running: Running, repo: RepoRecord): Id | undefined {
+  const grant = grantOf(repo.key);
+  return (
+    grant &&
+    tryService('compute')?.openNotebook({
+      name: `Space: ${repo.id}`,
+      provider: LENDER,
+      skuId: 't4',
+      volume: running.volume,
+      ramGb: 15,
+      vcpus: 4,
+      diskGb: 50,
+      maxHours: (grant.until - clock.now()) / HOUR
+    }).id
+  );
+}
+function giveBack(running: Running): void {
+  if (running.machineId) tryService('compute')?.closeNotebook(running.machineId, 'The Space went to sleep');
+  running.machineId = undefined;
+}
+/** Containers end with the page they ran in, their machines are still in the books. */
+export function clearSpaces(): void {
+  const compute = tryService('compute');
+  for (const { id, provider, status } of compute?.machines() ?? [])
+    if (provider === LENDER && status === 'running') compute?.closeNotebook(id, 'The Space went to sleep');
+}
+
 async function boot(running: Running, repo: RepoRecord): Promise<void> {
   const runtime = tryService('runtime');
   if (!runtime) return change(running, { stage: 'failed', error: 'Python is not available here.' });
@@ -95,7 +129,9 @@ async function boot(running: Running, repo: RepoRecord): Promise<void> {
   for (const { path } of repo.files)
     await vfs.write(running.volume, `/${path}`, await vfs.read(repo.volume, `/${path}`));
   if (spaces.get(running.key) !== running) return;
+  running.machineId = lent(running, repo);
   const shell = runtime.openShell({
+    machineId: running.machineId,
     volume: running.volume,
     cwd: '/workspace',
     user: 'user',
@@ -120,13 +156,17 @@ async function boot(running: Running, repo: RepoRecord): Promise<void> {
     (await step('pip install -q gradio huggingface_hub')) ||
     (has('requirements.txt') ? await step('pip install -q -r requirements.txt') : 0);
   if (spaces.get(running.key) !== running) return;
-  if (installed) return change(running, { stage: 'failed', error: 'Build error' });
+  if (installed) {
+    giveBack(running);
+    return change(running, { stage: 'failed', error: 'Build error' });
+  }
   change(running, { stage: 'starting' });
   say(running, `\n===== Application Startup =====\n\n`);
   const code = await shell.run(`python ${quote(file)}`, io);
   if (spaces.get(running.key) !== running) return;
   shell.dispose();
   running.shell = undefined;
+  giveBack(running);
   change(running, {
     stage: 'failed',
     page: undefined,
@@ -150,9 +190,10 @@ export function startSpace(repo: RepoRecord): void {
   };
   spaces.set(repo.key, running);
   change(running, {});
-  boot(running, repo).catch((error: unknown) =>
-    change(running, { stage: 'failed', error: error instanceof Error ? error.message : String(error) })
-  );
+  boot(running, repo).catch((error: unknown) => {
+    giveBack(running);
+    change(running, { stage: 'failed', error: error instanceof Error ? error.message : String(error) });
+  });
 }
 
 export function stopSpace(key: RepoKey): void {
@@ -164,6 +205,7 @@ export function stopSpace(key: RepoKey): void {
   running.asked?.(null);
   running.shell?.interrupt();
   running.shell?.dispose();
+  giveBack(running);
 }
 
 /* ------------------------------------------------------- the page ------------------------------------------------- */

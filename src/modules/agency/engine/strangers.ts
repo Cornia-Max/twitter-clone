@@ -129,7 +129,7 @@ export function touchpoints(now: Ms): Touchpoint[] {
       .traffic(project.id, { from: now - WEEK, to: now, buckets: 1 })
       .reduce((sum, bucket) => sum + bucket.visitors, 0);
     const host = project.domains.find(({ redirect }) => !redirect)?.name ?? project.defaultHost;
-    list.push({ text: `the website ${host} (${visitors} visitors this week)`, reach: visitors });
+    list.push({ text: `the website ${host}`, reach: visitors });
   }
   for (const { text } of agency.get().things.slice(-5)) list.push({ text, reach: 8 });
   for (const { title, facts, importance, at, about } of headlines.get().items) {

@@ -1,12 +1,12 @@
 import { Fragment, useState } from 'react';
 import cn from 'clsx';
 import { useSize } from './use-size';
-import { sideBySide } from '../../engine/diff';
+import { sideBySide } from '@/ui/diff';
 import { A, Icon, line, mono } from '../kit';
 import { fileSize } from '../format';
 import { encodePath } from './text';
 import type { FileDiff } from '../../engine/patch';
-import type { DiffLine } from '../../engine/diff';
+import type { DiffLine } from '@/ui/diff';
 import type { RepoView } from './view';
 
 export interface ShownDiff extends FileDiff {

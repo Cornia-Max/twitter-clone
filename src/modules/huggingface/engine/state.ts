@@ -36,6 +36,8 @@ export interface GateRequest {
   reason?: string;
   at: Ms;
   status: 'pending' | 'accepted' | 'rejected';
+  /** They came back to the page after the answer. */
+  returned?: boolean;
 }
 
 /** What the player does on the Hub. */
@@ -62,6 +64,12 @@ export const hub = createSlice('huggingface', () => ({
   storageGrantGb: 0,
   gpuGrants: {} as Record<RepoKey, { hardware: string; until: Ms }>
 }));
+
+/** Hardware the Hub's team lends a Space for nothing, as long as it lasts. */
+export function grantOf(key: RepoKey): { hardware: string; until: Ms } | undefined {
+  const grant = hub.get().gpuGrants[key];
+  return grant && grant.until > clock.now() ? grant : undefined;
+}
 
 export const keyOf = (type: RepoType, id: string): RepoKey => `${type}:${id.toLowerCase()}`;
 export const pathOf = (type: RepoType, id: string): string =>

@@ -4,6 +4,7 @@ import { time } from '../data/api';
 import { A, card, Empty, Face, Icon, link, Offline, Time, useNav, Waiting, wrap } from './kit';
 import { fromDataset, fromModel, fromSpace, RepoCard } from './cards';
 import { NotFound } from './frame';
+import { CollectionTools } from './org';
 import type { Collection } from '../data/api';
 
 export function CollectionCard({ item }: { item: Collection }): React.JSX.Element {
@@ -74,7 +75,10 @@ export function CollectionPage({ slug }: { slug: string }): React.JSX.Element {
         </A>
         ’s Collections
       </p>
-      <h1 className='text-2xl font-bold'>{item.title}</h1>
+      <h1 className='flex flex-wrap items-center gap-3 text-2xl font-bold'>
+        {item.title}
+        <CollectionTools item={item} owner={owner} />
+      </h1>
       {item.description && <p className='mt-2 text-gray-600 dark:text-gray-400'>{item.description}</p>}
       {time(item.lastUpdated) > 0 && (
         <p className='mt-1 mb-6 text-sm text-gray-400'>

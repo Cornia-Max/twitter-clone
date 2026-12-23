@@ -1,4 +1,7 @@
+import { Plane } from 'lucide-react';
 import { clock, SECOND } from '@/kernel/clock';
+import { openApp } from '@/os/api';
+import { offerDoors } from '@/world/console-sections';
 import { player } from '@/world/player';
 import { provide } from '@/kernel/services';
 import { followSpeed, holdTime } from '@/kernel/time';
@@ -7,6 +10,9 @@ import { startContact } from './contact';
 import { direct, panel } from './direction';
 import { maybeSomething } from './encounters';
 import { settleHome } from './home';
+import { settleJourneys, startJourneys } from './journey';
+import { startHosts } from './journey/hosts';
+import { startOffices } from '@/world/offices';
 import { nearest, placesOf, searchPlaces } from './places';
 import { streetsBetween } from './routes';
 import { enterVisit, settleScene, wakeScene } from './scene';
@@ -18,6 +24,7 @@ import type { Ms, Unsubscribe } from '@/contracts/common';
 /** Journeys first: somebody who arrived while nobody looked did not miss the appointment there. */
 export function settle(now: Ms): void {
   settleTrip(now);
+  settleJourneys(now);
   settleScene(now);
   settleVisits(now);
 }
@@ -63,6 +70,15 @@ export function startOutside(): Unsubscribe[] {
     direct,
     panel
   });
+  offerDoors('outside', (companyId) => [
+    {
+      id: 'travel',
+      label: 'Travel',
+      icon: Plane,
+      group: 'Company',
+      open: () => openApp('outside', `/travel/new?company=${companyId}`)
+    }
+  ]);
   wakeScene();
   return [
     // Whoever has moved to another town wakes up there, not in the street they last stood in.
@@ -104,6 +120,9 @@ export function startOutside(): Unsubscribe[] {
     }),
     ...startTrips(),
     ...startContact(),
+    startHosts(),
+    ...startJourneys(),
+    ...startOffices(),
     onArrival((place, at) => {
       const visit = visitAt(place, at);
       // Whoever is brought somewhere does not decide when to go in.

@@ -1,5 +1,6 @@
 import { deliverEmail, notify } from '@/world/comms';
 import { getActor } from '@/world/actors';
+import { companyAddress } from '@/world/inname';
 import { isInstalled } from '@/os/api';
 import { appPath, consoleUrl } from './state';
 import type { Ms } from '@/contracts/common';
@@ -31,6 +32,7 @@ export function mailFrom(
   const actor = from.actorId ? getActor(from.actorId) : undefined;
   const link = input.path && consoleUrl(firm, input.path);
   deliverEmail({
+    to: companyAddress(firm.id) ?? undefined,
     from: { name: actor?.name ?? from.name, email: actor?.handles.email ?? `${from.box}@${firm.domain}` },
     actorId: from.actorId,
     subject: input.subject,

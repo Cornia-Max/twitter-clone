@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { SimMark } from '@/ui/sim-mark';
 import { useHub } from '../../data/client';
 import { apiOf, time } from '../../data/api';
+import { adopt } from '../../engine/adopt';
 import { useMe } from '../../engine/me';
 import { threads } from '../../engine/state';
 import {
@@ -61,7 +62,7 @@ export function CommunityPage({ repo }: { repo: RepoView }): React.JSX.Element {
   const [title, setTitle] = useState('');
   const [closed, setClosed] = useState(false);
   const [sort, setSort] = useState('recent');
-  if (repo.record?.discussionsOff)
+  if (repo.discussionsOff)
     return (
       <section className={cn(wrap, 'flex-1 py-10')}>
         <Empty>Discussions and pull requests are turned off in this repository.</Empty>
@@ -278,6 +279,34 @@ export function ThreadPage({ repo, num }: { repo: RepoView; num: number }): Reac
   return <RealThread repo={repo} num={num} />;
 }
 
+/** Whoever runs the repository can answer, close and merge what is on the real Hub. */
+function TakeUp({ repo, num }: { repo: RepoView; num: number }): React.JSX.Element {
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  return (
+    <Notice>
+      This conversation happened on the real Hub between real people. You run this repository, so you can go
+      on with it in this world: answer it, close it, pin it, hide comments or merge the change. What the
+      others wrote stays as it is, and none of them will be made to answer.
+      <button
+        type='button'
+        className={cn(btn, 'mt-3 block text-sm')}
+        disabled={state === 'busy'}
+        onClick={() => {
+          setState('busy');
+          void adopt(repo.key, num).then((thread) => !thread && setState('failed'));
+        }}
+      >
+        {state === 'busy' ? 'One moment…' : 'Answer or manage'}
+      </button>
+      {state === 'failed' && (
+        <span role='alert' className='mt-2 block text-sm text-red-600'>
+          The Hub cannot be reached right now.
+        </span>
+      )}
+    </Notice>
+  );
+}
+
 function RealThread({ repo, num }: { repo: RepoView; num: number }): React.JSX.Element {
   const { query } = useNav();
   const state = useHub<ApiThread>(`${apiOf(repo.type, repo.id)}/discussions/${num}`);
@@ -360,7 +389,8 @@ function RealThread({ repo, num }: { repo: RepoView; num: number }): React.JSX.E
             ) : null;
           })
         )}
-        {!files && (
+        {repo.mine && <TakeUp repo={repo} num={num} />}
+        {!files && !repo.mine && (
           <Notice>
             This conversation happened on the real Hub between real people, so it is shown as it is and cannot
             be answered from here. To talk to the maintainers in this world, open{' '}

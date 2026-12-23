@@ -23,6 +23,7 @@ const MENUS: Record<string, Row[]> = {
     'rename',
     'divider',
     'copyToDrive',
+    'copyToGitHub',
     'divider',
     'save',
     'revisions',

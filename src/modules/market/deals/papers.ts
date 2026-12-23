@@ -5,7 +5,7 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { getActor } from '@/world/actors';
 import { offerAgreement } from '@/world/agreements';
 import { usd } from '@/world/money';
-import { playerName } from '@/world/player';
+import { buyerName } from './buyer';
 import { listings } from './listings';
 import { breakFee, requirements } from './rules';
 import { change, factsOf, getPursuit, isRunning, percent } from './state';
@@ -55,7 +55,7 @@ async function specialTerms(p: Pursuit): Promise<Term[]> {
         .join('\n')
         .slice(
           -9000
-        )}\n</conversation>\nBuyer: ${playerName()}. Seller: ${sellerOf(p)}. Company: ${p.name}. Written down already: the buyer pays the seller ${usd(p.agreedCents ?? 0)} at closing. Today: ${date(clock.now())}.`,
+        )}\n</conversation>\nBuyer: ${buyerName(p)}. Seller: ${sellerOf(p)}. Company: ${p.name}. Written down already: the buyer pays the seller ${usd(p.agreedCents ?? 0)} at closing. Today: ${date(clock.now())}.`,
       schema: Terms
     });
     return terms
@@ -80,12 +80,12 @@ const sellerOf = (p: Pursuit): string =>
 export function letterText(p: Pursuit, terms: string[], days: number): string {
   return `# Letter of Intent
 
-**Buyer:** ${playerName()}  
+**Buyer:** ${buyerName(p)}  
 **Seller:** ${sellerOf(p)}  
 **Company:** ${p.name}  
 **Date:** ${date(clock.now())}
 
-The buyer intends to acquire ${percent(p.share)} of ${p.name} for **${usd(p.agreedCents ?? 0)}**, in cash at closing.
+The buyer intends to acquire ${percent(p.share)} of ${p.name} for **${usd(p.agreedCents ?? 0)}**, in cash at closing${p.buyer ? `, paid by ${p.buyer.name} from its own books` : ''}.
 
 ## Not binding
 
@@ -120,7 +120,7 @@ export function contractText(p: Pursuit, terms: string[]): string {
   const direct = !requirements(factsOf(p)).length;
   return `# ${p.share > 0.5 ? 'Purchase Agreement' : 'Share Purchase Agreement'}
 
-**Buyer:** ${playerName()}  
+**Buyer:** ${buyerName(p)}  
 **Seller:** ${sellerOf(p)}  
 **Company:** ${p.name}
 
@@ -164,7 +164,8 @@ async function draw(id: Id, kind: 'letter' | 'contract'): Promise<void> {
     counterpartyName: small ? (office?.name ?? p.name) : p.name,
     counterpartyEmail: office?.email,
     owner: 'market',
-    ref: id
+    ref: id,
+    companyId: p.buyer?.companyId
   };
   if (kind === 'letter') {
     const days = small ? 21 : EXCLUSIVE_DAYS;
@@ -238,8 +239,9 @@ export function confidentiality(p: Pursuit): void {
     counterpartyEmail: office?.email,
     owner: 'market',
     ref: p.id,
+    companyId: p.buyer?.companyId,
     confidential: true,
-    text: `# Confidentiality Agreement\n\n**Between** ${p.name} **and** ${playerName()}\n\n${p.name} is willing to talk about a possible sale of ${percent(p.share)} of the company. Before it shows any documents, both sides agree:\n\n1. Everything that is not public stays between them and their advisers. That includes the fact that they talk.\n2. Documents may only be used to judge the purchase.\n3. The buyer will not approach staff, customers or lenders of ${p.name} without its consent.\n4. For twelve months the buyer will not make an offer to its holders behind the company's back.\n\nWhoever breaks this owes the other side ${usd(ndaPenalty(p))}.`,
+    text: `# Confidentiality Agreement\n\n**Between** ${p.name} **and** ${buyerName(p)}\n\n${p.name} is willing to talk about a possible sale of ${percent(p.share)} of the company. Before it shows any documents, both sides agree:\n\n1. Everything that is not public stays between them and their advisers. That includes the fact that they talk.\n2. Documents may only be used to judge the purchase.\n3. The buyer will not approach staff, customers or lenders of ${p.name} without its consent.\n4. For twelve months the buyer will not make an offer to its holders behind the company's back.\n\nWhoever breaks this owes the other side ${usd(ndaPenalty(p))}.`,
     obligations: [
       {
         by: 'player',

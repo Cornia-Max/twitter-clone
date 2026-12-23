@@ -4,10 +4,12 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { bytes as size } from '@/ui/format';
 import { parseVfsUrl } from '@/ui/media-url';
+import { describeCompany, isAbroad } from '@/world/companies';
 import { look, shown } from '@/world/pictures';
 import { companies } from '@/world/company';
-import { longDay } from './facts';
+import { longDay, signerOf } from './facts';
 import { issuedCopies } from './make';
+import { organisations } from './organisation';
 import { cabinet } from './state';
 import { inWorld, pdfText } from './text';
 import type { Company } from '@/contracts/company';
@@ -111,7 +113,7 @@ const OFFICIAL =
 function registerLine(company: Company): string {
   const register = tryService('register');
   const agent = register?.registeredAgent(company.id);
-  return `${company.legalName}: ${company.type}, Delaware, ${company.status}${company.incorporatedAt ? `, on file since ${longDay(company.incorporatedAt)}` : ''}${company.fileNumber ? `, file number ${company.fileNumber}` : ''}${agent ? `, registered agent ${agent}` : ''}`;
+  return `${company.legalName}: ${isAbroad(company) ? describeCompany(company) : `${company.type}, Delaware`}, ${company.status}${company.incorporatedAt ? `, on file since ${longDay(company.incorporatedAt)}` : ''}${company.fileNumber ? `, file number ${company.fileNumber}` : ''}${agent ? `, registered agent ${agent}` : ''}`;
 }
 
 /**
@@ -136,8 +138,15 @@ export async function checkFiles(files: Sent[]): Promise<string> {
     ({ legalName, fileNumber }) =>
       said.includes(legalName.toLowerCase()) || (!!fileNumber && said.includes(fileNumber.toLowerCase()))
   );
-  const lines = named.map((company) => `Register of companies: ${registerLine(company)}`);
-  if (!named.length && OFFICIAL.test(said))
+  const run = organisations().filter(({ name }) => said.includes(name.toLowerCase()));
+  const lines = [
+    ...named.map((company) => `Register of companies: ${registerLine(company)}`),
+    ...run.map(
+      (one) =>
+        `Register of companies: ${one.name} is on file and active, file number ${one.fileNumber}. Its officers and the authority of ${signerOf(one).name}, ${signerOf(one).title}, are confirmed by its head office.`
+    )
+  ];
+  if (!named.length && !run.length && OFFICIAL.test(said))
     lines.push('Register of companies: no company of the name on these papers is on file.');
   const copies = (await Promise.all(named.map(issuedCopies))).flat();
   for (const { name, text, own } of papers) {

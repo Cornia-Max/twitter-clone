@@ -1,11 +1,10 @@
 """Runs code: scripts the way `python file.py` does, statements of the REPL, notebook cells."""
 import atexit
 import builtins
-import errno
 import functools
 import gc
 import io
-import json
+from json import dumps, loads  # Its own: a program may replace what is in the module.
 import linecache
 import os
 import re
@@ -36,6 +35,8 @@ def boot():
     _patches.install()
     signal.signal(TICK, _tick)
     _baseline_modules = frozenset(sys.modules)
+    # Of matplotlib's build for the browser, about its own code.
+    warnings.filterwarnings('ignore', r'The [xy] parameter as float was deprecated in Matplotlib 3\.10')
     _baseline_warnings = list(warnings.filters)
 
 
@@ -74,7 +75,7 @@ def _tick(number, frame):
 
 def bind(config):
     _mirror._host.clear()
-    _mirror._host.update(json.loads(config))
+    _mirror._host.update(loads(config))
     host = _mirror._host
     _environment.clear()
     _environment.update(host['env'])
@@ -93,7 +94,7 @@ def bind(config):
 
 def packages(text):
     """Something was installed or removed since this process started."""
-    news = json.loads(text)
+    news = loads(text)
     _mirror._host['added'] = news['added']
     _finder.set_packages(news['pip'])
 
@@ -216,18 +217,6 @@ _PACKAGES = '/lib/python3.14/site-packages/'
 _SITE = '/usr/local/lib/python3.14/dist-packages/'
 
 
-#: The C library of this build counts its errors differently from Linux.
-_ERRNO = {getattr(errno, name): number for name, number in dict(
-    EPERM=1, ENOENT=2, EIO=5, EBADF=9, EAGAIN=11, ENOMEM=12, EACCES=13, EBUSY=16, EEXIST=17, EXDEV=18, ENODEV=19,
-    ENOTDIR=20, EISDIR=21, EINVAL=22, EMFILE=24, ENOTTY=25, EFBIG=27, ENOSPC=28, ESPIPE=29, EROFS=30, EPIPE=32,
-    ENAMETOOLONG=36, ENOSYS=38, ENOTEMPTY=39, ELOOP=40, EADDRINUSE=98, ECONNRESET=104, ENOTCONN=107, ETIMEDOUT=110,
-    ECONNREFUSED=111).items()}
-
-
-def linux_errno(text):
-    return re.sub(r'\[Errno (\d+)\]', lambda m: f'[Errno {_ERRNO.get(int(m[1]), m[1])}]', text) if text else text
-
-
 def ordinary_path(text):
     """Where these files are on a Linux machine."""
     text = text.replace(_STDLIB, '/usr/lib/python3.14/').replace(' ' + _PACKAGES, f' {_SITE}')
@@ -258,7 +247,6 @@ def _clean(report, seen=None):
         frame.filename = ordinary_path(' ' + frame.filename)[1:]
         kept.append(frame)
     report.stack[:] = kept
-    report._str = linux_errno(report._str)
     _clean(report.__cause__, seen)
     _clean(report.__context__, seen)
     for inner in getattr(report, 'exceptions', None) or ():
@@ -272,7 +260,7 @@ def format_error(error, colorize=False):
 
 
 def _describe(error):
-    return linux_errno(''.join(traceback.format_exception_only(error)).strip().split('\n')[-1])
+    return ''.join(traceback.format_exception_only(error)).strip().split('\n')[-1]
 
 
 def _show(error, hook):
@@ -286,7 +274,7 @@ def _show(error, hook):
             _mirror.emit('error', text='Error in sys.excepthook:\n' + format_error(inner) + '\nOriginal exception was:\n' + format_error(error))
             return
     _mirror.emit('error', text=format_error(error, colorize=_options.get('colors', False)),
-                 data={'ename': type(error).__name__, 'evalue': linux_errno(str(error))})
+                 data={'ename': type(error).__name__, 'evalue': str(error)})
 
 
 def _remember_source(filename, code):
@@ -300,8 +288,7 @@ def _remember_source(filename, code):
 # --------------------------------------------------------------------------------------------------- programs
 
 
-def _forget_program():
-    """Leaves the interpreter as if it had just started: the player's modules, seeds, handlers and settings go."""
+def _program_modules():
     from pathlib import PurePosixPath
     libraries = ('/usr/', '/lib/', '<frozen', 'built-in')
     for name, module in list(sys.modules.items()):
@@ -312,7 +299,32 @@ def _forget_program():
             paths = list(getattr(module, '__path__', []) or [])
             origin = paths[0] if paths else 'built-in'  # Made by a library, like the empty corners of torch.
         if not str(PurePosixPath(origin)).startswith(libraries):
-            del sys.modules[name]
+            yield name
+
+
+def changed_libraries():
+    """Did the program put functions of its own into a library? Such an interpreter is of no use to the next program."""
+    from types import FunctionType
+    own = set(_program_modules())
+    spaces = {id(sys.modules[name].__dict__) for name in own if hasattr(sys.modules[name], '__dict__')}
+
+    def foreign(value):  # The names of the program itself are gone by now.
+        return type(value) is FunctionType and (not value.__globals__ or id(value.__globals__) in spaces)
+
+    for name, module in list(sys.modules.items()):
+        names = getattr(module, '__dict__', None)
+        if module is _main or name in own or type(names) is not dict:
+            continue
+        for value in list(names.values()):
+            if foreign(value) or isinstance(value, type) and any(map(foreign, list(value.__dict__.values()))):
+                return True
+    return False
+
+
+def _forget_program():
+    """Leaves the interpreter as if it had just started: the player's modules, seeds, handlers and settings go."""
+    for name in list(_program_modules()):
+        del sys.modules[name]
     warnings.filters[:] = _baseline_warnings
     warnings.onceregistry.clear()
     for module in list(sys.modules.values()):
@@ -342,8 +354,9 @@ def _forget_program():
         reset = getattr(sys.modules['torch'], '_reset_process', None)
         if reset:
             reset()
-    for number in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(number, signal.default_int_handler if number == signal.SIGINT else signal.SIG_DFL)
+    _patches._real_signal(signal.SIGINT, signal.default_int_handler)
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGUSR1, signal.SIGUSR2, signal.SIGQUIT, signal.SIGALRM):
+        _patches._real_signal(number, signal.SIG_DFL)
     sys.setrecursionlimit(_RECURSION)
     gc.collect()
 
@@ -395,6 +408,9 @@ def _script(code, request):
         exec(compile(code, filename, 'exec', dont_inherit=True), names)
     except SystemExit as stop:
         result = _exit(stop)
+        if isinstance(stop, _patches.Leave):
+            atexit._clear()
+            _patches._threads.clear()
     except BaseException as error:
         _show(error, hook)
         result = {'ok': False, 'error': _describe(error), 'exitCode': 130 if isinstance(error, KeyboardInterrupt) else 1}
@@ -451,7 +467,7 @@ def _statement(code, request):
 
 @_entry
 def run(text):
-    request = json.loads(text)
+    request = loads(text)
     code = request['code']
     filename = request.setdefault('filename', '<cell>')
     script = request.get('fresh')
@@ -460,6 +476,7 @@ def run(text):
     _options.update(interactive=request.get('interactive', True), tty=tty, colors=bool(tty))
     cell = not script and (request.get('mode') == 'notebook' or filename.startswith('<ipython') or
                            filename == '<cell>')
+    _mirror.process.update(pid=request.get('pid'), ppid=request.get('ppid'))
     if script or not _started[0]:
         # A session keeps the directory and environment its own code has changed.
         os.environ.clear()
@@ -481,7 +498,7 @@ def run(text):
                 stream.flush()
             except Exception:
                 pass
-    return json.dumps(result)
+    return dumps(result)
 
 
 @_entry
@@ -495,16 +512,16 @@ def prepare():
 @_entry
 def complete(code, cursor):
     from _mirror import _notebook
-    return json.dumps(_notebook.complete(code, cursor, _main))
+    return dumps(_notebook.complete(code, cursor, _main))
 
 
 @_entry
 def inspect(code, cursor):
     from _mirror import _notebook
-    return json.dumps(_notebook.inspect(code, cursor, _main))
+    return dumps(_notebook.inspect(code, cursor, _main))
 
 
 @_entry
 def is_complete(code):
     from _mirror import _notebook
-    return json.dumps(_notebook.is_complete(code, _main))
+    return dumps(_notebook.is_complete(code, _main))

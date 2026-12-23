@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { ArrowRight, Globe, Lock, Plus, Search } from 'lucide-react';
 import { openApp } from '@/os/api';
 import { RelativeTime, plural } from '@/ui/format';
-import { canTrack, useProjects, useRuns } from '../engine/runs';
+import { useProjects, useRuns } from '../engine/runs';
 import { finder } from '../engine/series';
 import { createProject, entityOf } from '../engine/state';
 import { Button, Empty, FIELD, FOCUS, Input, Modal, State } from './kit';
@@ -11,15 +11,6 @@ import { PersonalNav } from './shell';
 import type { SimAccount } from '@/contracts/identity';
 import type { ProjectRow } from '../engine/runs';
 import type { Go } from './shell';
-
-/** What cannot happen in this world yet, said where somebody would wait for it. */
-export const NoTracking = (): React.JSX.Element | null =>
-  canTrack() ? null : (
-    <p className='rounded-md bg-(--w-info) px-4 py-3 text-base leading-6 text-(--w-on-text)'>
-      Nothing records runs in this world yet, so scripts cannot send any here. Projects, API keys and settings
-      work. As soon as runs are recorded they show up by themselves.
-    </p>
-  );
 
 function NewProject({
   entity,
@@ -185,14 +176,13 @@ export function Home({ me, go, all }: { me: SimAccount; go: Go; all?: boolean })
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <div className='mx-auto flex max-w-5xl flex-col gap-6 px-5 py-8'>
           <div className='flex flex-wrap items-center gap-3'>
-            <h1 className='min-w-0 flex-1 truncate text-2xl font-semibold text-(--w-strong)'>
+            <h1 className='max-w-full flex-auto truncate text-2xl font-semibold text-(--w-strong)'>
               {all ? 'Projects' : `Welcome, ${me.displayName}`}
             </h1>
             <Button tone='primary' icon={Plus} onClick={() => setCreating(true)}>
               Create new project
             </Button>
           </div>
-          <NoTracking />
           {(all || projects.length > 5) && (
             <label className='relative block max-w-md'>
               <Search size={18} className='absolute top-[7px] left-2 text-(--w-faint)' />
@@ -252,7 +242,7 @@ export function Home({ me, go, all }: { me: SimAccount; go: Go; all?: boolean })
               <h2 className='mb-2 text-lg font-semibold text-(--w-strong)'>Quickstart</h2>
               <ol className='grid gap-4'>
                 {STEPS.map(([title, code], i) => (
-                  <li key={title} className='rounded-md border border-(--w-line) bg-(--w-card) p-4'>
+                  <li key={title} className='min-w-0 rounded-md border border-(--w-line) bg-(--w-card) p-4'>
                     <h3 className='font-semibold'>
                       {i + 1}. {title}
                     </h3>

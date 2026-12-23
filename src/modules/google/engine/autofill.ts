@@ -147,7 +147,7 @@ export function startFilling(): Unsubscribe[] {
     bus.on('mail.received', ({ id }) => {
       // As the rules left it.
       const item = getMail(id);
-      if (item) plan(item, 3 * SECOND);
+      if (item && !item.unasked) plan(item, 3 * SECOND);
     })
   ];
   catchUp();

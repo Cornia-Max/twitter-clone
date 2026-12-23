@@ -5,7 +5,7 @@ import { SECOND, useNow } from '@/kernel/clock';
 import { SimMark } from '@/ui/sim-mark';
 import { chats, say } from '../../engine/desk';
 import { clockTime, day } from '../../engine/notices';
-import { outage } from '../../engine/power';
+import { lineOutage, outage } from '../../engine/power';
 import { local } from '../../engine/state';
 import { Button, Card, Notice } from './look';
 import type { Provider } from '../../engine/providers';
@@ -85,9 +85,10 @@ export function OutagePage({ account, go }: PageProps): React.JSX.Element {
   const { outages, dwelling } = local.use((s) => s);
   const now = useNow(30 * SECOND);
   const [checked, setChecked] = useState(false);
-  const down = outage();
+  const internet = account.kind === 'internet';
+  const down = internet ? lineOutage() : outage();
   const past = outages
-    .filter(({ endedAt }) => endedAt)
+    .filter(({ endedAt, line }) => endedAt && Boolean(line) === internet)
     .slice(-6)
     .reverse();
   return (

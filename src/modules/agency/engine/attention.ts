@@ -8,6 +8,7 @@ import { headlines } from '@/world/headlines';
 import { controls, holdingOf } from '@/world/holdings';
 import { overlap } from '@/world/journal';
 import { localTime, orgActor, orgOf, ORGS, zoneOf } from '@/world/orgs';
+import { zoneOfSeat } from '@/world/offices';
 import { getPlayer } from '@/world/player';
 import { agency } from './state';
 import type { Actor } from '@/contracts/actors';
@@ -105,7 +106,7 @@ export function presence(who: Org | 'person', at: Ms, zone?: string): number {
 /** Invented people live somewhere: the same place every time, usually near the player's own clock. */
 export const homeOf = (actor: Actor): string => {
   const org = orgOf(actor);
-  if (org) return zoneOf(org);
+  if (org) return zoneOfSeat(actor.id) ?? zoneOf(org);
   return getPlayer()?.home.timezone ?? 'UTC';
 };
 
@@ -273,8 +274,9 @@ export function stir(
     actorIds,
     about,
     within = 6 * HOUR,
-    because
-  }: { actorIds: Id[]; about: string; within?: Ms; because?: Id },
+    because,
+    pressing
+  }: { actorIds: Id[]; about: string; within?: Ms; because?: Id; pressing?: boolean },
   random: Rng = chaos
 ): void {
   const text = about.trim().replace(/\s+/g, ' ').slice(0, 500);
@@ -294,9 +296,16 @@ export function stir(
         // Never before it happened: somebody whose turn is overdue would act on something still to come.
         mine.noticeAt = Math.max(now, Math.min(mine.noticeAt, noticeAt));
         mine.because ??= because;
+        if (pressing) mine.pressing = true;
         return;
       }
-      s.stirs.push({ actorId, about: [text], noticeAt, ...(because && { because }) });
+      s.stirs.push({
+        actorId,
+        about: [text],
+        noticeAt,
+        ...(because && { because }),
+        ...(pressing && { pressing })
+      });
       if (s.stirs.length > MOST_WAITING) s.stirs.splice(0, s.stirs.length - MOST_WAITING);
     });
   }
@@ -318,7 +327,10 @@ export function dueStirs(at: Ms, count: number): Stir[] {
   return agency
     .get()
     .stirs.filter((s) => s.noticeAt <= at && hasWill(getActor(s.actorId)) && !busyToday(s.actorId, at))
-    .sort((a, b) => heat(b, at) - heat(a, at) || a.noticeAt - b.noticeAt)
+    .sort(
+      (a, b) =>
+        Number(!!b.pressing) - Number(!!a.pressing) || heat(b, at) - heat(a, at) || a.noticeAt - b.noticeAt
+    )
     .slice(0, count);
 }
 

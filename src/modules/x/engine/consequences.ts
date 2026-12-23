@@ -21,7 +21,8 @@ declare module '@/kernel/scheduler' {
   interface TaskMap {
     'x.engage': { accountId: Id; postId: Id; kind: 'like' | 'repost'; actorIds: Id[] };
     'x.arrive': { accountId: Id; postId: Id; kind: 'reply' | 'quote' | 'mention' };
-    'x.follow': { accountId: Id; byId: Id; postId?: Id };
+    /** `more`: how many without a name came since the last one who has one. */
+    'x.follow': { accountId: Id; byId: Id; postId?: Id; more?: number };
     'x.unfollow': { accountId: Id; byId: Id; postId?: Id };
   }
 }
@@ -80,6 +81,7 @@ export function addReplies(input: {
       ...(entry.media && { media: [entry.media] }),
       ...(quote ? { quoteId: post.id } : { replyTo: parent ?? post, quoteId: entry.quoteId })
     });
+    if (entry.point) reply.point = entry.point;
     Object.assign(reply, votesOn(entry.poll, at, Math.max(20, views * 0.03)));
     if (entry.spam) reply.status = 'limited';
     if (entry.picture || entry.shot) reply.making = true;
@@ -126,33 +128,42 @@ export function addReplies(input: {
 export const mentionsPlayer = (text: string): boolean =>
   mentionsIn(text).some((handle) => !!findAccount(handle)?.isPlayer);
 
+/** The first like is told at once, then fewer and fewer times: the 4th, the 15th, the 60th ... */
+export function beatsOf(count: number): number[] {
+  if (count <= 4) return Array.from({ length: count }, (_, i) => i + 1);
+  const out: number[] = [];
+  for (let n = 1; n < count * 0.9; n *= 3.9) out.push(Math.round(n));
+  return out;
+}
+
 /** Likes and reposts trickle in; the notification says who, and how many altogether at that moment. */
 export function announceLikes(post: StoredPost, impact: Impact, eager: Actor[]): void {
   const plan = (kind: 'like' | 'repost', count: number, first: Actor[]): void => {
     if (!count) return;
     const names = [...first];
-    if (names.length < Math.min(count, 8))
+    const beats = beatsOf(count);
+    const known = Math.min(count, Math.max(8, beats.length));
+    if (names.length < known)
       names.push(
         ...pickCast({
           text: post.text,
-          count: Math.min(count, 8) - names.length,
+          count: known - names.length,
           exclude: [...names.map(({ id }) => id), ...Object.keys(relationsOf(post.authorId).blocked)],
           preferFamiliar: true,
           random: chaos
         })
       );
     const ids = names.slice(0, count).map((actor) => accountOfActor(actor).id);
-    const beats = count <= 4 ? ids.length : 5;
-    for (let i = 0; i < beats; i++) {
-      const actorIds = ids.filter((_, n) => n % beats === i);
+    for (const [i, nth] of beats.entries()) {
+      const actorIds = ids.filter((_, n) => n % beats.length === i);
       if (actorIds.length)
         schedule(
           'x.engage',
           { accountId: post.authorId, postId: post.id, kind, actorIds },
           {
             at: Math.max(
-              clock.now() + 2 * SECOND,
-              arrivalOf((i + chaos.float(0.2, 0.9)) / (beats + 0.2), impact.at, impact.tau)
+              clock.now() + (2 + 7 * i) * SECOND,
+              arrivalOf((nth - chaos.float(0.1, 0.8)) / (count + 0.2), impact.at, impact.tau)
             )
           }
         );
@@ -182,18 +193,23 @@ export function moveFollowers(
         random: chaos
       })
     );
-  for (const [i, actor] of joining.entries())
+  const nameless = count - joining.length;
+  const closed = !!accountById(accountId)?.protected;
+  let told = 0;
+  for (const [i, actor] of joining.entries()) {
+    const share = Math.min(
+      0.97,
+      nameless ? ((i + 1) / joining.length) ** 2.2 : (i + chaos.float(0.2, 0.9)) / (joining.length + 0.2)
+    );
+    const more = closed ? 0 : Math.round(nameless * share) - told;
+    told += more;
     schedule(
       'x.follow',
-      { accountId, byId: accountOfActor(actor).id, postId: post.id },
-      {
-        at: Math.max(
-          clock.now() + 5 * SECOND,
-          arrivalOf((i + chaos.float(0.2, 0.9)) / (joining.length + 0.2), at, tau)
-        )
-      }
+      { accountId, byId: accountOfActor(actor).id, postId: post.id, ...(more && { more }) },
+      { at: Math.max(clock.now() + (5 + 9 * i) * SECOND, arrivalOf(share, at, tau)) }
     );
-  addFollowers(accountId, count - joining.length, at, tau, post.id);
+  }
+  addFollowers(accountId, nameless, at, tau, post.id);
 
   const annoyed = people.leaving.filter(({ id }) => own.followers[id]).map(({ id }) => id);
   const leaving = [...annoyed, ...chaos.sample(Object.keys(own.followers), 2)].slice(
@@ -307,7 +323,7 @@ export const startConsequences = (): Unsubscribe[] => [
       });
     return undefined;
   }),
-  onTask('x.follow', ({ accountId, byId, postId }, task) => {
+  onTask('x.follow', ({ accountId, byId, postId, more }, task) => {
     const own = relationsOf(accountId);
     const account = accountById(byId);
     if (!account || isSilenced(account) || own.followers[byId] || own.blocked[byId]) return;
@@ -323,7 +339,7 @@ export const startConsequences = (): Unsubscribe[] => [
     setFollower(accountId, byId, task.at);
     const actor = meet(account);
     if (actor) noteAbout(actor.id, 'followed the player on X', 1, 3);
-    tellPlayer({ accountId, kind: 'follow', actorIds: [byId], at: task.at });
+    tellPlayer({ accountId, kind: 'follow', actorIds: [byId], more, at: task.at });
   }),
   onTask('x.unfollow', ({ accountId, byId, postId }) => {
     if (!isGone(postId)) setFollower(accountId, byId, null);

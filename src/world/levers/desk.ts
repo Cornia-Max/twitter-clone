@@ -42,7 +42,7 @@ export function takeOffer(fightId: Id, firm: Id): Done {
   const { text, cents, by } = fight.offer;
   if (!pay(firm, cents, `Agreement with ${nameOf(by)}`))
     return { ok: false, message: `The company does not have ${usd(cents)}.` };
-  settle(fightId, `${nameOf(firm)} and ${nameOf(by)} agreed: ${text}`);
+  settle(fightId, `${nameOf(firm)} and ${nameOf(by)} agreed on this: "${text}"`);
   return { ok: true };
 }
 

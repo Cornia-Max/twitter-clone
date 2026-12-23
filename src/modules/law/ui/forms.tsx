@@ -261,6 +261,13 @@ const KINDS: { kind: LegalCase['kind']; name: string }[] = [
   { kind: 'employment', name: 'Employment' }
 ];
 
+/** The steps of another case prove nothing here; what a court decided in it does. */
+function provable(text: string): string | undefined {
+  const [, suit, paper] = text.match(/^(.+?) \(.+?\), now at the stage of \w+(?:: (.+?)\.?)?$/) ?? [];
+  if (!suit) return text;
+  return /judgment|order|decision/i.test(paper ?? '') ? `${paper}, ${suit}` : undefined;
+}
+
 /** The player sues somebody of this world, or writes to them first. */
 export function ClaimForm({
   skin,
@@ -301,7 +308,12 @@ export function ClaimForm({
   const record = useMemo(
     () =>
       defendant
-        ? readJournal({ actorId: defendant.id, since: clock.now() - 400 * DAY, limit: 12 }).entries
+        ? readJournal({ actorId: defendant.id, since: clock.now() - 400 * DAY, limit: 40 })
+            .entries.flatMap(({ id, at, text }) => {
+              const line = provable(text);
+              return line ? [{ id, line: `${day(at)}: ${line}` }] : [];
+            })
+            .slice(0, 12)
         : [],
     [defendant]
   );
@@ -436,26 +448,23 @@ export function ClaimForm({
       {record.length > 0 && (
         <Row skin={skin} label='Evidence'>
           <ul className='space-y-1'>
-            {record.map((entry) => {
-              const line = `${day(entry.at)}: ${entry.text}`;
-              return (
-                <li key={entry.id}>
-                  <label className='flex items-start gap-2'>
-                    <input
-                      type='checkbox'
-                      className='mt-1'
-                      checked={evidence.includes(line)}
-                      onChange={({ target }) =>
-                        setEvidence((list) =>
-                          target.checked ? [...list, line] : list.filter((x) => x !== line)
-                        )
-                      }
-                    />
-                    <span>{line}</span>
-                  </label>
-                </li>
-              );
-            })}
+            {record.map(({ id, line }) => (
+              <li key={id}>
+                <label className='flex items-start gap-2'>
+                  <input
+                    type='checkbox'
+                    className='mt-1'
+                    checked={evidence.includes(line)}
+                    onChange={({ target }) =>
+                      setEvidence((list) =>
+                        target.checked ? [...list, line] : list.filter((x) => x !== line)
+                      )
+                    }
+                  />
+                  <span>{line}</span>
+                </label>
+              </li>
+            ))}
           </ul>
         </Row>
       )}

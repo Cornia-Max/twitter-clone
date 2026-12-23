@@ -332,8 +332,6 @@ export class Kernel {
     if (!python) return;
     this.cancelQueue();
     this.state.question?.answer(null);
-    this.mount?.stop();
-    this.mount = null;
     this.set({ phase: 'connecting', running: null });
     await python.restart();
     if (this.python !== python) return;

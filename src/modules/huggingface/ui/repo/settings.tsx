@@ -4,7 +4,7 @@ import { toast } from '@/os/api';
 import { decide } from '../../engine/account';
 import { namespaces } from '../../engine/me';
 import { deleteRepo, moveRepo, setDiscussionsOff, setGated, setVisibility } from '../../engine/repos';
-import { hub, pathOf } from '../../engine/state';
+import { grantOf, hub, pathOf } from '../../engine/state';
 import {
   btn,
   btnDark,
@@ -21,8 +21,16 @@ import {
   useNav,
   wrap
 } from '../kit';
+import { GoPublic } from './licence';
 import type { ReactNode } from 'react';
 import type { RepoView } from './view';
+
+/** What the real page fills in for whoever applies. */
+const APPLICATION = new URLSearchParams({
+  new: 'discussion',
+  title: 'Apply for community grant: Personal project (gpu)',
+  description: 'Tell us about your project: what the Space does, who it is for and why it needs a GPU.\n\n'
+}).toString();
 
 const Section = ({
   title,
@@ -53,8 +61,14 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
   const gates = hub
     .use((s) => ({ list: s.gates }))
     .list.filter((gate) => gate.key === repo.key && gate.actorId);
+  const grant = grantOf(repo.key);
   const noun = repo.type === 'space' ? 'Space' : repo.type;
   const next = `${owner}/${name.trim()}`;
+  const flip = (): void => {
+    const done = setVisibility(repo.key, !repo.private);
+    setError(done.ok ? null : done.error);
+    if (done.ok) toast(`${repo.id} is now ${repo.private ? 'public' : 'private'}`);
+  };
   return (
     <div className={cn(wrap, 'max-w-4xl! flex-1 pt-8 pb-16')}>
       <Section title={`Change ${noun} visibility`}>
@@ -64,18 +78,14 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
             ? 'Only you (personal) or members of your organization can see and commit to it.'
             : 'Anyone on the internet can see it. Only you or members of your organization can commit.'}
         </p>
-        <button
-          type='button'
-          className={cn(btn, 'mt-3')}
-          onClick={() => {
-            const done = setVisibility(repo.key, !repo.private);
-            setError(done.ok ? null : done.error);
-            if (done.ok) toast(`${repo.id} is now ${repo.private ? 'public' : 'private'}`);
-          }}
-        >
-          <Icon name='settings' className='mr-1.5' />
-          Make {repo.private ? 'public' : 'private'}
-        </button>
+        {repo.type === 'model' && repo.private ? (
+          <GoPublic repo={repo} onPublic={flip} onError={setError} />
+        ) : (
+          <button type='button' className={cn(btn, 'mt-3')} onClick={flip}>
+            <Icon name='lock' className='mr-1.5' />
+            Make {repo.private ? 'public' : 'private'}
+          </button>
+        )}
         {error && (
           <p role='alert' className='mt-2 text-sm text-red-600 dark:text-red-400'>
             {error}
@@ -93,7 +103,7 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
           onClick={() => {
             const done = moveRepo(repo.key, next);
             if (!done.ok) return toast(done.error);
-            navigate(`${pathOf(repo.type, done.repo.id)}/settings`, { replace: true });
+            navigate(`${pathOf(repo.type, next)}/settings`, { replace: true });
           }}
         >
           I understand, move this {noun}
@@ -149,9 +159,10 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
                   )}
                 >
                   <Face src={gate.avatarUrl} name={gate.who} size={24} />
-                  <span className='min-w-0 flex-1'>
+                  <span className='min-w-0 flex-[1_1_16rem]'>
                     <span className='font-semibold'>{gate.who}</span>{' '}
                     <Time at={gate.at} className='text-sm text-gray-400' />
+                    <span className='block truncate text-sm text-gray-400'>{gate.email}</span>
                     <span className='block text-sm break-words text-gray-500'>{gate.reason}</span>
                   </span>
                   {gate.status === 'pending' ? (
@@ -195,6 +206,12 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
 
       {repo.type === 'space' && (
         <Section title='Space hardware'>
+          {grant && (
+            <p className='mb-3'>
+              <b>T4 small</b>, a community grant from Hugging Face until{' '}
+              {new Date(grant.until).toLocaleDateString('en-US', { dateStyle: 'long' })}.
+            </p>
+          )}
           <Notice>
             {repo.meta.sdk === 'static'
               ? 'Static Spaces need no hardware: visitors run them in their own browser.'
@@ -202,6 +219,15 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
                 ? 'Docker Spaces are not started in this world, so there is no hardware to choose and nothing to pay for.'
                 : 'This Space runs on the device that opens it, so there is no hardware to choose and nothing to pay for. It falls asleep a while after the last visitor has left.'}
           </Notice>
+          {repo.meta.sdk === 'gradio' && !repo.private && !grant && (
+            <p className='mt-3 text-sm text-gray-500'>
+              Does your app need a GPU? The Hugging Face team lends one to a few Spaces that others profit
+              from.{' '}
+              <A to={`${repo.path}/discussions?${APPLICATION}`} className={link}>
+                Apply for a community GPU grant
+              </A>
+            </p>
+          )}
         </Section>
       )}
 
@@ -210,7 +236,7 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
           <input
             type='checkbox'
             className='mt-1.5'
-            checked={!repo.record?.discussionsOff}
+            checked={!repo.discussionsOff}
             onChange={(event) => setDiscussionsOff(repo.key, !event.target.checked)}
           />
           <span>
@@ -225,7 +251,7 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
       <Section title={`Delete this ${noun}`} danger>
         <p className='text-gray-600 dark:text-gray-400'>
           This action <b>cannot</b> be undone. This will permanently delete the <b>{repo.id}</b> repository
-          and all its files.
+          and all its files.{!repo.record && ' The original on the real Hub stays as it is.'}
         </p>
         <label className='mt-3 block text-sm'>
           Please type <b>{repo.id}</b> to confirm.

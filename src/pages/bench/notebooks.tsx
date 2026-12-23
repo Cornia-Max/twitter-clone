@@ -7,7 +7,7 @@ import web from '@/modules/web/module';
 import { confirmEmail, signUp } from '@/modules/huggingface/engine/account';
 import { createToken } from '@/modules/huggingface/engine/tokens';
 import { secrets } from '@/modules/notebooks/colab/engine/store';
-import { setRunSource } from '@/modules/notebooks/wandb/engine/runs';
+import { recorded } from '@/modules/notebooks/wandb/engine/cloud';
 import { Bench, devHandle } from '@/os/bench';
 import { accountsOf, createAccount, currentAccount } from '@/world/accounts';
 
@@ -27,7 +27,7 @@ async function hub(): Promise<void> {
 /** ?seed=new nobody is signed in · otherwise a person with a Google Account and nothing else. */
 async function seed(): Promise<void> {
   // Lets a script lay its own runs into the W&B pages, to look at them.
-  Object.assign(devHandle, { setRunSource });
+  Object.assign(devHandle, { recorded });
   const params = new URLSearchParams(location.search);
   if (params.get('seed') === 'new') return;
   if (!currentAccount('google'))

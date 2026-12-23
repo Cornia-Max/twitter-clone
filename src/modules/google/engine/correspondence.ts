@@ -11,12 +11,13 @@ import { actorCard, converse, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { agreementsWith } from '@/world/agreements';
 import { mail, mailHandlerFor } from '@/world/comms';
+import { roleInMail, roleLine } from '@/world/inname';
 import { askDesk, carryOut, deskFor } from '@/world/desks';
 import { tryService } from '@/kernel/services';
 import { localTime, orgOf } from '@/world/orgs';
 import { usd } from '@/world/money';
 import { gaveBefore, noticeWallets, openPayRoom, pay } from '@/world/pay';
-import { getPlayer, playerName } from '@/world/player';
+import { getPlayer } from '@/world/player';
 import { inventedSite } from '@/world/sites';
 import { departmentOf, domainOf, nameOf, sameMailbox, showAddress } from './addresses';
 import { change } from './actions';
@@ -275,6 +276,7 @@ async function situationFor(item: Email, address: string, sender: string, actor?
   const theirs = history.filter(
     (m) => m.threadId === item.threadId && m.provenance !== 'player' && sameMailbox(m.from.email, address)
   );
+  const role = roleInMail(item);
   const [facts, links] = await Promise.all([
     actor?.real && org && (orgOf(actor) || actor.reach >= PUBLIC)
       ? tryService('agency')?.dossier(actor.id)
@@ -283,6 +285,7 @@ async function situationFor(item: Email, address: string, sender: string, actor?
   ]);
   return [
     `The player wrote an email to ${address} from ${showAddress(item.from)}.`,
+    role && roleLine(role),
     describeReader(address) && `Who opens it: ${describeReader(address)}`,
     `The From line of an answer reads "${sender}".`,
     zone && `It is ${localTime(zone, now).text} where they are.`,
@@ -535,6 +538,7 @@ onTask('gmail.readMany', async ({ mailId, readers }) => {
     return actor?.simulatable ? [{ address, actor }] : [];
   });
   if (!known.length) return;
+  const role = roleInMail(item);
   const ids = known.map((_, i) => `r${i + 1}`) as [string, ...string[]];
   const Answers = z.object({
     answers: z
@@ -553,7 +557,7 @@ onTask('gmail.readMany', async ({ mailId, readers }) => {
       task: 'mail.crowd',
       lane: 'react',
       system: CROWD,
-      prompt: `${worldBrief()}\n<mail from="${playerName()}" recipients="${recipientsOf(item).length}">\nSubject: ${item.subject}\n${item.text.slice(0, 3000)}\n${await describeAttachments(item)}\n</mail>\n${known
+      prompt: `${worldBrief()}\n<mail from="${showAddress(item.from)}" recipients="${recipientsOf(item).length}">\nSubject: ${item.subject}\n${item.text.slice(0, 3000)}\n${await describeAttachments(item)}\n</mail>\n${role ? `${roleLine(role)}\n` : ''}${known
         .map(
           ({ address, actor }, i) =>
             `<reader id="${ids[i]}" address="${address}">\n${actorCard(actor)}\n${departmentOf(address)?.is ?? ''}\n</reader>`

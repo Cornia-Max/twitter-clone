@@ -1,12 +1,13 @@
 import cn from 'clsx';
 import { usePlayer } from '@/world/player';
-import { currentAccount } from '@/world/accounts';
+import { playerEmail } from '@/world/comms';
 import { tryService } from '@/kernel/services';
 import { textOn } from '../engine/colour';
 import { DEED, inkOf, SIGNATURE } from './look';
 import { Mark } from './mark';
 import { Rosette, Seal } from './rosette';
 import type { Logo } from '../engine/state';
+import type { Sheet } from '@/world/companies';
 
 /* The three things people picture when they think of their company. Each is drawn in units of its own width, so it looks
    the same large and small. */
@@ -97,7 +98,7 @@ export function BusinessCard({ face, width }: { face: Face; width: number }): Re
           <span className='min-w-0 text-right text-[#5a616d]'>
             <span className='block truncate'>{me?.phone}</span>
             <span className='block truncate'>
-              {face.contact ?? (handle ? `@${handle}` : (currentAccount('google')?.email ?? me?.home.city))}
+              {face.contact ?? (handle ? `@${handle}` : (playerEmail()?.email ?? me?.home.city))}
             </span>
           </span>
         </div>
@@ -178,6 +179,7 @@ export function CertificateCard({
   face,
   width,
   kind,
+  country,
   number,
   at,
   signature,
@@ -188,6 +190,8 @@ export function CertificateCard({
   face: Face;
   width: number;
   kind: string;
+  /** Not Delaware: what the paper is called there. It bears no seal. */
+  country?: Sheet;
   number?: string;
   at: number;
   signature: string;
@@ -220,9 +224,11 @@ export function CertificateCard({
             size={u * 96}
             className='pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-[.07]'
           />
-          <span style={{ fontFamily: DEED, fontSize: u * 4.6 }}>State of Delaware</span>
+          <span style={{ fontFamily: DEED, fontSize: u * 4.6 }}>
+            {country ? country.name : 'State of Delaware'}
+          </span>
           <span style={{ fontFamily: DEED, fontSize: u * 7.4, lineHeight: 1.1, marginTop: u * 1.5 }}>
-            Certificate of {llc ? 'Formation' : 'Incorporation'}
+            {country ? country.papers.certificate : `Certificate of ${llc ? 'Formation' : 'Incorporation'}`}
           </span>
           <span
             className={cn(
@@ -269,7 +275,7 @@ export function CertificateCard({
                 Authorized person
               </span>
             </span>
-            {stamp !== 'none' && (
+            {stamp !== 'none' && !country && (
               <span
                 className={cn('block', stamp === 'press' && 'company-press')}
                 style={{ color: ink, transform: 'rotate(-9deg)' }}

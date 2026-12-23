@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { brain, brainAvailable } from '@/brain';
+import { quoted } from '@/brain/quote';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { actors, getActor, noteAbout } from '@/world/actors';
+import { actorCard, actors, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { activeEmployees, currentCompany, saveCompany } from '@/world/company';
 import { deliverEmail } from '@/world/comms';
@@ -136,6 +137,40 @@ export function acceptance(actor: Actor, me: Me | null, note: string | undefined
     0.03,
     0.97
   );
+}
+const INVITED = `Somebody on LinkedIn has an invitation from a person they do not know, with a note, and a thumb over Accept and Ignore. They look for a second at who it is. What decides is their own day, their own work and what the other one could be to them; nobody owes a stranger anything, and nobody hears about an Ignore.`;
+
+/** A note is read by somebody. Without one, or without Claude, it is the look of the profile that counts. */
+async function letsIn(actor: Actor, note: string | undefined, at: Ms): Promise<boolean> {
+  const { me } = linkedin.get();
+  if (!note || !me || !brainAvailable('react'))
+    return rng(`${actor.id}:${at}`).chance(acceptance(actor, me, note));
+  const { headline = '', investor } = memberOf(actor.id) ?? {};
+  const { accepts } = await brain.json({
+    task: 'people.invite',
+    lane: 'react',
+    system: INVITED,
+    prompt: [
+      worldBrief(),
+      `<person>\n${actorCard(actor)}\n${headline}${investor ? `\n${investor.role} at ${investor.firm}. ${investor.thesis}` : ''}\n</person>`,
+      `<profile_of_the_other>\n${quoted(
+        [
+          `${me.firstName} ${me.lastName}`,
+          me.headline || '(no headline)',
+          me.about || '(nothing under About)',
+          ...me.experience.slice(0, 3).map(({ title, company }) => `${title}, ${company}`),
+          me.photoUrl ? '' : '(no photo)',
+          `${Object.keys(linkedin.get().connections).length} connections`
+        ]
+          .filter(Boolean)
+          .join('\n')
+      )}\n</profile_of_the_other>`,
+      `<note>\n${quoted(note)}\n</note>`
+    ].join('\n'),
+    schema: z.object({ because: z.string().describe('under 12 words'), accepts: z.boolean() }),
+    maxTokens: 300
+  });
+  return accepts;
 }
 export function receiveInvite(id: Id, note?: string, at: Ms = clock.now()): void {
   const actor = getActor(id);
@@ -409,12 +444,14 @@ export const startNetwork = (): Unsubscribe[] => [
       if (now) now.to = until;
     });
   }),
-  onTask('people.inviteAnswer', ({ actorId }, task) => {
+  onTask('people.inviteAnswer', async ({ actorId }, task) => {
     const pending = linkedin.get().invites.find((i) => i.actorId === actorId && i.direction === 'out');
     const actor = getActor(actorId);
     if (!pending || !actor) return;
     // No answer at all is what usually happens instead of a refusal.
-    if (!rng(`${actorId}:${pending.at}`).chance(acceptance(actor, linkedin.get().me, pending.note))) return;
+    if (!(await letsIn(actor, pending.note, pending.at))) return;
+    // Taken back while they looked at it.
+    if (!linkedin.get().invites.some((i) => i.actorId === actorId && i.direction === 'out')) return;
     connect(actorId, task.at);
     noteAbout(actorId, `I connected with ${playerName()} on LinkedIn.`, 2, 3);
     notice({

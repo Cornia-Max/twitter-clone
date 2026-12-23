@@ -1,4 +1,5 @@
-import { DRIVE, HOME } from './store';
+import { tryService } from '@/kernel/services';
+import { DRIVE, HOME, driveKey } from './store';
 import { NotebookDocument, keepDocument, loadDrive, openDocument, storeNotebook } from './document';
 import { openFromGitHub } from './github';
 import { hubModelOf, openFromHub } from './hub';
@@ -15,6 +16,7 @@ export type Place =
 export function placeOf(path: string): Place {
   const model = hubModelOf(path);
   if (model) return { kind: 'notebook', key: `hf:${model}` };
+  if (/#(?:.*&)?create=true\b/.test(path)) return { kind: 'new' };
   const [pathname] = path.split(/[?#]/);
   let plain: string;
   try {
@@ -23,8 +25,12 @@ export function placeOf(path: string): Place {
     plain = pathname;
   }
   if (plain === '/' || plain === '') return { kind: 'notebook', key: 'gallery:welcome' };
-  if (plain === '/new' || plain === '/#create=true') return { kind: 'new' };
+  if (plain === '/new') return { kind: 'new' };
   if (plain === '/signup' || plain.startsWith('/signup/')) return { kind: 'signup' };
+  if (plain.startsWith('/drive/')) {
+    const file = tryService('googleDrive')?.fileAt(plain);
+    return file ? { kind: 'notebook', key: driveKey(file.path) } : { kind: 'unknown' };
+  }
   if (plain.startsWith('/notebook/'))
     return { kind: 'notebook', key: `drive:${plain.slice('/notebook'.length)}` };
   const shown = /^\/notebooks\/([\w-]+)\.ipynb$/.exec(plain);

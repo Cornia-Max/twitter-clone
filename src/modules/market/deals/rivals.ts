@@ -7,7 +7,7 @@ import { worldBrief } from '@/world/brief';
 import { usd } from '@/world/money';
 import { findOrg, orgActor } from '@/world/orgs';
 import { persona } from '@/world/personas';
-import { playerName } from '@/world/player';
+import { buyerPerson } from './buyer';
 import { change, getPursuit, percent } from './state';
 import { nudge } from './talk';
 import type { Actor } from '@/contracts/actors';
@@ -74,7 +74,7 @@ export async function shop(id: Id): Promise<void> {
       id,
       higher
         ? `${rival.name} has raised to ${usd(price)}.`
-        : `${rival.name} does not go higher and is out. ${against} ${playerName()} does not know that.`
+        : `${rival.name} does not go higher and is out. ${against} ${buyerPerson(p)} does not know that.`
     );
   }
   const bidder = higher ? buyer(name, about) : undefined;
@@ -91,7 +91,7 @@ export async function shop(id: Id): Promise<void> {
   );
   nudge(
     id,
-    `${bidder.name} offers ${usd(price)} for the same part. ${about} They decide how much of that they tell ${playerName()}.`
+    `${bidder.name} offers ${usd(price)} for the same part. ${about} They decide how much of that they tell ${buyerPerson(p)}.`
   );
 }
 

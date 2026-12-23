@@ -60,7 +60,7 @@ export function startTakedowns(): Unsubscribe[] {
     ...startIntake(),
     ...startPeople(),
     ...startFollowUps(),
-    startPowers(),
+    ...startPowers(),
     // What was just published is compared once it is there; the slow tick finds the rest.
     ...(['x.posted', 'hub.repo', 'site.deployed'] as const).map((event) =>
       bus.on(event, () => void setTimeout(() => void noticeNew(), 4000))

@@ -9,6 +9,7 @@ import {
   Landmark,
   LocateFixed,
   Map as MapIcon,
+  Plane,
   Scale,
   Settings2,
   ShoppingBag,
@@ -519,6 +520,9 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
             wide ? 'top-[21px] right-4 left-[428px]' : 'inset-x-0 top-[68px] px-3'
           )}
         >
+          <Chip icon={<Plane size={16} />} onClick={() => navigate('/travel')}>
+            Travel
+          </Chip>
           <Chip icon={<Home size={16} />} onClick={() => open(homePlace())}>
             Home
           </Chip>

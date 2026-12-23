@@ -22,9 +22,12 @@ export const startDesk = (): Unsubscribe =>
                 .join(', ') || 'none'
             }`,
             `API keys: ${wandbKeys.get().items.length}`,
-            tryService('ml') ? '' : 'recording of runs is not available at the moment, so no run can be found'
-          ]
-            .filter(Boolean)
-            .join('; ')
+            `newest runs: ${
+              (tryService('wandb')?.runs(entityOf(account)) ?? [])
+                .slice(-6)
+                .map((run) => `${run.project}/${run.name} (id ${run.id}, ${run.state})`)
+                .join(', ') || 'none'
+            }`
+          ].join('; ')
         : 'no account under this address'
   });

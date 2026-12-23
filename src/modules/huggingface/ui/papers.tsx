@@ -58,16 +58,19 @@ function Upvote({ paper }: { paper: Paper['paper'] }): React.JSX.Element {
 export function Papers({ date }: { date?: string }): React.JSX.Element {
   const { query, navigate } = useNav();
   const search = query.get('q') ?? '';
-  const today = iso(clock.now());
-  const shown = date ?? today;
-  const daily = useHub<Paper[]>(search ? null : `/api/daily_papers?date=${shown}&limit=100`);
+  const latest = useHub<Paper[]>(search ? null : '/api/daily_papers?limit=50');
+  // The newest list there is: a new day opens late, and the world may be days ahead of the real site.
+  const newest = latest.data
+    ?.map(({ paper }) => paper.submittedOnDailyAt?.slice(0, 10) ?? '')
+    .sort()
+    .at(-1);
+  const today = newest || iso(clock.now());
+  const shown = date && date < today ? date : today;
+  const day = useHub<Paper[]>(!search && newest ? `/api/daily_papers?date=${shown}&limit=100` : null);
+  const daily = newest ? day : latest;
   const before = iso(Date.parse(shown) - DAY);
-  // The list of a new day opens during the day; until then the last one stands.
-  const previous = useHub<Paper[]>(
-    !search && !date && daily.data?.length === 0 ? `/api/daily_papers?limit=50` : null
-  );
   const results = useHub<Paper[]>(search ? `/api/papers/search?q=${encodeURIComponent(search)}` : null);
-  const found = search ? results : previous.data ? previous : daily;
+  const found = search ? results : daily;
   const label = new Date(`${shown}T12:00:00Z`).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric'

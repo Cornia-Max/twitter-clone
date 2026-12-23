@@ -9,6 +9,7 @@ import { actors, getActor, rememberActor } from '@/world/actors';
 import { mail, sms } from '@/world/comms';
 import { accountsState } from '@/world/accounts-state';
 import { deedsState, perform } from '@/world/deeds';
+import { whatFollowed } from '@/world/buzz';
 import { headlines, publishHeadline } from '@/world/headlines';
 import { journal, recall, record } from '@/world/journal';
 import { money, openAccount } from '@/world/money';
@@ -350,6 +351,29 @@ describe('absence', () => {
     expect(blockOf(calls('agency.beat')[0].prompt, 'Ann Lee').block).toContain(
       'Northwind closes its free tier'
     );
+    // What she does about it can be followed back to it.
+    brain.answers['agency.beat'] = (prompt) => ({
+      heard: [
+        turn(blockOf(prompt, 'Ann Lee').ref, [deed('text_player', 'Northwind is gone, what do we use now?')])
+      ]
+    });
+    agency.set((s) => {
+      s.turns = [];
+      s.stirs = [
+        {
+          actorId: ann.id,
+          about: ['Northwind closes its free tier'],
+          noticeAt: clock.now(),
+          because: 'news_big'
+        }
+      ];
+    });
+    await runBeat();
+    vi.setSystemTime(clock.now() + HOUR);
+    await flush();
+    expect(whatFollowed(headlines.get().items).map((step) => step.kind === 'deed' && step.link.who)).toEqual([
+      ann.id
+    ]);
   });
 
   it('pretends nothing without a key', async () => {

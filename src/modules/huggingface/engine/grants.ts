@@ -1,5 +1,7 @@
 import { clock, DAY } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
+import { pendingTasks } from '@/kernel/scheduler';
+import { openAccountDesk } from '@/world/account-desk/registry';
 import { openDesk } from '@/world/desks';
 import { cancelSubscription, money, refund, usd } from '@/world/money';
 import { orgOf } from '@/world/orgs';
@@ -8,14 +10,25 @@ import { bytes, plural } from '@/ui/format';
 import { personOf, proposeChange } from './community';
 import { totalAt } from './growth';
 import { isPro, me, owns, SERVICE } from './me';
-import { hasWork, likesOf, privateLimit, privateUsed, receiveLike, restoreRepo } from './repos';
+import {
+  deleteRepo,
+  disableRepo,
+  hasWork,
+  likesOf,
+  privateLimit,
+  privateUsed,
+  receiveLike,
+  restoreRepo
+} from './repos';
 import { report } from './review';
+import { stopSpace } from './running';
 import { hub, liveRepos, pathOf, repos } from './state';
-import { openThread } from './threads';
+import { openThread, repoIdOf } from './threads';
+import { comparisonOf } from './twins';
 import type { Actor } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
 import type { Power } from '@/world/powers';
-import type { RepoRecord } from './types';
+import type { RepoKey, RepoRecord } from './types';
 
 const LIFETIME = 30 * DAY;
 
@@ -95,6 +108,12 @@ function powers(actor: Actor): Power[] {
 const GRANTED = 't4-small';
 const DOMAIN = /\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\b/i;
 
+/** What a comparison of the files says, for claims about where they come from. */
+const checked = (key: RepoKey): string => {
+  const found = comparisonOf(key);
+  return found ? ` The site has compared its big files with the owner's other repos: ${found}.` : '';
+};
+
 function facts(): string {
   const account = me();
   if (!account) return 'The player has no account.';
@@ -115,8 +134,14 @@ function facts(): string {
         .join('; ') || 'none'
     }.`,
     `Private storage: ${bytes(privateUsed())} of ${bytes(privateLimit())}.`,
+    ...pendingTasks('huggingface.review')
+      .filter(({ payload }) => payload.asked)
+      .map(
+        ({ payload, at }) =>
+          `Reported: ${repoIdOf(payload.key)}. The owner was asked on ${new Date(at - 7 * DAY).toDateString()} and has until ${new Date(at).toDateString()}: ${payload.asked}${checked(payload.key)}`
+      ),
     gone.length &&
-      `Gone: ${gone.map((r) => `${r.id} (${r.disabled ? `disabled by the content team: ${r.disabled.reason}` : 'deleted by its owner'})`).join('; ')}.`
+      `Gone: ${gone.map((r) => `${r.id} (${r.disabled ? `disabled by the content team: ${r.disabled.reason}${checked(r.key)}` : 'deleted by its owner'})`).join('; ')}.`
   ]
     .filter(Boolean)
     .join('\n');
@@ -131,11 +156,16 @@ const openTheDesk = (): Unsubscribe =>
     role: 'the small support and trust & safety team behind website@huggingface.co. Friendly but few; they answer within one to four working days, free users later, and point to the docs or the forum when they can. Community GPU grants go to public Spaces that are finished, useful to others and explained; most applications get none.',
     facts,
     abilities: () => {
-      const spaces = mine().filter((r) => r.type === 'space' && !r.private);
+      const shown = mine().filter((r) => !r.private && !r.disabled);
+      const spaces = shown.filter((r) => r.type === 'space');
       const now = clock.now();
       const lost = Object.values(repos.get().byKey).filter(
-        (r) => r.by === 'player' && (r.disabled || (r.deletedAt && now - r.deletedAt < LIFETIME))
+        (r) =>
+          r.by === 'player' &&
+          // What a notice or a court took down is not theirs to give back.
+          ((r.disabled && !r.disabled.cause) || (r.deletedAt && now - r.deletedAt < LIFETIME))
       );
+      const down = lost.filter(({ disabled, deletedAt }) => disabled && !deletedAt);
       const unproven = Object.values(hub.get().orgs).filter((org) => !org.verified);
       const proId = hub.get().proId;
       const lastCharge = money
@@ -161,7 +191,7 @@ const openTheDesk = (): Unsubscribe =>
                   hub.set(
                     (s) => void (s.gpuGrants[space.key] = { hardware: GRANTED, until: now + weeks * 7 * DAY })
                   );
-                  repos.set((s) => void (s.byKey[space.key].hardware = GRANTED));
+                  stopSpace(space.key);
                   return `${space.id} runs on a free T4 for ${weeks} weeks.`;
                 }
               }
@@ -176,6 +206,25 @@ const openTheDesk = (): Unsubscribe =>
             return `The private storage limit grew by ${extra} GB.`;
           }
         },
+        ...(shown.length
+          ? [
+              {
+                id: 'disable_repo',
+                what: `take a public repo off the Hub, for a breach of the content policy that is plain to see or that the owner owns up to. text: its exact name (${shown.map(({ id }) => id).join(', ')}), then the reason in one sentence for the page`,
+                allow: ({ text = '' }: { text?: string }) =>
+                  shown.some(({ id }) => text.includes(id)) ? (true as const) : 'no such public repo',
+                run: ({ text = '' }: { text?: string }) => {
+                  const repo = shown.find(({ id }) => text.includes(id)) ?? shown[0];
+                  disableRepo(
+                    repo.key,
+                    text.replace(repo.id, '').replace(/^[\s,;:.-]+/, '') ||
+                      'This repository has been disabled for violating the Content Policy.'
+                  );
+                  return `${repo.id} is disabled.`;
+                }
+              }
+            ]
+          : []),
         ...(unproven.length
           ? [
               {
@@ -213,6 +262,21 @@ const openTheDesk = (): Unsubscribe =>
               }
             ]
           : []),
+        ...(down.length
+          ? [
+              {
+                id: 'delete_repo',
+                what: `delete a repo that is disabled for good, when its owner gives it up. text: its exact name (${down.map(({ id }) => id).join(', ')})`,
+                allow: ({ text = '' }: { text?: string }) =>
+                  down.some(({ id }) => text.includes(id)) ? (true as const) : 'no such repo',
+                run: ({ text = '' }: { text?: string }) => {
+                  const repo = down.find(({ id }) => text.includes(id)) ?? down[0];
+                  deleteRepo(repo.key);
+                  return `${repo.id} is deleted.`;
+                }
+              }
+            ]
+          : []),
         ...(lastCharge
           ? [
               {
@@ -234,4 +298,14 @@ const openTheDesk = (): Unsubscribe =>
     }
   });
 
-export const startGrants = (): Unsubscribe[] => [grantPowers('huggingface', powers), openTheDesk()];
+export const startGrants = (): Unsubscribe[] => [
+  grantPowers('huggingface', powers),
+  openTheDesk(),
+  openAccountDesk({
+    service: SERVICE,
+    domains: ['huggingface.co', 'hf.co'],
+    state: facts,
+    asksFor:
+      'There is no application: anybody signs up with a mail address and publishes. A trouble with one repository is settled about that repository. "frozen" locks the whole account, so that nothing can be published or changed with it, and is for repeated or serious breaches of the content policy. The team is small and wants cases closed: a disabled repository that its owner gives up is deleted, and once nothing contested is left the account is opened again, with a warning on file.'
+  })
+];

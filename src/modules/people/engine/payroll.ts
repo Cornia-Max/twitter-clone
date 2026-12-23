@@ -15,7 +15,7 @@ import { isInstalled } from '@/os/api';
 import { inHomeTime } from '@/world/brief';
 import { paycheck, sumLines } from './pay';
 import { leaveHoursIn, openFile, shock } from './staff';
-import { editFile, fileOf, isEmployed, nameOf, payroll } from './state';
+import { editFile, employeeById, fileOf, isEmployed, nameOf, payroll } from './state';
 import {
   addDays,
   addWorkdays,
@@ -171,6 +171,17 @@ export function yearToDate(
   return { grossCents, netCents, taxCents };
 }
 
+/** The sign-on bonus stands in a payroll that was missed and is still to be paid: it is not due a second time. */
+const signingIsOwed = (employeeId: Id, run: { payday: string }): boolean =>
+  payroll
+    .get()
+    .runs.some(
+      (r) =>
+        r.owedSince &&
+        r.payday < run.payday &&
+        r.rows.some((row) => row.employeeId === employeeId && row.bonusCents > 0)
+    );
+
 /** The part of a period somebody was employed, by working days. */
 export function partOf(period: { from: Day; to: Day }, startsAt: Ms, endedAt?: Ms): number {
   let [all, here] = [0, 0];
@@ -194,7 +205,8 @@ export function rowFor(
   const { setup } = payroll.get();
   const [from, to] = [parseDay(run.from)!, parseDay(run.to)!];
   const part = extra.part ?? partOf({ from, to }, e.startsAt, e.endedAt);
-  const bonusCents = (extra.bonusCents ?? 0) + (part > 0 && file.signingCents ? file.signingCents : 0);
+  const bonusCents =
+    (extra.bonusCents ?? 0) + (part > 0 && !signingIsOwed(e.id, run) ? (file.signingCents ?? 0) : 0);
   const grossCents = Math.round((e.salaryCents / PERIODS) * part) + bonusCents;
   const plan =
     part > 0 && !file.contractor && setup?.health
@@ -383,15 +395,17 @@ export function submitRun(
     if (fileOf(id)?.signingCents) editFile(id, (f) => void delete f.signingCents);
   cancelTask(`deadline:${run.id}`);
   cancelTask(`remind:${run.id}`);
+  const lands =
+    late || at > run.deadline
+      ? momentOf(addWorkdays(dayAt(at), 2), 6)
+      : momentOf(bankDay(parseDay(run.payday)!), 6);
   edit(run.id, (r) => {
     r.status = 'processing';
     r.rows = rows;
     r.debitCents = totals.debitCents;
     r.submittedAt = at;
+    r.arrivesAt = lands;
   });
-  const payday = parseDay(run.payday)!;
-  const lands =
-    late || at > run.deadline ? momentOf(addWorkdays(dayAt(at), 2), 6) : momentOf(bankDay(payday), 6);
   schedule('people.payday', { runId: run.id }, { at: Math.max(lands, at), key: `payday:${run.id}` });
   if (run.kind === 'regular' && !late) planNext(run);
   return { ok: true };
@@ -444,12 +458,17 @@ function fail(runId: Id, status: 'missed' | 'failed', at: Ms): void {
   );
 }
 
+/** Nothing is on its way to people who should have it by now. */
+export const isUnpaid = (r: PayrollRun): boolean => !!r.owedSince && r.status !== 'processing';
+
 const owed = (r: PayrollRun): Cents => r.rows.reduce((sum, row) => sum + row.netCents, 0);
-export function unpaidWages(): { cents: Cents; since?: Ms; people: number } {
+export function unpaidWages(): { cents: Cents; since?: Ms; people: number; arrivesAt?: Ms } {
   const runs = payroll.get().runs.filter((r) => r.owedSince);
   return {
     cents: runs.reduce((sum, r) => sum + owed(r), 0),
     since: runs.length ? Math.min(...runs.map((r) => r.owedSince!)) : undefined,
+    // Only when none of it is still waiting to be sent.
+    arrivesAt: runs.some(isUnpaid) ? undefined : runs.at(-1)?.arrivesAt,
     people: new Set(runs.flatMap((r) => r.rows.map(({ employeeId }) => employeeId))).size
   };
 }
@@ -483,7 +502,8 @@ function unpaid(run: PayrollRun, round: number, at: Ms): void {
     tryService('agency')?.stir({
       actorIds: [e.actorId],
       about: `${company} has not paid them ${usd(r.netCents)} for ${period}. It was due ${days ? `${plural(days, 'day')} ago` : 'today'}${people.length > 1 ? `, and ${plural(people.length - 1, 'colleague is', 'colleagues are')} waiting as well` : ''}. Rent and bills do not wait.${isEmployed(e) ? '' : ' They no longer work there.'}`,
-      within: 10 * HOUR
+      within: 10 * HOUR,
+      pressing: true
     });
   const wait = PATIENCE[round];
   if (wait)
@@ -502,8 +522,27 @@ function land(run: PayrollRun, at: Ms): void {
     delete r.owedSince;
   });
   cancelTask(`wages:${run.id}`);
-  for (const { employeeId } of run.rows)
-    if (wasOwed) shock(employeeId, 0.16, 20, 'the late salary finally arrived', at);
+  if (wasOwed) {
+    record({
+      text: `The late wages of ${dayText(parseDay(run.payday)!)} reached the accounts of the staff of ${currentCompany()?.name ?? 'the company'}: ${usd(owed(run))}.`,
+      who: run.rows.flatMap(({ employeeId }) => employeeById(employeeId)?.actorId ?? []),
+      weight: 0.4,
+      at
+    });
+    for (const { employeeId, netCents } of run.rows) {
+      shock(employeeId, 0.16, 20, 'the late salary has arrived in full, nothing is owed any more', at);
+      const e = employeeById(employeeId);
+      if (!e) continue;
+      const arrived = `${usd(netCents)}, due on ${dayText(parseDay(run.payday)!)}, came on ${dayText(dayAt(at), { weekday: true })}`;
+      noteAbout(e.actorId, `My late pay is in my account: ${arrived}.`, 6);
+      tryService('agency')?.stir({
+        pressing: true,
+        actorIds: [e.actorId],
+        about: `Their late pay is in their account now: ${arrived}. Nothing is owed to them any more.`,
+        within: 6 * HOUR
+      });
+    }
+  }
   if (run.rows.length)
     mailFromGusto(
       `Payday: ${plural(run.rows.length, 'person has', 'people have')} been paid`,
@@ -711,7 +750,7 @@ export const startPayroll = (): Unsubscribe[] => [
   }),
   onTask('people.wageClaim', ({ runId, round }, task) => {
     const run = runById(runId);
-    if (run?.owedSince) unpaid(run, round, task.at);
+    if (run?.owedSince && run.status !== 'processing') unpaid(run, round, task.at);
   }),
   onTask('people.gustoFee', ({ companyId }, task) => {
     const { setup } = payroll.get();

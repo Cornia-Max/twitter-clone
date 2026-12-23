@@ -16,6 +16,9 @@
   "pwd": [
    "pwd.py"
   ],
+  "resource": [
+   "resource.py"
+  ],
   "torch": [
    "torch/__init__.py",
    "torch/_abstract.py",
@@ -70,6 +73,8 @@
    "torch/nn/modules/batchnorm.py",
    "torch/nn/modules/container.py",
    "torch/nn/modules/conv.py",
+   "torch/nn/modules/dropout.py",
+   "torch/nn/modules/instancenorm.py",
    "torch/nn/modules/linear.py",
    "torch/nn/modules/loss.py",
    "torch/nn/modules/misc.py",
@@ -79,6 +84,7 @@
    "torch/nn/modules/rnn.py",
    "torch/nn/modules/sparse.py",
    "torch/nn/modules/transformer.py",
+   "torch/nn/modules/upsampling.py",
    "torch/nn/modules/utils.py",
    "torch/nn/parallel/__init__.py",
    "torch/nn/parallel/distributed.py",
@@ -98,6 +104,7 @@
    "torch/serialization.py",
    "torch/special.py",
    "torch/testing.py",
+   "torch/types.py",
    "torch/utils/__init__.py",
    "torch/utils/_pytree.py",
    "torch/utils/checkpoint.py",
@@ -106,6 +113,7 @@
    "torch/utils/data/dataset.py",
    "torch/utils/data/distributed.py",
    "torch/utils/data/sampler.py",
+   "torch/utils/model_zoo.py",
    "torch/utils/tensorboard.py",
    "torch/version.py"
   ]
@@ -113,6 +121,8 @@
  "stack": {
   "_stack": [
    "_stack/__init__.py",
+   "_stack/anyio_threads.py",
+   "_stack/arrow_files.py",
    "_stack/bnb.py",
    "_stack/chat.py",
    "_stack/hf_datasets.py",
@@ -125,6 +135,7 @@
    "_stack/terminal.py",
    "_stack/torch_extra.py",
    "_stack/unknown.py",
+   "_stack/vision.py",
    "_stack/weights.py",
    "_stack/wheels.py"
   ],
@@ -163,6 +174,7 @@
   ],
   "wandb": [
    "wandb/__init__.py",
+   "wandb/_cloud.py",
    "wandb/_data.py",
    "wandb/_run.py",
    "wandb/_settings.py",

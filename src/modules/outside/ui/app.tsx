@@ -3,6 +3,7 @@ import { os, setMode } from '@/os/api';
 import { useSize } from '@/ui/gestures';
 import { outside } from '../engine/state';
 import { Explore } from './explore';
+import { Travel } from './journey/travel';
 import { Plans } from './plans';
 import { SceneView } from './scene';
 import { Travelling } from './travelling';
@@ -30,7 +31,8 @@ export default function OutsideApp({ path, surface, navigate, back }: SurfacePro
   return (
     <div ref={root} className='relative size-full overflow-hidden font-google'>
       {width > 0 &&
-        (scene ? (
+        // A meeting that is over does not stand in the way of the ticket home.
+        (scene && (scene.status !== 'over' || !url.pathname.startsWith('/travel')) ? (
           <SceneView key={scene.id} scene={scene} wide={wide} />
         ) : url.pathname === '/plans' ? (
           <Plans
@@ -39,6 +41,8 @@ export default function OutsideApp({ path, surface, navigate, back }: SurfacePro
             onOpen={(id) => navigate(`/visit/${id}`)}
             onBack={back}
           />
+        ) : url.pathname.startsWith('/travel') ? (
+          <Travel url={url} navigate={navigate} back={back} />
         ) : trip && url.pathname === '/' ? (
           <Travelling key={trip.id} trip={trip} wide={wide} />
         ) : (

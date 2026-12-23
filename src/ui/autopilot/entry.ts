@@ -6,7 +6,7 @@ import { usd } from '@/world/money';
 export function useAutopilotLine(companyId: string): string {
   return autopilot.use((s) => {
     const pilot = s.pilots[companyId];
-    if (!pilot?.on) return pilot ? 'Stopped' : 'Off. It decides for you while you rest';
+    if (!pilot?.on) return pilot?.parting ? 'Stopped' : 'Off. Turn it on and it answers and decides for you';
     const open = s.asks.filter((a) => a.companyId === companyId && a.status === 'open').length;
     if (open) return `On. ${open} ${open === 1 ? 'question waits' : 'questions wait'} for you`;
     if (pilot.quiet) return 'On, but waiting';

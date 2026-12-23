@@ -26,6 +26,15 @@ export interface Draft {
   shares: number;
   second: { name: string; percent: number } | null;
   signature: string;
+  /** Where it is registered: a place of src/world/companies. Without it: where the player lives, or Delaware. */
+  place?: string;
+  /** Its form there. */
+  form?: string;
+  wants?: Record<string, { way: string; text: string }>;
+  /** Share capital in the money of the country. */
+  capital?: number;
+  /** The company of the player that owns this one. */
+  parent?: Id;
 }
 
 export const newDraft = (id: Id): Draft => ({

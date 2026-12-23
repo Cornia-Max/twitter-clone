@@ -1,3 +1,4 @@
+import { oneLine } from '@/brain/quote';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
@@ -137,7 +138,20 @@ export function factsFor(server: Server | undefined, now: Ms = clock.now()): str
           .slice(-14)
           .map(({ title, status, hours, dueAt, employeeId, result }) => {
             const who = Object.keys(server.members).find((id) => employeeOf(id)?.id === employeeId);
-            return `- ${title}: ${status}${status === 'doing' && hours ? `, due ${new Date(dueAt).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: getPlayer()?.home.timezone })}` : ''}, ${who ? `assigned to ${userOf(who).username}` : 'assigned'}${result ? `; result: ${result.slice(0, 160)}` : ''}`;
+            const said = result ? oneLine(result).slice(0, 220) : '';
+            const due = new Date(dueAt).toLocaleDateString('en-US', {
+              weekday: 'short',
+              month: 'short',
+              day: 'numeric',
+              timeZone: getPlayer()?.home.timezone
+            });
+            const stands = {
+              doing: `in the works${hours ? `, due ${due}` : ', only just taken on'}, nothing to show so far`,
+              blocked: `stuck, nothing written or made. They wait for the player's answer to this: ${said}`,
+              done: `handed in: ${said}`,
+              dropped: ''
+            }[status];
+            return `- ${title} (${who ? userOf(who).username : 'somebody'}): ${stands}`;
           })
           .join('\n')}\n</work>`
       );

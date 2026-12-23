@@ -10,6 +10,7 @@ import { refusedLately, startPursuit, usePursuits } from '../../deals/state';
 import { say } from '../../deals/talk';
 import { Area, Btn, Card, Chip, Fact, Label } from '../deals/look';
 import { stageName } from '../deals/room';
+import { useBuyer, WhoBuys } from '../deals/who-buys';
 import type { Listing } from '../../deals/listings';
 
 export function ListingPage({
@@ -120,11 +121,13 @@ function Contact({ l, navigate }: { l: Listing; navigate: (path: string) => void
   const refused = refusedLately(l.founder.id);
   const founder = getActor(l.founder.id);
   const open = l.access === 'granted';
+  const buyer = useBuyer();
   const request = (): void => {
     const p = startPursuit({
       companyId: l.founder.id,
       share: 1,
       listingId: l.id,
+      buyerId: buyer?.companyId,
       name: open ? l.name : `${l.type} startup`
     });
     if (l.access === 'none' || l.access === 'declined')
@@ -179,6 +182,7 @@ function Contact({ l, navigate }: { l: Listing; navigate: (path: string) => void
             Name, website and books are private until the founder lets you in. Say who you are and what you
             would do with it.
           </p>
+          <WhoBuys className='[--d-ink:#fff] [--d-tint:#ffffff22]' />
           <Label text={`Message from ${playerName()}`}>
             <Area
               name='request'

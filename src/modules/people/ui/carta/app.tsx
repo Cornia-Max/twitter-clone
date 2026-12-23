@@ -6,12 +6,12 @@ import { openApp } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { Donut } from '@/ui/charts';
 import { Menu } from '@/ui/menu';
-import { compact, shortDate, timeAgo } from '@/ui/format';
+import { shortDate, timeAgo } from '@/ui/format';
 import { signOut, useAccount } from '@/world/accounts';
 import { actors } from '@/world/actors';
 import { useAgreement } from '@/world/agreements';
 import { useCompany } from '@/world/company';
-import { fullyDiluted, priceRound } from '../../engine/captable';
+import { authorized, fullyDiluted, priceRound } from '../../engine/captable';
 import { investable, stepsOf } from '../../engine/investors';
 import { funding, investors, members } from '../../engine/state';
 import { usd } from '../../engine/words';
@@ -51,6 +51,12 @@ const PAGES = [
 ] as const;
 
 /** app.carta.com: who owns the company, and what the next round would do to that. */
+/** The open tab is seen as a whole on a narrow phone. Only the row moves, never the page. */
+const intoView = (tab: HTMLButtonElement | null): void => {
+  const row = tab?.parentElement;
+  if (tab && row) row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+};
+
 export default function Carta({ path, navigate, back }: SurfaceProps): React.JSX.Element {
   const account = useAccount(SERVICE);
   const company = useCompany();
@@ -103,6 +109,7 @@ export default function Carta({ path, navigate, back }: SurfaceProps): React.JSX
                   {PAGES.map(([to, label]) => (
                     <button
                       key={to}
+                      ref={at === to ? intoView : undefined}
                       type='button'
                       aria-current={at === to ? 'page' : undefined}
                       onClick={() => navigate(to)}
@@ -172,6 +179,7 @@ function CapTable({ company }: { company: Company }): React.JSX.Element {
   const all = fullyDiluted(company.holders);
   const rows = merged(company.holders.filter((h) => h.class !== 'safe'));
   const raised = company.holders.reduce((sum, h) => sum + (h.investedCents ?? 0), 0);
+  const paid = rows.reduce((sum, h) => sum + (h.investedCents ?? 0), 0);
   return (
     <Page wide title='Cap table'>
       <div className='grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_360px]'>
@@ -186,7 +194,7 @@ function CapTable({ company }: { company: Company }): React.JSX.Element {
               }))}
               format={count}
             >
-              <span className='text-[13px] text-(--g-soft)'>{compact(all)} shares</span>
+              <span className='text-[13px] text-(--g-soft)'>{(all / 1e6).toFixed(1)}M shares</span>
             </Donut>
           ) : (
             <p className='text-[15px] text-(--g-soft)'>No shares have been issued.</p>
@@ -196,7 +204,7 @@ function CapTable({ company }: { company: Company }): React.JSX.Element {
           <Facts
             rows={[
               ['Fully diluted', count(all)],
-              ['Authorized', count(company.sharesAuthorized)],
+              ['Authorized', count(authorized(company))],
               ['Total raised', usd(raised)],
               [
                 'Last valuation',
@@ -217,7 +225,7 @@ function CapTable({ company }: { company: Company }): React.JSX.Element {
             percent(all ? h.shares / all : 0),
             h.investedCents ? usd(h.investedCents) : ''
           ])}
-          foot={['Total', '', count(all), all ? '100.00%' : '', raised ? usd(raised) : '']}
+          foot={['Total', '', count(all), all ? '100.00%' : '', paid ? usd(paid) : '']}
         />
       </div>
       {safes.length > 0 && (

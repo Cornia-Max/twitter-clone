@@ -1,4 +1,4 @@
-name: Checks 🚀
+name: Checks
 
 on:
   push:
@@ -14,28 +14,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: 🧪 Prettier
+          - name: Prettier
             run: npm run format
-          - name: ✅ ESLint
+          - name: ESLint
             run: npm run lint
-          - name: 🔷 Types
+          - name: Types
             run: npm run typecheck
-          - name: 🔬 Tests
+          - name: Tests
             run: npm test
-          - name: 📦 Build
+          - name: Build
             run: npm run build
     steps:
-      - name: ⬇️ Checkout repo
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 🟢 Node
+      - name: Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - name: 📥 Download deps
+      - name: Install
         run: npm ci
 
-      - name: 🏃 Run
+      - name: ${{ matrix.name }}
         run: ${{ matrix.run }}

@@ -6,6 +6,7 @@ import { actorCard, getActor } from '@/world/actors';
 import { agreements, getAgreement, offerAgreement } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { deliverEmail, mail, playerEmail } from '@/world/comms';
+import { companyAddress, roleTowards } from '@/world/inname';
 import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
 import { talkWith } from '@/world/partners';
@@ -164,7 +165,12 @@ const lyingThere = (actorId: Id): Id | undefined =>
 
 /** Drafts and sends. Null when they came back with a question instead, or the deal cannot be done in this world. */
 export async function draftContract(ordered: DraftOrder, at: Ms = clock.now()): Promise<Agreement | null> {
-  const order = { ...ordered, previousId: ordered.previousId ?? lyingThere(ordered.actorId) };
+  const order = {
+    ...ordered,
+    // Whoever wrote to them from the mailbox of a company signs for that company.
+    companyId: ordered.companyId ?? roleTowards(ordered.actorId)?.companyId,
+    previousId: ordered.previousId ?? lyingThere(ordered.actorId)
+  };
   const actor = getActor(order.actorId);
   if (!actor?.simulatable || !playerEmail()) return null;
   const means = meansOf(actor, order.companyId);
@@ -192,6 +198,7 @@ export async function draftContract(ordered: DraftOrder, at: Ms = clock.now()): 
   if (!draft.agreed || lopsided || (!terms.obligations.length && terms.kind !== 'nda')) {
     if (!draft.agreed && draft.message.trim())
       deliverEmail({
+        to: (order.companyId && companyAddress(order.companyId)) || undefined,
         from,
         actorId: actor.id,
         subject: draft.title.trim() || 'Before we send a contract',

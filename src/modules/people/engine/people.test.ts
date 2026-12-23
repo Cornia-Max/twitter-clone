@@ -18,7 +18,17 @@ import { proposeInterview } from './interviews';
 import { inventInvestors, putOffer, readRound, readSafe } from './investors';
 import { postJob } from './jobs';
 import { makeOffer, offerBlock } from './offers';
-import { changeSetup, firstPaydays, nextRun, setUpPayroll, totalsOf, unpaidWages } from './payroll';
+import {
+  changeSetup,
+  draftRows,
+  firstPaydays,
+  isUnpaid,
+  nextRun,
+  setUpPayroll,
+  submitRun,
+  totalsOf,
+  unpaidWages
+} from './payroll';
 import {
   candidateOf,
   candidatesFor,
@@ -376,6 +386,22 @@ describe('payroll', () => {
     expect(reminded.length).toBeGreaterThan(2);
     expect(reminded[0][0].actorIds).toEqual([e.actorId]);
     expect(id).toBe(e.id);
+  });
+
+  it('is quiet again once the late pay is on its way, and owes the sign-on bonus only once', async () => {
+    withPayroll();
+    await hire(7, 400_000);
+    await pass(12 * DAY, 6 * HOUR);
+    await pass(12 * DAY, 6 * HOUR);
+    const late = payroll.get().runs.find(isUnpaid)!;
+    expect(late.rows[0].bonusCents).toBe(400_000);
+    expect(draftRows(nextRun()!)[0].bonusCents).toBe(0);
+    for (const { id } of payroll.get().runs.filter(isUnpaid)) expect(submitRun(id)).toEqual({ ok: true });
+    expect(isUnpaid(payroll.get().runs.find(({ id }) => id === late.id)!)).toBe(false);
+    expect(unpaidWages().arrivesAt).toBeGreaterThan(clock.now());
+    await pass(5 * DAY, 6 * HOUR);
+    expect(unpaidWages().cents).toBe(0);
+    expect(draftRows(nextRun()!)[0].bonusCents).toBe(0);
   });
 
   it('pays the last days and the severance at once', async () => {

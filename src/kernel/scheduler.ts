@@ -115,6 +115,21 @@ function bringForward(tasks: Task[], within: Ms): void {
   if (sooner) slice.set((draft) => tasks.forEach(({ id }, i) => void (draft.tasks[id].at = sooner[i])));
 }
 
+/** What could not be done for want of something that is there again now: tried at once, one after the other. */
+export function retryNow(types: string[]): void {
+  const now = clock.now();
+  const waiting = Object.values(slice.get().tasks)
+    .filter(
+      ({ id, type, since, at }) => since !== undefined && at > now && types.includes(type) && !running.has(id)
+    )
+    .sort((a, b) => a.at - b.at);
+  if (!waiting.length) return;
+  slice.set((draft) => {
+    for (const [turn, { id }] of waiting.entries())
+      draft.tasks[id].at = Math.min(draft.tasks[id].at, now + turn * SECOND);
+  });
+}
+
 /** Moments that lie later than `within` from now, moved into that time without overtaking each other. */
 export function squeeze(moments: Ms[], within: Ms, now: Ms): Ms[] | undefined {
   if (!moments.some((at) => at > now + within)) return;

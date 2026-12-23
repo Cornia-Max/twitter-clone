@@ -146,7 +146,7 @@ function Keys(): React.JSX.Element {
       >
         <Input
           aria-label='Name of the new key'
-          placeholder='What is it for? e.g. training machine'
+          placeholder='e.g. training machine'
           value={name}
           maxLength={60}
           onChange={(event) => setName(event.target.value)}

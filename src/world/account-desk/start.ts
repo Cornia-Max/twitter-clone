@@ -6,6 +6,7 @@ import { rng } from '@/kernel/rng';
 import { getActor } from '../actors';
 import { inHomeTime } from '../brief';
 import { mail } from '../comms';
+import { inDispute } from '../dispute';
 import { usd } from '../money';
 import { inTalks, talkWith, TOGETHER } from '../partners';
 import { grantPowers } from '../powers';
@@ -91,6 +92,7 @@ async function work(actor: Actor, request: ConverseRequest, lane: Parameters<typ
   const last = request.transcript.findLast(({ from }) => from === 'player')?.text ?? '';
   if (!fileOf(actor.id) && request.channel !== 'email' && !BUSINESS.test(last)) return undefined;
   if (endsInContract(actor, last)) return undefined;
+  if (inDispute(actor.id, request.transcript.map(({ text }) => text).join('\n'))) return undefined;
   // A second message before the first was answered: whoever reads it knows what they had already decided.
   await applyDecided(actor.id);
   const said = request.transcript.map(({ text }) => text).join('\n');

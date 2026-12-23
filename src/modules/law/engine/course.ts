@@ -140,7 +140,11 @@ async function fileTheirs(file: LegalCase, at: Ms, since: Ms): Promise<void> {
         what: `the ${file.track === 'small' ? 'short claim for small claims court' : 'complaint'} against ${file.defendant.name}: the parties, then numbered allegations with dates and quotes, then the cause of action. The demand itself is added by the form.`,
         words: file.track === 'small' ? 110 : 280
       }),
-    () => `1. ${file.facts.replace(/\n+/g, ' ')}\n2. This is a claim for ${file.cause}.`
+    () =>
+      [...file.facts.split(/\n+/), `This is a claim for ${file.cause}.`]
+        .filter(Boolean)
+        .map((fact, i) => `${i + 1}. ${fact}`)
+        .join('\n')
   );
   lodge(file.id, { text, at });
 }

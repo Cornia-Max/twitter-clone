@@ -200,7 +200,7 @@ export function Notice({
   return (
     <div
       role={kind === 'error' ? 'alert' : undefined}
-      className={cn('border-l-4 px-4 py-3 text-sm leading-6', {
+      className={cn('border-l-4 px-4 py-3 text-sm leading-6 wrap-anywhere', {
         'border-(--teal) bg-(--teal-soft)': kind === 'info',
         'border-(--red) bg-[#fdeeec] text-[#a32a1b]': kind === 'error',
         'border-(--green) bg-[#eef7ec] text-[#2f6a21]': kind === 'good',

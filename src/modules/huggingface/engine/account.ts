@@ -13,7 +13,7 @@ import { cancelSubscription, subscribe } from '@/world/money';
 import { findOrg, orgActor } from '@/world/orgs';
 import { continueWithGoogle } from '@/os/api';
 import { getHub } from '../data/client';
-import { domainOf, me, SERVICE } from './me';
+import { domainOf, lockOf, me, SERVICE } from './me';
 import { usernameProblem } from './names';
 import { hub, pathOf, tell, typeOf } from './state';
 import { repoIdOf } from './threads';
@@ -108,6 +108,9 @@ onTask('huggingface.confirm', ({ accountId }) => {
 });
 
 export const isConfirmed = (account: SimAccount | null): boolean => account?.data?.confirmed !== false;
+
+/** Creates repositories and takes part in discussions. */
+export const mayPost = (account: SimAccount | null): boolean => isConfirmed(account) && !lockOf(account);
 
 export function confirmEmail(token: string): 'ok' | 'invalid' {
   const account = accountsOf(SERVICE).find(({ data }) => data?.confirmToken === token);
@@ -242,8 +245,10 @@ export function decide(key: RepoKey, actorId: string | null, status: 'accepted' 
     const gate = s.gates.find((g) => g.key === key && (g.actorId ?? null) === actorId && g.status !== status);
     if (gate) gate.status = status;
   });
-  if (actorId && getActor(actorId))
+  if (actorId && getActor(actorId)) {
     noteAbout(actorId, `${status} my request to use ${repoIdOf(key)}`, status === 'accepted' ? 3 : -6);
+    schedule('huggingface.visit', { key }, { in: chaos.float(5, 40) * HOUR, key: `hf.visit:${key}` });
+  }
 }
 
 /** Paid is paid: PRO lasts until the end of the month it was paid for. */

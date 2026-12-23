@@ -410,6 +410,8 @@ export interface PropertyService {
   /** Fee of the town for the building works. */
   permitFeeCents(project: Project): Cents;
   filePermit(projectId: Id, source: PaySource): Result;
+  /** Thieves were on the building site at night. */
+  robbed?(projectId: Id, loss: { what: string; days: number; at: Ms }): void;
   attendHearing(projectId: Id): Result;
   decideChange(projectId: Id, changeId: Id, approve: boolean, source: PaySource): Result;
   handover(projectId: Id): Result;

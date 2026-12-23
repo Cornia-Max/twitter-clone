@@ -2,7 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { useCompany } from '@/world/company';
 import { LICENSES } from '../../data/facets';
-import { createOrg, isConfirmed, nameProblem } from '../../engine/account';
+import { createOrg, mayPost, nameProblem } from '../../engine/account';
 import { namespaces, useMe } from '../../engine/me';
 import { nounOf, repoNameProblem, tidyName } from '../../engine/names';
 import { createRepo } from '../../engine/repos';
@@ -110,7 +110,7 @@ export function NewRepo({ type }: { type: RepoType }): React.JSX.Element {
       text={TEXT[type]}
       icon={`${type}s`}
     >
-      {!isConfirmed(me) ? (
+      {!mayPost(me) ? (
         <Confirm />
       ) : (
         <form
@@ -306,7 +306,7 @@ export function NewRepo({ type }: { type: RepoType }): React.JSX.Element {
               {
                 value: true,
                 label: 'Private',
-                icon: 'settings' as const,
+                icon: 'lock' as const,
                 hint: `Only you (personal) or members of your organization (organization) can see and commit to this ${noun}.`
               }
             ].map(({ value, label, icon, hint }) => (
@@ -358,7 +358,7 @@ export function NewOrg(): React.JSX.Element {
       text='Share your models, datasets and Spaces with your team, under one name.'
       icon='orgs'
     >
-      {!isConfirmed(me) ? (
+      {!mayPost(me) ? (
         <Confirm />
       ) : (
         <form

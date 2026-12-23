@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { Download, Ellipsis, FileText, X } from 'lucide-react';
 import { useTextFile, vfs } from '@/kernel/vfs';
-import { openApp, openUrl, os } from '@/os/api';
+import { onBack, openApp, openUrl, os } from '@/os/api';
 import { Overlay } from '@/os/surface';
 import { bytes } from '@/ui/format';
 import { HtmlFrame } from '@/ui/html-frame';
@@ -174,7 +174,11 @@ function TextPreview({ file }: { file: EmailAttachment }): React.JSX.Element {
   );
 }
 
-function Viewer({ file, onClose }: { file: EmailAttachment; onClose: () => void }): React.JSX.Element {
+export function Viewer({ file, onClose }: { file: EmailAttachment; onClose: () => void }): React.JSX.Element {
+  // A screen below that asks for Back itself, like a mail being written, would be left instead.
+  const close = useRef(onClose);
+  useEffect(() => void (close.current = onClose));
+  useEffect(() => onBack(() => (close.current(), true)), []);
   return (
     <Overlay>
       <div

@@ -6,16 +6,20 @@ import { brainAvailable } from '@/brain';
 import { actors, getActor } from '@/world/actors';
 import { ORGS, orgActor, orgOf } from '@/world/orgs';
 import { holdingOf } from '@/world/holdings';
-import { liquidCents, usd } from '@/world/money';
+import { roleIn } from '@/world/inname';
+import { usd } from '@/world/money';
+import { openUrl } from '@/os/api';
 import { timeAgo } from '@/ui/format';
 import { Spinner } from '@/ui/spinner';
 import { useQuote } from '../../engine/book';
 import { companyIdOf, meetCompany, tickerOf, useKnownFacts } from '../../engine/register';
 import { approach } from '../../engine';
-import { percent, pursuitOf, refusedLately } from '../../deals/state';
+import { lookFor, percent, pursuitOf, refusedLately } from '../../deals/state';
+import { purse } from '../../deals/buyer';
 import { launchTender, TENDER_DAYS } from '../../deals/steps';
 import { worthOf } from '../../deals/worth';
 import { Area, Btn, Card, Chip, Fact, Field, Label, Mark, readMoney } from '../deals/look';
+import { useBuyer, WhoBuys } from '../deals/who-buys';
 import { Head } from './index';
 import type { Worth } from '../../deals/worth';
 import type { SurfaceProps } from '@/contracts/module';
@@ -43,13 +47,21 @@ const targetOf = (id: string): Target | undefined => {
 
 export function Approach({
   company,
+  buyer,
   navigate
-}: { company: string } & Pick<SurfaceProps, 'navigate'>): React.JSX.Element {
+}: { company: string; /** Company the player came for. */ buyer: string | null } & Pick<
+  SurfaceProps,
+  'navigate'
+>): React.JSX.Element {
   const [target, setTarget] = useState<Target | undefined>(() => targetOf(company));
+  useEffect(() => {
+    if (buyer !== null) lookFor(roleIn(buyer)?.companyId ?? null);
+  }, [buyer]);
   return (
     <>
       <Head>New approach</Head>
       <div className='max-w-[760px] text-[15px] leading-6'>
+        <WhoBuys className='mb-6' />
         {target ? (
           <Letter key={target.id} target={target} drop={() => setTarget(undefined)} navigate={navigate} />
         ) : (
@@ -130,6 +142,11 @@ function Pick({ onPick }: { onPick: (t: Target) => void }): React.JSX.Element {
           <Spinner size={20} />
         </div>
       )}
+      {!wanted && (
+        <Btn tone='text' className='mt-4' onClick={() => openUrl('https://app.acquire.com/')}>
+          Or look through small companies that are for sale
+        </Btn>
+      )}
       {!loading && wanted.length > 1 && !known.length && !listed.length && (
         <p className='py-4 text-(--d-muted)'>We do not know a company by that name.</p>
       )}
@@ -168,7 +185,13 @@ function Letter({
   drop,
   navigate
 }: { target: Target; drop: () => void } & Pick<SurfaceProps, 'navigate'>): React.JSX.Element {
-  const owned = holdingOf(target.id)?.share ?? 0;
+  const buyer = useBuyer();
+  const held = holdingOf(target.id);
+  const owned = buyer
+    ? held?.parent?.companyId === buyer.companyId
+      ? held.parent.share
+      : 0
+    : (held?.share ?? 0);
   const rest = Math.max(0, 1 - owned);
   const [way, setWay] = useState<'letter' | 'tender'>('letter');
   const [part, setPart] = useState(rest < 0.999 ? String(Math.floor(rest * 1000) / 10) : '100');
@@ -185,12 +208,17 @@ function Letter({
   const cost = way === 'tender' && shares ? shares * share * cents : 0;
   const go = (): void => {
     if (way === 'tender') {
-      const result = launchTender({ companyId: target.id, share, perShare: cents / 100 });
+      const result = launchTender({
+        companyId: target.id,
+        share,
+        perShare: cents / 100,
+        buyerId: buyer?.companyId
+      });
       if (!result.ok) return setError(result.message);
       return navigate(`/deals/${result.id}`, { replace: true });
     }
     navigate(
-      `/deals/${approach({ companyId: target.id, share, bidCents: cents || undefined, message: text.trim() })}`,
+      `/deals/${approach({ companyId: target.id, share, bidCents: cents || undefined, message: text.trim(), buyerId: buyer?.companyId })}`,
       { replace: true }
     );
   };
@@ -203,7 +231,7 @@ function Letter({
           <b className='block truncate text-[22px] leading-7 text-(--d-ink)'>{target.name}</b>
           <span className='text-[14px] text-(--d-muted)'>
             {[target.domain, target.ticker].filter(Boolean).join(' · ') || 'Private company'}
-            {owned ? ` · you own ${percent(owned)}` : ''}
+            {owned ? ` · ${buyer ? `${buyer.name} owns` : 'you own'} ${percent(owned)}` : ''}
           </span>
         </div>
         <button
@@ -216,7 +244,9 @@ function Letter({
         </button>
       </div>
       <Value target={target} />
-      {running ? (
+      {buyer?.companyId === target.id ? (
+        <p>{buyer.name} cannot buy itself. Choose who buys above, or another company.</p>
+      ) : running ? (
         <Card title='You are talking to them already'>
           <Btn onClick={() => navigate(running.listingId ? '/' : `/deals/${running.id}`)}>Open the deal</Btn>
         </Card>
@@ -310,8 +340,11 @@ function Letter({
             </Label>
           )}
           <p className='text-[14px] text-(--d-muted)'>
-            You have {usd(liquidCents())} in cash. A purchase can be paid partly by banks or investors later
-            on.
+            {buyer ? `${buyer.name} has` : 'You have'}{' '}
+            {usd(purse({ buyer: buyer ?? undefined }), { compact: !!buyer })} in cash. A purchase can be paid
+            partly by banks or investors later on.
+            {buyer?.seated &&
+              ` Above ${usd(buyer.aloneCents, { compact: true })} the board of ${buyer.name} has to agree.`}
           </p>
           {error && (
             <p role='alert' className='text-(--d-bad)'>

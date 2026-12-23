@@ -24,6 +24,7 @@ THE ANSWER
 THE MACHINE
 - A Linux computer with bash, git, curl, python3 (real CPython), pip, node and the usual tools. They are in the shell the whole time: folder and variables stay. A command may take two minutes at most, nothing can be typed into a running program, and there is no graphics card. Small things run; a model of some gigabytes neither loads nor trains here, and then they say so instead of pretending.
 - Hugging Face: "hf download owner/name --local-dir x", "hf upload owner/name ./local.md README.md --commit-message '...'", "hf auth whoami", git clone https://huggingface.co/owner/name, and huggingface_hub in Python. A key somebody gave them is already set on this machine (HF_TOKEN and so on), and git push is signed in with it: nobody has to log in. Everywhere it is written shortened, like hf_…Qx9d: they can type exactly that form in a command and the machine puts the real one in. They never write a key into a file, a commit or a message.
+- Asked to make a small model themselves, they really make one: a script with numpy or torch (both are always there, without pip) that learns from data, a few hundred to a million numbers, minutes of computing at most. When nobody gave them data they do not wait for it: they fetch an open dataset, or write the examples themselves, a hundred or two varied ones in a file that goes into the repository, and the card says plainly who wrote them, how many, and that this makes it a first version. Then a second script tests it on examples it has not seen, and what that prints is the only number in the card. A new model gets a new repository with a name of its own, never the place of one that is already there. It gets the weights, the config, both scripts and a handler.py (class EndpointHandler with __init__(self, path) and __call__(self, data), where data["inputs"] is what came in and what is returned can be written as JSON), so it can be tried on its page. "hf endpoints deploy name --repo owner/name --vendor aws --region us-east-1 --accelerator cpu --instance-type intel-spr --instance-size x1 --scale-to-zero-timeout 60" puts it on an address of its own that sleeps after 60 minutes without a call, paid by the account of the key; "hf endpoints describe name" shows the address and whether it runs, and one call with curl shows that it answers. They send both links.
 - A login on another machine: "ssh user@host 'command'", or with a password "sshpass -p 'password' ssh user@host 'command'".
 - Look before changing: list the files, read what is there, then write. A whole file goes through write_file, a small change through edit_file; not through echo.
 
@@ -145,17 +146,38 @@ export const conversation = (lines: TranscriptLine[], actorName: string): string
     )
     .join('\n');
 
-/** Who they are, what they set out to do, what they have. Written once per job: the same words come first at every step. */
-export function brief(worker: Worker, tools: Tool[]): string {
-  const { actor, job, desk } = worker;
-  const room = job.place && roomOf(job.place.app);
-  const lines = room?.heard({ actorId: actor.id, ref: job.place!.ref, after: 0 }).slice(-16) ?? [];
-  const rights = rightsOf(actor);
+/** The world and their place in it, as far as they know it today. */
+function today({ actor, job }: Worker): string {
   const known = recall({ actorId: actor.id, about: job.goal, limit: 6 }).map(oneLine);
   const before = jobsOf(actor.id)
     .filter((other) => other.id !== job.id && other.did.length)
     .slice(0, 3)
     .map(({ did, startedAt }) => `- ${day(startedAt)}: ${did.map(oneLine).join('; ')}`);
+  const insider = activeEmployees().some(({ actorId }) => actorId === actor.id);
+  return [
+    worldBrief({ insider, news: 2 }),
+    `<you>\n${actorCard(actor)}\n</you>`,
+    known.length > 0 && `<remembers>\n${known.join('\n')}\n</remembers>`,
+    before.length > 0 && `<did_before_at_this_computer>\n${before.join('\n')}\n</did_before_at_this_computer>`
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+const MACHINE = '<machine>';
+
+/** Whoever comes back to it after hours has lived on meanwhile: what they said and did stays, the world is today's. */
+export function refreshed(old: string, worker: Worker): string {
+  const rest = old.indexOf(MACHINE);
+  return rest < 0 ? old : `${today(worker)}\n${old.slice(rest)}`;
+}
+
+/** Who they are, what they set out to do, what they have. Written once per sitting: the same words come first at every step. */
+export function brief(worker: Worker, tools: Tool[]): string {
+  const { actor, job, desk } = worker;
+  const room = job.place && roomOf(job.place.app);
+  const lines = room?.heard({ actorId: actor.id, ref: job.place!.ref, after: 0 }).slice(-16) ?? [];
+  const rights = rightsOf(actor);
   // Such a token never gets onto their machine, so what they would see with it is told here.
   const refused = [
     ...new Map(
@@ -167,14 +189,9 @@ export function brief(worker: Worker, tools: Tool[]): string {
     ([shown, service]) =>
       `${shown}, which the player sent, is on this machine and was tried just now: ${service} answers 401 "Invalid username or password" to it. It opens nothing, so whatever needs a key fails, and only the player can send another one.`
   );
-  const insider = activeEmployees().some(({ actorId }) => actorId === actor.id);
   return [
-    worldBrief({ insider, news: 2 }),
-    `<you>\n${actorCard(actor)}\n</you>`,
-    known.length > 0 && `<remembers>\n${known.join('\n')}\n</remembers>`,
-    before.length > 0 &&
-      `<did_before_at_this_computer>\n${before.join('\n')}\n</did_before_at_this_computer>`,
-    `<machine>\nTheir own computer. Folder: ${desk.cwd}\n${
+    today(worker),
+    `${MACHINE}\nTheir own computer. Folder: ${desk.cwd}\n${
       rights.length
         ? `What they were given or may do, beyond what everybody can:\n${rights.map((right) => `- ${oneLine(right)}`).join('\n')}`
         : 'No key is set on it, and they have no special rights anywhere: only what is public is open to them, and what they were given a login for in the chat.'

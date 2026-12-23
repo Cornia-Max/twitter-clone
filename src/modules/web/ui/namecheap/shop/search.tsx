@@ -247,7 +247,7 @@ export function Results({ query, go }: { query: string; go: Go }): React.JSX.Ele
   return (
     <div className='mx-auto max-w-4xl px-4 py-8'>
       <SearchBox key={query} start={query} go={go} />
-      {wantedTld && !TLDS[wantedTld] && typed && (
+      {/^[\p{L}\p{N}.-]+$/u.test(wantedTld) && !TLDS[wantedTld] && typed && (
         <div className='mt-5'>
           <Notice kind='warning'>.{wantedTld} domains are not sold here. These endings are.</Notice>
         </div>

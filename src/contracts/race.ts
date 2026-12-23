@@ -12,6 +12,9 @@ export interface Lab {
   momentum: number;
 }
 
+/** On what terms weights are given away. 'own': the maker's conditions, 'research': no business with it. */
+export type OpenLicense = 'apache-2.0' | 'mit' | 'own' | 'research';
+
 export interface LabModel {
   id: string;
   labId: Id;
@@ -22,6 +25,8 @@ export interface LabModel {
   inputPerMUsd: number;
   outputPerMUsd: number;
   openWeights: boolean;
+  /** On what terms, where its maker opened the weights in this world. */
+  license?: OpenLicense;
   params?: number;
   blurb: string;
   /** 'mirrored' for models that exist in reality, 'simulated' for releases that happen only in this world. */

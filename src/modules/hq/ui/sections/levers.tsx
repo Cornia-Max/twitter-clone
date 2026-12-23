@@ -67,7 +67,7 @@ function HoldRow({ hold, firm }: { hold: Hold; firm: Id }): React.JSX.Element {
         <p className='font-medium'>
           {gripOf(hold.grip).name}: {hold.thing}
         </p>
-        <p className={cn('text-[12.5px]', QUIET)}>
+        <p className={cn('text-[12.5px] first-letter:uppercase', QUIET)}>
           {modeOf(hold.grip, hold.mode).what}
           {hold.countries?.length ? ` (${hold.countries.join(', ')})` : ''}.{' '}
           {isOn(hold) ? `Until ${fullDate(hold.until)}` : `Starts ${fullDate(hold.from)}`}
@@ -340,6 +340,7 @@ function Decide({ onto, onDone }: { onto?: Id; onDone: () => void }): React.JSX.
             {draft.inDays ? `Starts in ${draft.inDays} days, for` : 'Starts at once, for'} {draft.days} days
             {draft.countries.length ? `, in ${draft.countries.join(', ')}` : ''}.
           </p>
+          {draft.missing && <p className={cn('leading-[1.5]', QUIET)}>{draft.missing}</p>}
           <ul className='space-y-3.5'>
             {draft.voices.map((one) => (
               <li key={one.name} className='flex gap-3'>
@@ -355,10 +356,12 @@ function Decide({ onto, onDone }: { onto?: Id; onDone: () => void }): React.JSX.
               </li>
             ))}
           </ul>
-          <p className='leading-[1.5]'>
-            <span className='font-medium'>What it costs you: </span>
-            {draft.price}
-          </p>
+          {draft.price && (
+            <p className='leading-[1.5]'>
+              <span className='font-medium'>What it costs you: </span>
+              {draft.price}
+            </p>
+          )}
           <Area
             label='What you say publicly'
             value={draft.said}

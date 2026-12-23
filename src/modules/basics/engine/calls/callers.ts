@@ -75,7 +75,10 @@ export function spoke(actorId: Id): string {
   const lines = last.lines
     .filter(({ from }) => from === 'player' || from === 'them')
     .slice(-14)
-    .map(({ from, text }) => `${from === 'player' ? playerName() : them}: "${text.slice(0, 260)}"`);
+    .map(
+      ({ from, text, bot }) =>
+        `${bot ? `${playerName()}'s assistant, a bot that may decide for them,` : from === 'player' ? playerName() : them}: "${text.slice(0, 260)}"`
+    );
   return `${inHomeTime(last.at, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}, ${
     last.direction === 'in' ? `${them} rang ${playerName()}` : `${playerName()} rang`
   }. What was said there holds as if it had been written:\n${lines.join('\n')}`;

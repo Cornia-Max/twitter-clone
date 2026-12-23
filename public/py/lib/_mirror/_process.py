@@ -31,7 +31,7 @@ def _as_module(words):
 def _start(line, cwd=None, env=None, stdin=None, terminal=None):
     return _mirror.call('shell.start', {'line': line, 'cwd': os.path.abspath(cwd or os.getcwd()),
                                         'env': dict(os.environ if env is None else env), 'stdin': stdin,
-                                        'terminal': terminal})
+                                        'terminal': terminal, 'pid': os.getpid()})
 
 
 def _read(pid, wait_ms=1000):

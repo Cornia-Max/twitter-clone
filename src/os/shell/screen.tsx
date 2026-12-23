@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import cn from 'clsx';
 import { motion, useTransform } from 'framer-motion';
 import { os, osUi, systemBack } from '../api';
 import { SystemOverlays } from '../overlays';
+import { CallStrip, useStrip } from '@/ui/autopilot/call/strip';
 import { accentVars, Wallpaper } from '../wallpapers';
 import { AppWindows, SetupWindow } from './app-windows';
 import { EdgeBack, GestureNav } from './gesture-nav';
@@ -72,6 +73,12 @@ export function Screen({
   setup?: React.ReactNode;
 }): React.JSX.Element {
   const awake = !metrics.starting;
+  const strip = useStrip();
+  // While Autopilot is on the phone everything makes room for the green line below the clock.
+  const lower = useMemo(
+    () => (strip ? { ...metrics, statusBar: `calc(${metrics.statusBar} + ${strip}px)` } : metrics),
+    [metrics, strip]
+  );
   const { theme, wallpaper } = os.use((s) => ({ theme: s.theme, wallpaper: s.wallpaper }));
   const [screen, setScreen] = useState<HTMLElement | null>(null);
   const attach = useCallback((el: HTMLDivElement | null) => {
@@ -106,12 +113,15 @@ export function Screen({
         {screen && (
           <>
             <Backdrop />
-            {!setup && (awake ? <Launcher /> : <Starting />)}
-            <RecentsBackdrop />
-            {awake && <AppWindows />}
+            <MetricsContext.Provider value={lower}>
+              {!setup && (awake ? <Launcher /> : <Starting />)}
+              <RecentsBackdrop />
+              {awake && <AppWindows />}
+            </MetricsContext.Provider>
             <Recents />
             {awake && <Taskbar />}
             {setup && <SetupWindow>{setup}</SetupWindow>}
+            {!setup && awake && <CallStrip top={metrics.statusBar} />}
             {awake && <HeadsUp />}
             {!setup && <EdgeBack screen={screen} />}
             {!setup && <LockScreen />}

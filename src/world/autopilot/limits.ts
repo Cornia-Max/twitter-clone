@@ -33,12 +33,14 @@ const ALWAYS: Partial<Record<Kind, string>> = {
   dismissal: 'Letting somebody go is your decision.',
   closing: 'Closing an account is your decision.',
   deleting: 'What is deleted for good is your decision.',
-  police_or_court: 'This is about the police or a court.',
-  press: 'What the press prints is hard to take back.'
+  police_or_court: 'This is about the police or a court.'
 };
 
+/** What is the player's own whatever they set, and why. */
+export const alwaysTheirs = (kind: Kind): string | undefined => ALWAYS[kind];
+
 const COURT =
-  /\b(lawyers?|attorneys?|legal action|law ?suit|sued?|suing|subpoena|court|litigation|cease and desist|police|warrant|indictment|injunction|regulator)\b/i;
+  /\b(lawyers?|attorneys?|legal action|law ?suit|sued?|suing|subpoena|(?:in|to|before|small claims) court|court (?:order|date|hearing)|litigation|cease and desist|police|warrant|indictment|injunction)\b/i;
 const SHARES =
   /\b(sell (?:you )?(?:the|my|our|this) (?:company|business)|acqui(?:re|sition)|(?:\d+(?:\.\d+)?\s?%|percent|shares?|stake|equity) (?:of|in) (?:the|my|our|your) (?:company|business))\b/i;
 const GUILT =
@@ -54,7 +56,14 @@ const MODELS =
   /\b(?:(?:pre-?|re)?train(?:ing)? (?:a |an |the |our |new |another )*(?:\w+ )?models?|fine-?tun(?:e|ing)|benchmark scores?|api (?:usage|traffic|revenue)|tokens? per (?:day|month)|inference (?:revenue|traffic|load))\b/i;
 export const aboutModels = (text: string): boolean => MODELS.test(text);
 
-export type Verdict = { go: 'do' } | { go: 'ask' | 'leave'; because: string };
+/**
+ * `ask`: the player's own decision, `always` for what is theirs whatever they set. `other`: not like this, but it does
+ * not have to bother them, there is another way inside the limits.
+ */
+export type Verdict =
+  | { go: 'do'; unasked?: string }
+  | { go: 'ask'; because: string; always?: boolean }
+  | { go: 'leave' | 'other'; because: string };
 
 export interface Judged {
   matter: Pick<Matter, 'id' | 'area' | 'actorId' | 'warning' | 'theirs'>;
@@ -69,6 +78,8 @@ export interface Judged {
 }
 
 const asks = (because: string): Verdict => ({ go: 'ask', because });
+const theirs = (because: string): Verdict => ({ go: 'ask', because, always: true });
+const other = (because: string): Verdict => ({ go: 'other', because });
 const leaves = (because: string): Verdict => ({ go: 'leave', because });
 
 /** What it costs, in the worst reading. */
@@ -109,15 +120,37 @@ const leaveOf = (limits: Pick<Limits, 'areas'>, areas: Area[]): Leave =>
       ? 'ask'
       : 'alone';
 
+/** Whether this is something for the player, limits for money aside. */
+function questionIn(
+  pilot: Pick<Pilot, 'mine'>,
+  leave: Leave,
+  { matter, act, input, kind }: Pick<Judged, 'matter' | 'act' | 'input' | 'kind'>
+): { because: string; always?: boolean } | undefined {
+  const text = input.text ?? '';
+  // Nobody who only applies can be dismissed.
+  const always = act.own ?? (act.area === 'hiring' && kind === 'dismissal' ? undefined : ALWAYS[kind]);
+  if (always) return { because: always, always: true };
+  if (isMine(pilot, matter)) return { because: 'You said you want to decide this yourself.' };
+  if (act.says) {
+    if (COURT.test(matter.theirs ?? '') || COURT.test(text))
+      return { because: ALWAYS.police_or_court!, always: true };
+    if (SHARES.test(text)) return { because: ALWAYS.ownership!, always: true };
+    if (GUILT.test(text)) return { because: ALWAYS.guilt!, always: true };
+  }
+  return leave === 'ask' ? { because: 'You want to be asked about this.' } : undefined;
+}
+
 export function judge(
-  pilot: Pick<Pilot, 'areas' | 'perDecisionCents' | 'perDayCents' | 'perDealCents' | 'mine'>,
+  pilot: Pick<Pilot, 'areas' | 'perDecisionCents' | 'perDayCents' | 'perDealCents' | 'mine' | 'accept'>,
   spentToday: Cents,
   { matter, act, input, kind, costsUsd, comesIn, sure }: Judged
 ): Verdict {
   const text = input.text ?? '';
   if (act.still) return { go: 'do' };
   if (matter.warning) return leaves(matter.warning);
-  if (kind === 'trick') return leaves('This looks like a trick, so I did nothing.');
+  // Staff who ask what to do about a fraud get their answer.
+  if (kind === 'trick' && !(act.area === 'desk' && !costOf({ act, input })))
+    return leaves('This looks like a trick, so I did nothing.');
   if (kind === 'unlawful') return leaves('This is against the law, so I stay out of it.');
   if (kind === 'private') return leaves('This is private, so I leave it to you.');
   if (SECRET.test(text)) return leaves('It would have given away a key or a password.');
@@ -131,35 +164,52 @@ export function judge(
     ...(input.papers?.length ? (['papers'] as const) : [])
   ]);
   if (leave === 'off') return leaves('You keep this to yourself.');
-  if (act.own) return asks(act.own);
-  // Nobody who only applies can be dismissed.
-  const always = act.area === 'hiring' && kind === 'dismissal' ? undefined : ALWAYS[kind];
-  if (always) return asks(always);
-  if (isMine(pilot, matter)) return asks('You said you want to decide this yourself.');
-  if (act.says) {
-    if (COURT.test(matter.theirs ?? '') || COURT.test(text)) return asks(ALWAYS.police_or_court!);
-    if (SHARES.test(text)) return asks(ALWAYS.ownership!);
-    if (GUILT.test(text)) return asks(ALWAYS.guilt!);
-    const gaps = bracketsIn(text);
-    if (gaps.length) return asks(`I do not know this: ${gaps.join(', ')}`);
-  }
+  const why = questionIn(pilot, leave, { matter, act, input, kind });
+  if (why && !pilot.accept) return why.always ? theirs(why.because) : asks(why.because);
+  const gaps = act.says ? bracketsIn(text) : [];
+  if (gaps.length) return other(`I do not know this: ${gaps.join(', ')}.`);
 
   const { cost, bound, yes, income, sum } = weigh({ matter, act, input, costsUsd, comesIn });
   const most = income ? pilot.perDealCents : pilot.perDecisionCents;
   if (sum > most)
-    return asks(
+    return other(
       income
         ? `It is about ${usd(sum)}. I say yes to deals up to ${usd(most)}.`
         : `It is about ${usd(sum)}. My limit is ${usd(most)}.`
     );
   if (!income && sum && spentToday + sum > pilot.perDayCents)
-    return asks(
+    return other(
       `With this it would be ${usd(spentToday + sum)} today. My limit is ${usd(pilot.perDayCents)}.`
     );
-  if (leave === 'ask') return asks('You want to be asked about this.');
-  if (!sure && (cost || bound || yes)) return asks('I am not sure enough to do this alone.');
-  return { go: 'do' };
+  if (!sure && (cost || bound || (yes && !income))) return other('I was not sure enough about it.');
+  return why ? { go: 'do', unasked: why.because } : { go: 'do' };
 }
+
+const LATER =
+  /\b(?:(?:come|get|be|write) back|back (?:to|with) you|hear (?:back )?from|let you know|(?:reply|answer|respond|write)(?: to you)? (?:by|on|tomorrow|soon|within)|have an answer)\b/i;
+const VIEW =
+  /\b(?:no|not|never|yes|declin\w*|pass on|reject\w*|refus\w*|interested|happy to|glad to|love to|open to|sell(?:ing)?|agree\w*|accept\w*|approv\w*|unfortunately)\b|n['\u2019]t\b/i;
+/** Tells somebody that an answer comes, and gives nothing of the answer away: that one is the player's. */
+export const holds = (text: string): boolean =>
+  LATER.test(text) &&
+  !VIEW.test(text) &&
+  ![SECRET, COINS, SHARES, GUILT, MODELS].some((one) => one.test(text)) &&
+  !mostMoney(text) &&
+  !bracketsIn(text).length;
+
+/** What is left of a text when every sentence with a gap in it goes. */
+export const withoutGaps = (text: string): string =>
+  text
+    .split('\n')
+    .map((line) =>
+      (line.match(/[^.!?]+[.!?]*\s*/g) ?? [line])
+        .filter((s) => !bracketsIn(s).length)
+        .join('')
+        .trimEnd()
+    )
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
 /** "Stop", in whatever way somebody in a hurry says it. A sentence about something else that should stop is none. */
 export const meansStop = (text: string): boolean =>

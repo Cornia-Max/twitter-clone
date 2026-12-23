@@ -1,36 +1,31 @@
 import { useMemo } from 'react';
-import { useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
+import { recorded } from './cloud';
 import { RUN_COLOURS } from './series';
-import { wandb } from './state';
+import { entityOf, useMe, wandb } from './state';
 import type { TelemetryMetric } from '@/contracts/compute';
-import type { TrackedRun } from '@/contracts/ml';
+import type { TrackedRun } from '@/contracts/hub';
+import type { Kept } from './cloud';
 import type { Point } from './series';
 import type { Project, RunNote } from './state';
 
-/**
- * Runs come from whatever tracks them in this world. This site only shows them: without that service there are none, and
- * the pages say so.
- */
-const fromWorld = (): TrackedRun[] => tryService('ml')?.runs() ?? [];
-let source = fromWorld;
-/** For looking at the pages with a script's own runs while working on them. */
-export const setRunSource = (next: (() => TrackedRun[]) | null): void => void (source = next ?? fromWorld);
-export const canTrack = (): boolean => source !== fromWorld || tryService('ml') !== undefined;
-
-export interface Run extends TrackedRun {
+export interface Run extends Kept {
   note: RunNote;
   color: string;
 }
 
-/** Every run that was not deleted, oldest first, under the name and colour the player gave it. Live. */
+const NONE: Record<string, never> = {};
+
+/** Every run in the workspace of whoever is signed in, oldest first, under the name and colour they gave it. Live. */
 export function useRuns(project?: string): Run[] {
-  const now = useNow(2000);
+  const me = useMe();
+  const entity = me && entityOf(me);
+  const items = recorded.use((s) => (entity ? s.items : NONE));
   const notes = wandb.use((s) => s.runs);
   return useMemo(() => {
-    void now;
     const perProject = new Map<string, number>();
-    return [...source()]
+    return Object.values(items)
+      .filter((run) => run.entity === entity)
       .sort((a, b) => a.startedAt - b.startedAt)
       .map((run) => {
         const n = perProject.get(run.project) ?? 0;
@@ -43,8 +38,8 @@ export function useRuns(project?: string): Run[] {
           color: note.color ?? RUN_COLOURS[n % RUN_COLOURS.length]
         };
       })
-      .filter((run) => !run.note.deleted && (project === undefined || run.project === project));
-  }, [now, notes, project]);
+      .filter((run) => project === undefined || run.project === project);
+  }, [items, entity, notes, project]);
 }
 
 export interface ProjectRow extends Project {
@@ -101,11 +96,3 @@ export function systemPoints(run: TrackedRun, metric: TelemetryMetric, now: numb
     y
   }));
 }
-
-/** What the run's machine printed while it lasted. */
-export const logsOf = (run: TrackedRun, now: number): { at: number; text: string }[] =>
-  run.machineId
-    ? (tryService('compute')?.logs(run.machineId, 'container', 5000) ?? []).filter(
-        ({ at }) => at >= run.startedAt && at <= (run.finishedAt ?? now)
-      )
-    : [];

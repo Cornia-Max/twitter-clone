@@ -62,6 +62,9 @@ export const changeLine = (id: Id, change: Partial<LogLine>): void =>
   });
 export const askOf = (id: Id): Ask | undefined => autopilot.get().asks.find((a) => a.id === id);
 
+/** The newest question about a matter. */
+export const askFor = (matter: Id): Ask | undefined => autopilot.get().asks.find((a) => a.matter === matter);
+
 /** Still the same stretch of work as when it was thought of. */
 export const isOn = (companyId: Id, run: Id): boolean => {
   const p = pilotOf(companyId);

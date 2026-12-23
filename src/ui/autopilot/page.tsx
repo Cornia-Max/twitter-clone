@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
-import { ArrowLeft, Square, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Square, Trash2 } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { usage } from '@/brain';
-import { tryService } from '@/kernel/services';
-import { companies } from '@/world/company';
 import {
   addRule,
   autopilot,
@@ -12,20 +10,23 @@ import {
   dayText,
   dropRule,
   keepMine,
+  sawIt,
   setLimits,
   shareLimit,
   shareSpent,
   spentOn,
   stopPilot,
   sumOf,
+  sumSince,
   thinking,
   usePilot
 } from '@/world/autopilot';
 import { inHomeTime } from '@/world/brief';
-import { money as cash } from '@/world/money';
+import { Accept } from './accept';
 import { AskCard } from './ask';
+import { CallSettings } from './call/settings';
 import { Chat } from './chat';
-import { Button, clockText, money, Part, Sheet, TextButton } from './kit';
+import { Button, clockText, money, openPlace, Part, Sheet, TextButton } from './kit';
 import { LimitsForm } from './limits';
 import { byDay, Line, LineSheet } from './log';
 import { Start } from './start';
@@ -113,8 +114,8 @@ function Running({ pilot, busy, open }: { pilot: Pilot; busy: boolean; open: num
         <Meter
           label={used > spent ? 'Spent and promised today' : 'Spent today'}
           used={used}
-          of={pilot.perDayCents}
-          text={`${money(used)} of ${money(pilot.perDayCents)}`}
+          of={pilot.free ? 0 : pilot.perDayCents}
+          text={pilot.free ? `${money(used)}, no limit` : `${money(used)} of ${money(pilot.perDayCents)}`}
         />
         <Meter
           label='Claude today'
@@ -187,6 +188,64 @@ function Rules({ pilot }: { pilot: Pilot }): React.JSX.Element {
   );
 }
 
+/** It read them and nothing had to be done. Worth looking up, not worth the first place. */
+const isQuiet = ({ status, approved }: LogLine): boolean => status === 'left' && !approved;
+function LeftAlone({
+  lines,
+  onOpen
+}: {
+  lines: LogLine[];
+  onOpen: (line: LogLine) => void;
+}): React.JSX.Element | null {
+  const [open, setOpen] = useState(false);
+  if (!lines.length) return null;
+  return (
+    <>
+      <button
+        type='button'
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          'flex min-h-12 w-full items-center gap-2 px-5 text-left text-[14.5px] font-medium',
+          QUIET,
+          FOCUS,
+          'focus-visible:ring-inset'
+        )}
+      >
+        <span className='flex-1'>
+          {lines.length === 1 ? 'One thing' : `${lines.length} things`} read and left alone
+        </span>
+        <ChevronDown size={18} className={cn('transition-transform', open && 'rotate-180')} aria-hidden />
+      </button>
+      {open && lines.map((line) => <Line key={line.id} line={line} onOpen={() => onOpen(line)} />)}
+    </>
+  );
+}
+
+/** What happened since they last looked. Each line leads to the message itself. */
+function Away({ companyId, since }: { companyId: string; since: number }): React.JSX.Element | null {
+  const { log, asks } = autopilot.use((s) => ({ log: s.log, asks: s.asks }));
+  const [all, setAll] = useState(false);
+  const sum = sumSince(companyId, since, { ...autopilot.get(), log, asks });
+  if (!sum.lines.length) return null;
+  // Whoever was on the phone comes first.
+  const sorted = [...sum.lines].sort((a, b) => Number(b.app === 'phone') - Number(a.app === 'phone'));
+  const lines = all ? sorted : sorted.slice(0, 6);
+  return (
+    <Part title='While you were away'>
+      <p className={cn('px-5 pb-1 text-[14px] leading-5', QUIET)}>{dayText(sum)}.</p>
+      {lines.map((line) => (
+        <Line key={line.id} line={line} onOpen={() => openPlace(line)} />
+      ))}
+      {sum.lines.length > lines.length && (
+        <TextButton className='mx-5 h-11' onClick={() => setAll(true)}>
+          All {sum.lines.length}
+        </TextButton>
+      )}
+    </Part>
+  );
+}
+
 /** What it did, by day. The word for the evening stands above the day it is about. */
 function Log({
   companyId,
@@ -211,9 +270,12 @@ function Log({
         return (
           <Part key={name} title={name}>
             {sum && <p className={cn('px-5 pb-1 text-[14px] leading-5', QUIET)}>{dayText(sum)}.</p>}
-            {lines.map((line) => (
-              <Line key={line.id} line={line} onOpen={() => onOpen(line)} />
-            ))}
+            {lines
+              .filter((line) => !isQuiet(line))
+              .map((line) => (
+                <Line key={line.id} line={line} onOpen={() => onOpen(line)} />
+              ))}
+            <LeftAlone lines={lines.filter(isQuiet)} onOpen={onOpen} />
           </Part>
         );
       })}
@@ -253,24 +315,23 @@ export function AutopilotPage({
   const open = autopilot
     .use((s) => ({ all: s.asks }))
     .all.filter((a) => a.companyId === companyId && a.status === 'open');
-  const { own } = companies.use((s) => ({ own: !!s.items[companyId] }));
-  const mine = cash.use((s) =>
-    Object.values(s.accounts).reduce(
-      (sum, { owner, balanceCents }) => (owner === 'business' ? sum + balanceCents : sum),
-      0
-    )
-  );
-  // A company they only lead has its own books.
-  const cashCents = own ? mine : (tryService('hq')?.cash(companyId) ?? 0);
   const [line, setLine] = useState<string | null>(null);
   const [limits, setOpenLimits] = useState(false);
   const shown = autopilot.use((s) => ({ one: line ? s.log.find((l) => l.id === line) : undefined })).one;
   const root = useRef<HTMLDivElement>(null);
+  // From when they last had it open until they opened it now.
+  const [since] = useState(() =>
+    pilot?.seenAt && clock.now() - pilot.seenAt > 5 * MINUTE ? pilot.seenAt : null
+  );
+  useEffect(() => {
+    sawIt(companyId);
+    return () => sawIt(companyId);
+  }, [companyId]);
   useEffect(() => {
     if (ask)
       root.current?.querySelector(`[data-ask="${CSS.escape(ask)}"]`)?.scrollIntoView({ block: 'start' });
   }, [ask]);
-  const past = !pilot?.on && pilot?.parting;
+  const past = pilot && !pilot.on && pilot.parting;
 
   return (
     <div
@@ -328,9 +389,10 @@ export function AutopilotPage({
                   you what it did.
                 </p>
               )}
-              <Start key={pilot?.stoppedAt} companyId={companyId} name={name} cashCents={cashCents} />
+              <Start key={pilot?.stoppedAt} companyId={companyId} name={name} />
             </>
           )}
+          <Accept companyId={companyId} name={name} />
           {open.length > 0 && (
             <Part title={open.length === 1 ? 'It asks you' : `It asks you ${open.length} things`}>
               <div className='divide-y divide-black/8 dark:divide-white/10'>
@@ -342,12 +404,18 @@ export function AutopilotPage({
           )}
         </div>
         <div className='space-y-3 pb-3 empty:hidden @3xl/autopilot:col-start-2 @3xl/autopilot:row-span-2 @3xl/autopilot:row-start-1'>
+          {since && <Away companyId={companyId} since={since} />}
           <Log companyId={companyId} onOpen={(one) => setLine(one.id)} />
         </div>
         <div className='space-y-3'>
           {pilot && (
             <Part title='Talk to it'>
               <Chat companyId={companyId} on={pilot.on} />
+            </Part>
+          )}
+          {pilot && (
+            <Part title='Calls it takes'>
+              <CallSettings />
             </Part>
           )}
           {pilot && <Rules pilot={pilot} />}

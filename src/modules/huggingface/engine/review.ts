@@ -9,12 +9,19 @@ import { record } from '@/world/journal';
 import { dossier } from './dossier';
 import { disableRepo } from './repos';
 import { repos, tell } from './state';
+import { compareFiles, comparisonOf } from './twins';
 import type { RepoKey } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     /** Trust & safety looks at a report or a takedown request. */
-    'huggingface.review': { key: RepoKey; claim: string; by: string };
+    'huggingface.review': {
+      key: RepoKey;
+      claim: string;
+      by: string;
+      /** What the owner was asked for the first time round. */
+      asked?: string;
+    };
   }
 }
 
@@ -28,11 +35,12 @@ const Verdict = z.object({
   message: z.string().nullable().describe('null when there is nothing to tell the owner')
 });
 
-onTask('huggingface.review', async ({ key, claim, by }, task) => {
+onTask('huggingface.review', async ({ key, claim, by, asked }, task) => {
   const repo = repos.get().byKey[key];
   if (!repo || repo.deletedAt || repo.disabled) return;
   if (!brainAvailable('react')) return waitedFor(task) < 5 * DAY ? { retryIn: 2 * HOUR } : undefined;
   let verdict;
+  await compareFiles(key);
   try {
     verdict = await brain.json({
       task: 'huggingface.review',
@@ -40,7 +48,7 @@ onTask('huggingface.review', async ({ key, claim, by }, task) => {
       effort: 'medium',
       system: SYSTEM,
       schema: Verdict,
-      prompt: `${worldBrief()}\n${await dossier(repo)}\n<claim from="${by}">\n${claim}\n</claim>`
+      prompt: `${worldBrief()}\n${await dossier(repo)}\nThe site has compared its big files with the owner's other repos: ${comparisonOf(key)}.\n<claim from="${by}">\n${claim}\n</claim>${asked ? `\n<asked_the_owner_a_week_ago>\n${asked}\n</asked_the_owner_a_week_ago>\nThe week is over: what does the repository look like now, and what did the owner write about it?` : ''}`
     });
   } catch (error) {
     if (error instanceof BrainError && error.problem !== 'refused' && waitedFor(task) < 5 * DAY)
@@ -48,7 +56,13 @@ onTask('huggingface.review', async ({ key, claim, by }, task) => {
     throw error;
   }
   if (verdict.decision === 'disable') disableRepo(key, verdict.reason);
-  if (verdict.decision !== 'no_action' && verdict.message)
+  if (verdict.decision === 'ask' && !asked)
+    schedule(
+      'huggingface.review',
+      { key, claim, by, asked: verdict.message ?? verdict.reason },
+      { in: 7 * DAY, key: `hf.review:${key}:${by}` }
+    );
+  if ((verdict.decision !== 'no_action' || asked) && verdict.message)
     deliverEmail({
       from: { name: 'Hugging Face Trust & Safety', email: 'safety@huggingface.co' },
       brand: 'huggingface',

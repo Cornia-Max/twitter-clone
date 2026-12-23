@@ -7,7 +7,7 @@ import { plain } from './markup';
 import { nameOf } from './notify';
 import { userOf } from './people';
 import { send } from './player';
-import { channelOf, inChannel, messagesIn, open, pathOf, wsOf } from './state';
+import { channelOf, inChannel, messagesIn, open, pathOf, slack, wsOf } from './state';
 import { ME } from './types';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -29,6 +29,7 @@ export const startHelping = (): Unsubscribe =>
       const people = channel.members.filter((id) => id !== ME).slice(0, 12);
       return {
         app: 'slack',
+        companyId: ws.id,
         ref,
         with: who?.name ?? nameOf(ws, channel),
         actorId: newest && getActor(newest.by)?.id,
@@ -60,6 +61,25 @@ export const startHelping = (): Unsubscribe =>
       const [id, thread] = ref.split('/');
       return pathOf({ id }, thread);
     },
+    waiting: (since) =>
+      Object.values(slack.get().byId)
+        .filter(({ id }) => open(id))
+        .flatMap((ws) => Object.values(ws.channels))
+        .flatMap((channel) => {
+          const all = messagesIn(channel.id).filter(({ onlyMe, kind }) => !onlyMe && kind !== 'event');
+          const last = all.at(-1);
+          if (!last || last.at < since) return [];
+          if (channel.kind === 'dm') return last.by === ME ? [] : [{ ref: channel.id, at: last.at }];
+          // Where somebody calls for the boss by name in a channel, the answer goes below it.
+          return all
+            .filter((m) => m.at >= since && m.by !== ME && m.text.includes(`<@${ME}>`))
+            .map((m) => ({ root: m.thread ?? m.id, at: m.at }))
+            .filter(({ root, at }) => !all.some((m) => m.by === ME && m.thread === root && m.at > at))
+            .map(({ root, at }) => ({ ref: `${channel.id}/${root}`, at }));
+        })
+        .sort((a, b) => b.at - a.at)
+        .slice(0, 8)
+        .map(({ ref }) => ref),
     // In a channel people mostly talk to each other; only what is written to the player alone is answered for them.
     listen: (arrived) =>
       bus.on('slack.message', (m) => {

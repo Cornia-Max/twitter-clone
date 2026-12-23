@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { onBack } from '@/os/api';
 import { onView } from '../engine/helpers';
 import { kernelOf } from '../engine/kernel';
-import { touchRecent } from '../engine/store';
+import { colab, touchRecent } from '../engine/store';
 import { clock } from '@/kernel/clock';
 import { sectionCells } from '../engine/cells';
 import { BottomPanel } from './bottom';
@@ -243,11 +243,13 @@ function Layout(): React.JSX.Element {
 export function NotebookScreen({
   doc,
   theme,
-  navigate
+  navigate,
+  greet
 }: {
   doc: NotebookDocument;
   theme: 'light' | 'dark';
   navigate: NotebookContextValue['navigate'];
+  greet: boolean;
 }): React.JSX.Element {
   const kernel = kernelOf(doc);
   const view = viewOf(doc, kernel);
@@ -263,6 +265,9 @@ export function NotebookScreen({
   useEffect(() => {
     if (!doc.key.startsWith('gallery:')) touchRecent(doc.key, doc.get().title, clock.now());
   }, [doc]);
+  useEffect(() => {
+    if (greet && colab.get().recents.length) view.open('open', 'recent');
+  }, [greet, view]);
   return (
     <NotebookContext value={value}>
       <Layout />

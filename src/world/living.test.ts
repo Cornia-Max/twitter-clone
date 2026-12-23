@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { actors, converse, getActor, noteAbout, rememberActor } from './actors';
-import { deedsState, enact, perform, startDeeds, whoIsCalled } from './deeds';
+import { deedsState, enact, isAboutPlayer, perform, startDeeds, whoIsCalled } from './deeds';
 import { headlines } from './headlines';
 import { closeChapter, disclose, journal, readJournal, recall, record, secretsOf } from './journal';
 import { findOrg, orgActor, orgOf, ORGS } from './orgs';
@@ -287,6 +287,16 @@ describe('own ideas', () => {
     expect(pendingTasks('deeds.later')).toHaveLength(waiting);
   });
 
+  it('remembers a failed attempt, but not that something is on no record', async () => {
+    const about = (): string => recall({ actorId: ann.id }).join();
+    json.mockResolvedValue(ruling({ possible: false, outcome: 'Ann was turned away at the airport.' }));
+    await enact(ann.id, 'fly to the moon');
+    expect(about()).toContain('turned away');
+    json.mockResolvedValue(ruling({ possible: false, outcome: 'No. No appointment of Ann is on record.' }));
+    expect(await enact(ann.id, 'sign as the new chair')).toMatchObject({ happened: false });
+    expect(about()).not.toContain('on record');
+  });
+
   it('never acts for real private people', async () => {
     const private_ = rememberActor({ ...persona('real'), id: 'real', real: true, simulatable: false });
     expect(await enact(private_.id, 'anything at all')).toBeNull();
@@ -377,6 +387,19 @@ describe('memory', () => {
       `- ${month}: Alex moved into the lighthouse.`,
       `- ${day}: Alex painted the lighthouse.`
     ]);
+  });
+
+  it.each([
+    ['Alex Rivera bought the lighthouse.', true],
+    ['Ann painted the lighthouse. Alex Rivera paid for it.', true],
+    ['The report does not mention Ann. Alex Rivera wrote it.', true],
+    ['Nothing about Alex Rivera is included.', false],
+    ['The report does not mention Alex Rivera.', false],
+    ['Ann painted the lighthouse.', false]
+  ])('tells what is about the player from what only says it is not: %s', (text, about) => {
+    stops.push(() => player.reset());
+    player.set((s) => void (s.me = { firstName: 'Alex', lastName: 'Rivera' } as Player));
+    expect(isAboutPlayer(text)).toBe(about);
   });
 
   it('moves what no longer fits in the head to the journal', () => {

@@ -121,9 +121,10 @@ def softplus(x, beta=1, threshold=20):
 
 # -- softmax ------------------------------------------------------------------------------------------------------------------------------
 def _softmax_bw(n, g, y, d):
+    if isinstance(g, ndarray):
+        return _kern.softmax_grad(g, y, d)
     gy = g * y
-    s = gy.sum(d, keepdims=True) if isinstance(g, ndarray) else gy.sum(d, keepdim=True)
-    return gy - y * s
+    return gy - y * gy.sum(d, keepdim=True)
 
 
 def _log_softmax_bw(n, g, y, d):
@@ -255,6 +256,11 @@ AcceleratorError.__module__ = 'torch'
 # -- normalisation ------------------------------------------------------------------------------------------------------------------------------
 def _layer_norm_bw(n, g, x, w, b, xhat, inv, size, eps):
     rows = g.reshape(-1, size)
+    count_ = len(n.shp)
+    fast = _kern.layer_norm_grad(rows, None if w is None else np.ascontiguousarray(w), xhat, inv, size,
+                                 [i < count_ and n.need(i) for i in range(3)])
+    if fast is not None:
+        return tuple(None if a is None else a.reshape(n.shp[i]) for i, a in enumerate(fast[:count_]))
     scaled = rows if w is None else rows * w.reshape(1, size)
     gx = None
     if n.need(0):
@@ -405,6 +411,10 @@ def dropout(x, p=0.5, training=True, inplace=False, shape=None):
     if x._abs:
         return AB.unary(lambda t: dropout(t, p), DropoutBackward0, x, keep='y')
     shape = x._s if shape is None else shape
+    fast = _kern.drop(_rng.default(x.device).at, x._a, 1 - p, 1 / (1 - p)) if p < 1 and shape == x._s and count(shape) else None
+    if fast is not None:
+        y = rec(wrap(fast[0], x.dtype, x.device), DropoutBackward0 if x.is_cuda else DropoutMul, (x,), fast[1])
+        return x._assign(y) if inplace else y
     if p == 1:
         mask = np.zeros(shape, x.dtype.np)
     else:
@@ -417,6 +427,16 @@ def dropout(x, p=0.5, training=True, inplace=False, shape=None):
 # -- attention ------------------------------------------------------------------------------------------------------------------------------------
 _causal = {}
 SdpaBackward0 = node_class('ScaledDotProductFlashAttentionBackward0')
+
+
+def _weights_bw(n, g, y, scale, causal):
+    if isinstance(g, ndarray):
+        return _kern.softmax_grad(g, y, y.ndim - 1, scale)
+    gy = g * y
+    return (gy - y * gy.sum(-1, keepdim=True)) * scale
+
+
+AttentionWeights = node_class('SoftmaxBackward0', _weights_bw, (OUT, None, None))
 
 
 def causal_mask(rows, cols):
@@ -449,7 +469,13 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         flops = 2 * count(lead) * rows * cols * (query._s[-1] + value._s[-1]) * (0.5 if is_causal else 1)
         return AB.op(SdpaBackward0, (query, key, value), shape, query.dtype, flops, keep=(query, key, value))
     scale = 1 / math.sqrt(query._s[-1]) if scale is None else scale
-    scores = matmul(query, key.transpose(-2, -1)) * scale
+    scores = matmul(query, key.transpose(-2, -1))
+    if attn_mask is None and value.dtype is scores.dtype and not scores._abs:
+        weights = _kern.attend(scores._a, scale, is_causal)
+        if weights is not None:
+            weights = rec(wrap(weights, scores.dtype, scores.device), AttentionWeights, (scores,), weights, scale, is_causal)
+            return matmul(dropout(weights, dropout_p), value)
+    scores = scores * scale
     if is_causal:
         scores = scores.masked_fill(wrap(causal_mask(query._s[-2], key._s[-2]), bool_, query.device), -math.inf)
     elif attn_mask is not None:

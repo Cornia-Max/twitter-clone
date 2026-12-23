@@ -7,11 +7,12 @@ import { rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
-import { deliverEmail } from '@/world/comms';
+import { deliverEmail, mail } from '@/world/comms';
 import { currentCompany } from '@/world/company';
 import { isAboutPlayer } from '@/world/deeds';
 import { journal, record } from '@/world/journal';
 import { findOrg, orgActor } from '@/world/orgs';
+import { playerName } from '@/world/player';
 import { homeOf } from './cast';
 import { arbitratorIn } from './courts';
 import { enter } from './docket';
@@ -159,11 +160,17 @@ export function authorityActor({ domain, name, about }: Authority): Actor {
   );
 }
 
-const officeOf = (actor: Actor): Authority | undefined =>
+const officeOf = (actor: Actor): (Authority & { topics: Topic[] }) | undefined =>
   authoritiesHere().find(
     ({ domain, name }) =>
       actor.id === `org:${domain}` || actor.handles.email === domain || actor.name === name
   );
+/** Taxes, licences and registrations are applied for and paid; there an office keeps an account of its own. */
+export function hearsComplaints(actorId: Id): boolean {
+  const actor = getActor(actorId);
+  const topics = (actor && officeOf(actor)?.topics) ?? [];
+  return topics.some((t) => ['privacy', 'consumer', 'labour'].includes(t));
+}
 export const isAuthorityActor = (actor: Actor): boolean => !!officeOf(actor);
 
 /** The one that is asked for, or the one whose job it is. */
@@ -391,6 +398,24 @@ function publicFacts(): Grievance[] {
     .map(({ id, text, at }) => ({ id, text, at }));
 }
 
+/** What the player told the office about themselves: who reports their own mistake has a file too. */
+const ownWords = (domain: string): Grievance[] =>
+  mail
+    .get()
+    .items.filter(
+      ({ id, provenance, at, to }) =>
+        provenance === 'player' &&
+        clock.now() - at < 60 * DAY &&
+        !(id in law.get().used) &&
+        to.some(({ email }) => email.toLowerCase().endsWith(`@${domain}`))
+    )
+    .slice(0, 2)
+    .map(({ id, at, text }) => ({
+      id,
+      at,
+      text: `${playerName()} wrote to this office: ${text.split(/\nOn .{8,120} wrote:/)[0].slice(0, 700)}`
+    }));
+
 export function authorityPowers(actor: Actor): Power[] {
   const office = officeOf(actor);
   if (!office || allCases().some((c) => c.plaintiff.actorId === actor.id && c.stage !== 'closed')) return [];
@@ -401,7 +426,7 @@ export function authorityPowers(actor: Actor): Power[] {
         c.authorityId === actor.id && c.byId && !(c.id in law.get().used) && clock.now() - c.at < 200 * DAY
     )
     .map(({ id, about, at }): Grievance => ({ id, text: about, at }));
-  const list = [...letters, ...publicFacts()].slice(-5);
+  const list = [...letters, ...publicFacts(), ...ownWords(office.domain)].slice(-5);
   if (!list.length) return [];
   return [
     {

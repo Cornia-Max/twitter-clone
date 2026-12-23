@@ -1,5 +1,5 @@
 import type { CommitChange } from './types';
-import type { DiffLine, Hunk } from './diff';
+import type { DiffLine, Hunk } from '@/ui/diff';
 
 export interface FileDiff {
   path: string;

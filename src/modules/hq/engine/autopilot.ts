@@ -56,6 +56,7 @@ function plans(firm: Firm): Matter[] {
         at: t.movedAt,
         stamp: `${plan.cents}:${plan.days}:${t.messages.at(-1)?.id}`,
         facts: `${oneLine(`${nameOf(t.withId)} has a plan for "${t.order!.text}" and waits for a yes. Costs ${usd(plan.cents)}, takes ${daysOf(plan.days)}.`)}\n<plan>\n${quoted(plan.text)}\n</plan>\n<conversation>\n${heard(t)}\n</conversation>`,
+        story: plan.text,
         theirs: '',
         app: 'admin',
         path: appPath(firm, threadPath(t)),
@@ -108,6 +109,7 @@ function desk(firm: Firm): Matter[] {
           dueAt: d.dueAt,
           stamp: 'open',
           facts: `${oneLine(`${nameOf(d.by)} needs a decision. When nobody decides: ${d.otherwise}`)}\n<what_they_say>\n${quoted(d.text)}\n</what_they_say>`,
+          story: d.text,
           theirs: '',
           app: 'admin',
           path: appPath(firm, threadPath(thread)),
@@ -166,6 +168,7 @@ const incidents = (firm: Firm): Matter[] =>
       facts: oneLine(
         `Something went wrong at ${firm.name} on ${day(i.at)} (${i.severity}): ${i.title}. ${i.detail}`
       ),
+      story: i.detail,
       theirs: '',
       app: 'admin',
       path: appPath(firm, '/security'),

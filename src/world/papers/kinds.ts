@@ -14,6 +14,9 @@ import {
   signerOf,
   sumOf
 } from './facts';
+import { abroadKinds } from './abroad-kinds';
+import { isOrganisation } from './organisation';
+import { ORGANISATION_KINDS } from './organisation-kinds';
 import { homeCountry } from './state';
 import type { Cents, Ms } from '@/contracts/common';
 import type { Company } from '@/contracts/company';
@@ -708,7 +711,16 @@ export const KINDS: Kind[] = [
   }
 ];
 
-export const kindOf = (id: string): Kind | undefined => KINDS.find((kind) => kind.id === id);
+/** Contracts and letters every company writes in the same way. */
+const COMMON = ['resolution', 'power', 'dpa', 'invoice', 'nda', 'services', 'order', 'intent'];
+let shelf: Kind[] | undefined;
+/** What lies in the cabinet of this company. An organisation the player did not found has one of its own. */
+export const kindsFor = (company: Company): Kind[] =>
+  isOrganisation(company)
+    ? (shelf ??= [...ORGANISATION_KINDS, ...KINDS.filter(({ id }) => COMMON.includes(id))])
+    : abroadKinds(company, KINDS);
+export const kindOf = (id: string, company?: Company): Kind | undefined =>
+  (company ? kindsFor(company) : KINDS).find((kind) => kind.id === id);
 /** Slow enough to be real, short enough to be waited for. */
 export const waitText = (ms: Ms): string =>
   ms < MINUTE

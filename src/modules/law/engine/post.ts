@@ -1,4 +1,5 @@
 import { newId } from '@/kernel/ids';
+import { hash } from '@/kernel/rng';
 import { deliverEmail } from '@/world/comms';
 import { fileNameOf, paperOf } from './paper/forms';
 import { inline } from './paper/layout';
@@ -53,8 +54,9 @@ export const attach = (layout: PaperLayout, name: string): EmailAttachment => ({
 export const attachEntry = (file: LegalCase, entry: CaseEntry): EmailAttachment =>
   attach(paperOf(file, entry), fileNameOf(file, entry));
 
-/** One thread per case and correspondent, as mail programs show it. */
-const threadOf = (file: LegalCase, address: string): Id => `law:${file.id}:${address}`;
+/** Mail programs start a new conversation with every new subject, so a judgment is not found under an old notice. */
+const threadOf = ({ id }: LegalCase, address: string, subject: string): Id =>
+  `law:${id}:${address}:${hash(subject).toString(36)}`;
 
 /** A letter from a lawyer, a party or an authority. */
 export function postLetter(
@@ -64,10 +66,13 @@ export function postLetter(
 ): Email | null {
   const [firm, ...rest] = input.letterhead;
   const text = input.body ?? entry.text ?? '';
+  const subject = file.docket
+    ? `${entry.title} (${file.title}, ${file.docket})`
+    : `${entry.title}: ${file.title}`;
   return deliverEmail({
     from: input.from,
     actorId: input.actorId,
-    subject: file.docket ? `${entry.title} (${file.title}, ${file.docket})` : `${entry.title}: ${file.title}`,
+    subject,
     text,
     html: `<div style="font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:640px">
 <div style="text-align:center;border-bottom:1px solid #1a1a1a;padding-bottom:10px;margin-bottom:20px"><div style="font-size:19px;letter-spacing:1.5px;font-variant:small-caps">${escape(firm ?? '')}</div>${rest.map((line) => `<div style="font-size:12px;color:#555">${escape(line)}</div>`).join('')}</div>
@@ -76,7 +81,7 @@ ${htmlOf(text)}</div>`,
     category: 'primary',
     important: true,
     provenance: 'simulated',
-    threadId: threadOf(file, input.from.email),
+    threadId: threadOf(file, input.from.email, subject),
     at: input.at
   });
 }
@@ -125,7 +130,7 @@ export function postNotice(file: LegalCase, entry: CaseEntry, at: Ms, note?: str
       category: 'updates',
       important: entry.by === 'court',
       provenance: 'simulated',
-      threadId: threadOf(file, 'ecf'),
+      threadId: threadOf(file, 'ecf', entry.title),
       at
     });
   }
@@ -152,7 +157,7 @@ export function postNotice(file: LegalCase, entry: CaseEntry, at: Ms, note?: str
     category: 'updates',
     important: true,
     provenance: 'simulated',
-    threadId: threadOf(file, address.email),
+    threadId: threadOf(file, address.email, entry.title),
     at
   });
 }

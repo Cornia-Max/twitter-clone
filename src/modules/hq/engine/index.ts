@@ -9,6 +9,7 @@ import { contributeBrief } from '@/world/brief';
 import { companies } from '@/world/company';
 import { holdings } from '@/world/holdings';
 import { grantPowers } from '@/world/powers';
+import { placeText, townName } from '@/world/offices';
 import { activeSeat } from '@/world/seats';
 import { startAutopilotOffice } from './autopilot';
 import { startBoard, watchBoards } from './board';
@@ -18,8 +19,8 @@ import { startDesk } from './desk';
 import { endFirm, onHolding, startExit } from './exit';
 import { settleFront } from './front';
 import { lookAround, ownerBrief, settleFirms, startLife, startMonths } from './life';
-import { keepOffices } from './office';
-import { openFirm } from './opening';
+import { keepOffices, leaveOldOffice } from './office';
+import { countAgain, lacksNumbers, leaves, openFirm } from './opening';
 import { insidePowers } from './powers';
 import { seatService, startSeat } from './seat';
 import { insideService } from './shared';
@@ -136,6 +137,8 @@ function sync(): void {
   for (const firm of Object.values(hq.get().firms)) {
     if (!firm.endedAt && !mayRun(firm.id, firm.kind)) endFirm(firm.id, 'You no longer control the company');
     else if (firm.stage === 'opening' && !firm.endedAt) retry(firm.id);
+    else if (!firm.endedAt && lacksNumbers(firm))
+      schedule('hq.count', { firmId: firm.id }, { in: 5 * SECOND, key: `hq.count:${firm.id}` });
   }
   syncHosts();
 }
@@ -200,6 +203,19 @@ export function startHq(): Unsubscribe[] {
       else onHolding(holding);
       syncHosts();
     }),
+    bus.on('office.moved', ({ companyId, move, leave, at }) => {
+      if (!getFirm(companyId)) return;
+      const at0 = townName(move.to);
+      if (move.kind === 'move')
+        edit(companyId, (f) => {
+          const old = move.from && townName(move.from);
+          f.about.offices = [placeText(move.to), ...f.about.offices.filter((o) => !old || !o.includes(old))];
+        });
+      else if (move.kind === 'open') edit(companyId, (f) => void f.about.offices.push(placeText(move.to)));
+      else edit(companyId, (f) => void (f.about.offices = f.about.offices.filter((o) => !o.includes(at0))));
+      for (const { actorId, why } of leave) leaves(actorId, `Did not come along to ${at0}: ${why}`, at);
+      if (move.kind === 'move') leaveOldOffice(companyId);
+    }),
     bus.on('company.changed', ({ company }) => {
       follow(company);
       syncHosts();
@@ -221,6 +237,18 @@ export function startHq(): Unsubscribe[] {
       if ((firm.business?.headcount ?? 0) > 40)
         schedule('hq.teams', { firmId }, { in: 20 * SECOND, key: `hq.teams:${firmId}` });
       schedule('hq.week', { firmId }, { in: seated ? 20 * HOUR : 2 * MINUTE, key: `hq.week:${firmId}` });
+    }),
+    onTask('hq.count', async ({ firmId }, task) => {
+      const firm = getFirm(firmId);
+      if (!firm || !runs(firmId) || !lacksNumbers(firm)) return;
+      if (!brainAvailable('react')) return { retryIn: 10 * MINUTE };
+      try {
+        await countAgain(firm, Math.max(task.at, clock.now()));
+      } catch (error) {
+        return later(error) ?? { retryIn: 20 * MINUTE };
+      }
+      if (!firm.teams && (getFirm(firmId)?.business?.headcount ?? 0) > 40)
+        schedule('hq.teams', { firmId }, { in: 20 * SECOND, key: `hq.teams:${firmId}` });
     }),
     ...startTalk(),
     ...startTrust(),

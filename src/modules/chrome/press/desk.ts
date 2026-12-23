@@ -12,6 +12,7 @@ import { inHomeTime, worldBrief } from '@/world/brief';
 import { deliverEmail, playerEmail } from '@/world/comms';
 import { currentCompany } from '@/world/company';
 import { headlines } from '@/world/headlines';
+import { companyAddress, roleNamedIn } from '@/world/inname';
 import { record } from '@/world/journal';
 import { orgsIn } from '@/world/orgs';
 import { playerName } from '@/world/player';
@@ -248,7 +249,10 @@ export function askForComment(
   if (!story || !reporter || !address || !playerEmail()) return null;
   const deadline = input.at + answerTime(story.importance, input.hours);
   const by = inHomeTime(deadline, { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+  // About the company the player runs, a reporter writes to its press office.
+  const about = roleNamedIn(`${story.title} ${story.facts}`);
   const email = deliverEmail({
+    to: (about && companyAddress(about.companyId, 'press')) ?? undefined,
     from: { name: reporter.name, email: address },
     subject: input.subject.trim() || `Question for a story: ${story.title}`,
     text: `${input.letter.trim()}\n\nI need your answer by ${by}. Anything you write back can be quoted.\n\n${reporter.name}\n${outlet?.name ?? reporter.occupation ?? ''}`,

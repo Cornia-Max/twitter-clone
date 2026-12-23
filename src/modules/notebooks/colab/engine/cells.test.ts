@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareCells,
   convertCell,
   findMatches,
   headingsOf,
@@ -85,4 +86,14 @@ describe('finding', () => {
     expect(findMatches(book, '(', { regex: true })).toEqual([]);
     expect(findMatches(book, 'z*', { regex: true })).toEqual([]);
   });
+});
+
+it('compares two versions of a notebook', () => {
+  const later = [cell('a', 'a'), cell('n', 'new'), cell('c', 'other'), cell('d', 'd')];
+  expect(compareCells(cells, later).map(({ before, after }) => [before?.id, after?.source])).toEqual([
+    [undefined, 'new'],
+    ['b', undefined],
+    ['c', 'other']
+  ]);
+  expect(compareCells(cells, cells)).toEqual([]);
 });

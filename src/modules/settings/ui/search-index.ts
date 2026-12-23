@@ -30,6 +30,7 @@ const ITEMS: Item[] = [
   item('/helper', 'Answer for me', 'Writing help', 'automatic auto reply assistant'),
   item('/autopilot', 'Autopilot', 'Settings', 'deputy bot automatic company decisions stop dealer relax'),
   item('/activity', 'World activity', 'Claude & world', 'calls queue problems log'),
+  item('/activity', 'Quiet', 'World activity', 'thieves burglary theft cable crime off'),
   item('/memory', 'Memory of the world', 'Claude & world', 'journal chronicle history diary past remember'),
   item('/data', 'Export world', 'Claude & world, Backup', 'save zip download copy'),
   item('/data', 'Import world', 'Claude & world, Backup', 'restore load zip'),

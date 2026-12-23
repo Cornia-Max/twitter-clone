@@ -10,7 +10,7 @@ import { timeOfDay } from '@/ui/format';
 import { writeToLawyer } from '../../engine/counsel';
 import { law } from '../../engine/state';
 import { SOFT, weekday } from './parts';
-import type { Engagement } from '../../engine/state';
+import type { ClientFile, Engagement } from '../../engine/state';
 
 export function Messages({
   matter,
@@ -20,7 +20,7 @@ export function Messages({
   go: (to: string) => void;
 }): React.JSX.Element {
   const [text, setText] = useState('');
-  const [files, setFiles] = useState<{ name: string; url: string }[]>([]);
+  const [files, setFiles] = useState<ClientFile[]>([]);
   const end = useRef<HTMLDivElement>(null);
   const lawyer = law.get().lawyers[matter.lawyerId];
   const { length } = matter.messages;

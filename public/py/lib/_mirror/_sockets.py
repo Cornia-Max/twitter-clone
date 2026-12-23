@@ -8,8 +8,10 @@ import base64
 import errno
 import io
 import itertools
+from json import dumps, loads  # Its own: a program may replace what is in the module.
 import socket as _socket_module
 import ssl
+import threading
 from http import HTTPStatus
 
 import _mirror
@@ -24,6 +26,7 @@ _FAILURES = {
     'ECONNREFUSED': lambda host: ConnectionRefusedError(errno.ECONNREFUSED, 'Connection refused'),
     'ECONNRESET': lambda host: ConnectionResetError(errno.ECONNRESET, 'Connection reset by peer'),
     'ETIMEDOUT': lambda host: TimeoutError(errno.ETIMEDOUT, 'Connection timed out'),
+    'EFBIG': lambda host: OSError(errno.EFBIG, f'The file on {host} is larger than the 64 MB Mirrorworld brings here'),
     'EPROTO': lambda host: ssl.SSLError(1, '[SSL: TLSV1_ALERT_INTERNAL_ERROR] tlsv1 alert internal error (_ssl.c:1032)'),
 }
 
@@ -94,12 +97,24 @@ def _unpack(message):
     return base64.b64decode(text) if message.get('encoding') == 'base64' else text.encode()
 
 
+def _answer_here(server, sent):
+    """A program that asks its own server where it cannot stand aside for it."""
+    connection = Socket()
+    connection._peer, connection._name = ('127.0.0.1', next(_ports)), server.socket._name
+    connection._inbox += sent
+    connection._finish = lambda: None
+    server.process_request(connection, connection._peer)
+    return bytes(connection._sent)
+
+
 def _exchange(sent, host, port, tls):
     """Answers one request: raw response bytes, how much of `sent` it used, and the stream that follows if any."""
     parsed = _message(sent)
     if parsed is None:
         return None
     first, headers, body, used = parsed
+    if port in _background and _resolve(host) == '127.0.0.1' and not _mirror.can_wait():
+        return _answer_here(_background[port], bytes(sent[:used])), used, None
     method, target, *_ = first.split(' ')
     names = {k.lower(): v for k, v in headers}
     name = names.get('host') or host
@@ -434,7 +449,7 @@ def respond(request, sent):
             body = body[length + 2:]
         body = out
     status = first.split(' ')[1] if ' ' in first else '502'
-    _mirror.call('net.respond', {'id': request, 'status': int(status), 'headers': headers, **_pack(body)})
+    _mirror.tell('net.respond', {'id': request, 'status': int(status), 'headers': headers, **_pack(body)})
 
 
 def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
@@ -626,8 +641,45 @@ async def serve(loop, factory, host, port, sock):
     return Server(loop, sock, factory)
 
 
+class StaysUp(BaseException):
+    """Leaves a thread whose server goes on answering between everything else the program does."""
+
+
+#: Servers that were started in a thread, by their port.
+_background = {}
+
+
+async def _attend(server, port):
+    while _background.get(port) is server:
+        reply = loads(await _mirror._call('net.accept', dumps({'port': port, 'ms': 30_000})))
+        if reply.get('value'):
+            server.socket._queued = reply['value']
+            server._handle_request_noblock()
+        server.service_actions()
+
+
+def _stay_up(server):
+    port = server.socket._name[1]
+    _background[port] = server
+
+    def shutdown():
+        _background.pop(port, None)
+        server.__dict__.pop('shutdown', None)
+        server._BaseServer__is_shut_down.set()
+    server.shutdown = shutdown
+    loop = asyncio._get_running_loop()
+    asyncio._set_running_loop(_mirror._browser_loop)
+    try:
+        _mirror._browser_loop.create_task(_attend(server, port))
+    finally:
+        asyncio._set_running_loop(loop)
+    raise StaysUp
+
+
 def _serve_forever(self, poll_interval=0.5):
     """socketserver waits with select(), which knows nothing about these sockets."""
+    if threading.current_thread() is not threading.main_thread():
+        _stay_up(self)
     self._BaseServer__shutdown_request = False
     self._BaseServer__is_shut_down.clear()
     try:
@@ -640,7 +692,13 @@ def _serve_forever(self, poll_interval=0.5):
         self._BaseServer__is_shut_down.set()
 
 
+def _socketpair(*_):
+    raise NotImplementedError('socket.socketpair() is not available here: this Python runs in a browser and has no other '
+                              'process to talk to.')
+
+
 def install():
+    _socket_module.socketpair = _socketpair
     _socket_module.socket = Socket
     _socket_module.create_connection = create_connection
     _socket_module.getaddrinfo = getaddrinfo

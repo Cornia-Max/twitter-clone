@@ -7,6 +7,7 @@ import { declareIncident, incidentsOf, isOpen, PAGES, updateIncident } from '../
 import { carryOutAll } from './change';
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
+import { licenseIn, LICENSES } from './open';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 import type { Change } from './change';
@@ -117,6 +118,39 @@ export function orderedPowers(actor: Actor): Power[] {
       })
     );
   }
+
+  const closed = own.filter(({ openWeights }) => !openWeights).slice(0, 8);
+  if (closed.length)
+    list.push(
+      power({
+        id: 'open_weights',
+        what: `give the weights of a model away on Hugging Face, for good: ${closed.map(({ name }) => name).join(', ')}. Anybody can then copy, change and run it, and no copy can ever be called back. When it is ordered you do it, and say once, in your own words, what that means. text: the model's name, a colon, the licence (${Object.values(
+          LICENSES
+        )
+          .map(({ name }) => name)
+          .join(', ')}), and conditions if there are any`,
+        allow: ({ text = '' }: AbilityArgs) =>
+          !namedModel(text, closed)
+            ? `text has to begin with one of: ${closed.map(({ name }) => name).join(', ')}`
+            : licenseIn(text)
+              ? true
+              : 'needs a licence: ask which one',
+        run: ({ text = '' }) => {
+          const model = namedModel(text, closed)?.model;
+          const license = licenseIn(text);
+          return make(
+            model &&
+              license && {
+                kind: 'open_weights',
+                modelId: model.id,
+                license,
+                gated: /\bgated?\b|name and (an )?(e-?mail|address)/i.test(text),
+                text: license === 'own' ? halves(text)[1] : ''
+              }
+          );
+        }
+      })
+    );
 
   if (page) {
     const running = incidentsOf(page.host, 90).find(isOpen);

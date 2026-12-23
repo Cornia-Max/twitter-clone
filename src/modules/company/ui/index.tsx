@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { companies } from '@/world/company';
+import { organisationOf } from '@/world/papers';
 import { useSeats } from '@/world/seats';
 import { desk } from '../engine/state';
 import { Autopilot } from './autopilot';
@@ -58,11 +59,25 @@ export default function CompanyApp({ path, navigate, back }: SurfaceProps): Reac
           name={one.name}
           ask={new URLSearchParams(path.split('?')[1]).get('ask')}
           back={() =>
-            window.history.length > 1 ? back() : navigate(items[companyId] ? `/c/${companyId}` : `/seat/${id}`)
+            window.history.length > 1
+              ? back()
+              : navigate(items[companyId] ? `/c/${companyId}` : `/seat/${id}`)
           }
         />
       );
   }
+  // The papers of a company they run without having founded it: a chair, or one they bought.
+  const run = where === 'org' && page === 'legal' ? organisationOf(decodeURIComponent(id ?? '')) : undefined;
+  if (run)
+    return (
+      <Legal
+        key={run.id}
+        company={run}
+        wish={new URLSearchParams(path.split('?')[1]).get('need') ?? ''}
+        back={() => (window.history.length > 1 ? back() : navigate(`/seat/${encodeURIComponent(run.id)}`))}
+        home={() => navigate(`/seat/${encodeURIComponent(run.id)}`)}
+      />
+    );
   if (seat) return <SeatHome key={seat.companyId} seat={seat} go={navigate} />;
   if (where === 'run')
     return id ? (
@@ -78,7 +93,7 @@ export default function CompanyApp({ path, navigate, back }: SurfaceProps): Reac
     return (
       <Create
         onRun={() => navigate('/run')}
-        onFiled={() => navigate('/', { replace: true })}
+        onFiled={(companyId) => navigate(`/c/${companyId}`, { replace: true })}
         onBack={where === 'new' && all.length ? back : undefined}
       />
     );

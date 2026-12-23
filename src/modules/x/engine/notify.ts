@@ -13,6 +13,8 @@ const REOPEN_WITHIN = 6 * HOUR;
 type NewNotification = Omit<XNotification, 'id' | 'read' | 'others'> & {
   /** How many people altogether, named or not. */
   total?: number;
+  /** People without a name who came along with these. */
+  more?: number;
 };
 
 /**
@@ -20,7 +22,7 @@ type NewNotification = Omit<XNotification, 'id' | 'read' | 'others'> & {
  * moves up when more people join. Once read, it only reopens while it is still recent. Everything else is its own line.
  */
 export function mergeNotification(items: XNotification[], input: NewNotification): XNotification[] {
-  const { total = 0, ...fresh } = input;
+  const { total = 0, more = 0, ...fresh } = input;
   const alike = (n: XNotification): boolean =>
     n.accountId === input.accountId && n.kind === input.kind && n.postId === input.postId;
   /** `total` counts everybody. Whoever stands in another line about the same post is not counted twice. */
@@ -39,7 +41,7 @@ export function mergeNotification(items: XNotification[], input: NewNotification
       const group = items[index];
       const actorIds = [...new Set([...input.actorIds, ...group.actorIds])];
       const shown = actorIds.slice(0, 12);
-      const unnamed = (group.others ?? 0) + actorIds.length - shown.length;
+      const unnamed = (group.others ?? 0) + more + actorIds.length - shown.length;
       const merged: XNotification = {
         ...group,
         actorIds: shown,
@@ -54,7 +56,8 @@ export function mergeNotification(items: XNotification[], input: NewNotification
       );
     }
   }
-  return insert(items, { ...fresh, others: beyond(fresh.actorIds.length), id: newId('xn'), read: false });
+  const others = more || beyond(fresh.actorIds.length);
+  return insert(items, { ...fresh, others, id: newId('xn'), read: false });
 }
 
 export const peopleIn = ({ actorIds, others = 0 }: XNotification): number => actorIds.length + others;
@@ -127,7 +130,10 @@ export function tellPlayer(input: NewNotification): void {
     .items.find((n) => n.accountId === input.accountId && n.kind === input.kind && n.postId === input.postId);
   const author = actor ? accounts.get().byId[actor] : undefined;
   const post = input.postId ? posts.get().byId[input.postId] : undefined;
-  const title = TITLES[input.kind]?.(peopleLine(group?.actorIds ?? input.actorIds, group?.others)) ?? 'X';
+  const people = peopleLine(group?.actorIds ?? input.actorIds, group?.others);
+  // Outside of X nothing else says that a real name was played.
+  const played = author?.provenance === 'mirrored' ? `${author.name} (simulated)` : '';
+  const title = TITLES[input.kind]?.(played ? people.replace(author!.name, () => played) : people) ?? 'X';
   const key = `x:${input.kind}:${input.postId ?? input.accountId}`;
   if (GROUPED.includes(input.kind)) dismissNotifications((n) => n.group === key);
   notify({

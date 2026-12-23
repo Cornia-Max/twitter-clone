@@ -5,9 +5,9 @@ import { companies } from '@/world/company';
 import { dismissNotifications, notify } from '@/world/comms';
 import { money, usd } from '@/world/money';
 import { HOME, pathOf } from './notice';
-import { autopilot, dayKey, isOn, pilotOf } from './state';
+import { autopilot, changePilot, dayKey, isOn, pilotOf, running } from './state';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { DaySum } from './types';
+import type { DaySum, LogLine } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -66,6 +66,75 @@ export function sumOf(companyId: Id, day: string, state = autopilot.get()): DayS
     spentCents: done.reduce((sum, { cents }) => sum + cents, 0),
     earnedCents: earnedOn(companyId, day),
     open: state.asks.filter((a) => a.companyId === companyId && a.status === 'open').length
+  };
+}
+
+/* ------------------------------------------------- while you were away ------------------------------------------- */
+
+/** What was done or asked since the player last looked. */
+export function sumSince(
+  companyId: Id,
+  since: Ms,
+  { log, asks } = autopilot.get()
+): DaySum & { lines: LogLine[] } {
+  const lines = log.filter(
+    (l) =>
+      l.companyId === companyId &&
+      (l.doneAt ?? l.at) > since &&
+      (['done', 'failed', 'blocked'].includes(l.status) ||
+        (l.status === 'left' && !!l.actorId && l.act !== 'leave'))
+  );
+  const done = lines.filter(({ status }) => status === 'done');
+  return {
+    companyId,
+    day: '',
+    at: clock.now(),
+    lines,
+    decided: done.length,
+    spentCents: done.reduce((sum, { cents }) => sum + cents, 0),
+    earnedCents: 0,
+    open: asks.filter((a) => a.companyId === companyId && a.status === 'open').length
+  };
+}
+export const sawIt = (companyId: Id): void => changePilot(companyId, (p) => void (p.seenAt = clock.now()));
+
+const AWAY = 10 * MINUTE;
+/** Tells them in one notification what happened while the phone was put away. */
+function welcome(): void {
+  for (const { companyId, name, leftAt, seenAt = 0, since } of running()) {
+    if (!leftAt || clock.now() - leftAt < AWAY) continue;
+    changePilot(companyId, (p) => void delete p.leftAt);
+    const sum = sumSince(companyId, Math.max(leftAt, seenAt, since));
+    if (!sum.lines.length) continue;
+    const group = `autopilot:day:${companyId}`;
+    dismissNotifications((n) => n.group === group);
+    notify({
+      appId: HOME,
+      title: `${name}, while you were away`,
+      body: `${dayText(sum)}.`,
+      path: pathOf(companyId),
+      group
+    });
+  }
+}
+export function startAway(): Unsubscribe {
+  if (typeof document === 'undefined') return () => undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // What the world does to catch up takes a moment.
+  const back = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(welcome, 30_000);
+  };
+  const moved = (): void => {
+    if (document.visibilityState === 'visible') return back();
+    clearTimeout(timer);
+    for (const { companyId } of running()) changePilot(companyId, (p) => void (p.leftAt = clock.now()));
+  };
+  document.addEventListener('visibilitychange', moved);
+  back();
+  return () => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', moved);
   };
 }
 

@@ -1,5 +1,5 @@
 import type { Message, UserId } from './types';
-import type { Id } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 
 declare module '@/kernel/bus' {
   interface WorldEvents {
@@ -14,7 +14,14 @@ declare module '@/kernel/bus' {
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'discord.deliver': { channelId: Id };
-    'discord.talk': { channelId: Id; cause?: string; about?: UserId[]; ambient?: boolean; attempts?: number };
+    'discord.talk': {
+      channelId: Id;
+      cause?: string;
+      about?: UserId[];
+      ambient?: boolean;
+      since?: Ms;
+      attempts?: number;
+    };
     'discord.dm': { channelId: Id; attempts?: number };
     'discord.friend': { accountId: UserId; userId: UserId };
     'discord.call': { channelId: Id };

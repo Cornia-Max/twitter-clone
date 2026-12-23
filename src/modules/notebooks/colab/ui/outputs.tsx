@@ -152,7 +152,7 @@ function Bundle({ data, theme }: { data: MimeBundle; theme: 'light' | 'dark' }):
     );
   if (mime === 'text/markdown') return <Markdown text={text} codeTheme={theme} />;
   return (
-    <pre className='font-mono text-sm leading-[19px] whitespace-pre-wrap [overflow-wrap:anywhere]'>
+    <pre className='font-mono text-sm leading-[19px] whitespace-pre'>
       <Ansi
         text={mime === 'text/latex' ? text.replace(/^\$+\\displaystyle\s*|\$+$/g, '') : text}
         theme={theme}
@@ -280,7 +280,7 @@ function Stream({ text, error }: { text: string; error: boolean }): React.JSX.El
       }
       style={{ maxHeight: TALL }}
       className={cn(
-        'overflow-auto font-mono text-sm leading-[19px] whitespace-pre-wrap [overflow-wrap:anywhere]',
+        'overflow-auto font-mono text-sm leading-[19px] whitespace-pre',
         error && 'bg-(--c-error-bg) px-1'
       )}
     >

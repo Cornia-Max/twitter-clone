@@ -5,16 +5,16 @@ import { CodeEditor, languageOf } from '@/ui/code-editor';
 import { pickFiles } from '@/ui/file-picker';
 import { toast } from '@/os/api';
 import { LANGUAGES, LIBRARIES, LICENSES, TASKS } from '../../data/facets';
-import { useHub } from '../../data/client';
-import { apiOf } from '../../data/api';
 import { cardProblems, readCard, setMeta } from '../../engine/card';
 import { filePathProblem } from '../../engine/names';
 import { isText } from '../../engine/inspect';
-import { isConfirmed } from '../../engine/account';
+import { mayPost } from '../../engine/account';
 import { awaitAnswer } from '../../engine/community';
 import { asPerson, useMe } from '../../engine/me';
 import { commit } from '../../engine/repos';
-import { openThread, threadPath } from '../../engine/threads';
+import { openPull } from '../../engine/pulls';
+import { threadPath } from '../../engine/threads';
+import { MAIN } from '../../engine/branches';
 import {
   A,
   btn,
@@ -41,9 +41,9 @@ import { Diffs } from './diff';
 import { PathBar } from './files';
 import { Readme } from './card';
 import { Confirm } from './thread';
-import { encodePath, useTextOf } from './text';
+import { linkTo } from './revision';
+import { useTextOf } from './text';
 import type { PickedFile } from '@/ui/file-picker';
-import type { ApiDiscussionPage } from '../../data/api';
 import type { RepoView } from './view';
 
 const SignIn = ({ repo }: { repo: RepoView }): React.JSX.Element => (
@@ -57,6 +57,19 @@ const SignIn = ({ repo }: { repo: RepoView }): React.JSX.Element => (
   </section>
 );
 
+/** Opens a pull request and shows it. Returns why there is none. */
+async function propose(
+  repo: RepoView,
+  change: Pick<Parameters<typeof openPull>[0], 'title' | 'body' | 'add'>,
+  navigate: (path: string, options?: { replace?: boolean }) => void
+): Promise<string | null> {
+  const opened = await openPull({ ...change, repoId: repo.id, type: repo.type, author: asPerson() });
+  if (!opened.ok) return opened.error;
+  awaitAnswer(opened.thread.id);
+  navigate(threadPath({ ...opened.thread, repoId: repo.id }), { replace: true });
+  return null;
+}
+
 /** The web editor. Files of other people turn into a pull request. */
 export function EditFile({
   repo,
@@ -69,10 +82,10 @@ export function EditFile({
 }): React.JSX.Element {
   const me = useMe();
   const { query } = useNav();
-  const file = useTextOf(repo.type, repo.id, path);
+  const file = useTextOf(repo.type, repo.id, path, repo);
   const known = repo.record?.files.find((entry) => entry.path === path);
   if (!me) return <SignIn repo={repo} />;
-  if (!isConfirmed(me))
+  if (!mayPost(me))
     return (
       <section className={cn(wrap, 'flex-1 py-10')}>
         <Confirm />
@@ -89,7 +102,8 @@ export function EditFile({
       );
     if (file.loading) return <Waiting rows={6} className={cn(wrap, 'flex-1 pt-10')} />;
     if (file.failed) return <Offline reload={file.reload} what='this file' />;
-    if (file.text === null) return <NotFound text='404: this file does not exist on the main branch' />;
+    if (file.text === null)
+      return <NotFound text={`404: this file does not exist on the ${repo.rev} branch`} />;
     if (file.truncated)
       return (
         <section className={cn(wrap, 'flex-1 py-10')}>
@@ -123,7 +137,7 @@ function Editor({
   const [body, setBody] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const others = useHub<ApiDiscussionPage>(repo.record ? null : `${apiOf(repo.type, repo.id)}/discussions`);
+  const [asPull, setAsPull] = useState(!repo.writable);
   const target = path ?? `${dir ? `${dir}/` : ''}${name.trim()}`;
   const readme = target === 'README.md';
   const preset = `${path ? 'Update' : 'Create'} ${target.split('/').at(-1) || 'file'}`;
@@ -144,26 +158,16 @@ function Editor({
     if (problems.length)
       return setError(`Invalid metadata in README.md. ${problems.join('; ').slice(0, 400)}`);
     setBusy(true);
-    if (!repo.mine) {
-      const thread = openThread({
-        key: repo.key,
-        title: title.trim() || preset,
-        text: body,
-        author: asPerson(),
-        patch: [{ path: target, before, after: text }],
-        after: others.data?.discussions[0]?.num ?? 0
-      });
-      awaitAnswer(thread.id);
-      return navigate(threadPath({ ...thread, repoId: repo.id }), { replace: true });
+    const change = { title: title.trim() || preset, body, add: [{ path: target, content: text }] };
+    if (asPull) {
+      const problem = await propose(repo, change, navigate);
+      setBusy(false);
+      return setError(problem);
     }
-    const done = await commit(repo.key, {
-      title: title.trim() || preset,
-      body,
-      add: [{ path: target, content: text }]
-    });
+    const done = await commit(repo.key, { ...change, branch: repo.rev });
     setBusy(false);
     if (!done.ok) return setError(done.error);
-    navigate(readme ? repo.path : `${repo.path}/blob/main/${encodePath(target)}`, { replace: true });
+    navigate(readme && repo.rev === MAIN ? repo.path : linkTo(repo, 'blob', target), { replace: true });
   };
   const tab = (on: boolean): string =>
     cn(
@@ -188,7 +192,7 @@ function Editor({
             className='max-w-sm'
             aria-label='File name'
           />
-          <span className='text-sm text-gray-400'>in main</span>
+          <span className='text-sm text-gray-400'>{`in ${repo.rev}`}</span>
         </label>
       )}
       {!repo.mine && (
@@ -259,9 +263,9 @@ function Editor({
         error={error}
         disabled={busy || !changed || !target}
         onSend={() => void send()}
-        action={
-          repo.mine ? (path ? 'Commit changes to main' : 'Commit new file to main') : 'Open pull request'
-        }
+        asPull={asPull}
+        onAsPull={setAsPull}
+        action={asPull ? 'Open pull request' : `Commit ${path ? 'changes' : 'new file'} to ${repo.rev}`}
         busy={busy}
       />
     </section>
@@ -279,7 +283,9 @@ function CommitBox({
   disabled,
   onSend,
   action,
-  busy
+  busy,
+  asPull,
+  onAsPull
 }: {
   repo: RepoView;
   title: string;
@@ -292,11 +298,13 @@ function CommitBox({
   onSend: () => void;
   action: string;
   busy: boolean;
+  asPull: boolean;
+  onAsPull: (asPull: boolean) => void;
 }): React.JSX.Element {
   const { navigate } = useNav();
   return (
     <div className={cn('mt-6 rounded-lg border p-4', line)}>
-      <h2 className='mb-3 font-semibold'>{repo.mine ? 'Commit changes' : 'Propose changes'}</h2>
+      <h2 className='mb-3 font-semibold'>{repo.writable ? 'Commit changes' : 'Propose changes'}</h2>
       <input
         className={cn(input, 'mb-3')}
         value={title}
@@ -313,6 +321,28 @@ function CommitBox({
         placeholder='Add an extended description...'
         aria-label='Extended description'
       />
+      {repo.writable && repo.rev === MAIN && !repo.record?.discussionsOff && (
+        <fieldset className='mt-3 space-y-1.5'>
+          <legend className='sr-only'>Where it goes</legend>
+          {[
+            { on: false, words: 'Commit directly to the' },
+            { on: true, words: 'Open as a pull request to the' }
+          ].map(({ on, words }) => (
+            <label key={words} className='flex cursor-pointer items-center gap-2'>
+              <input
+                type='radio'
+                name='where'
+                checked={asPull === on}
+                onChange={() => onAsPull(on)}
+                className='accent-gray-800 dark:accent-gray-300'
+              />
+              <span>
+                {words} <code className={cn('text-sm', mono)}>main</code> branch
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       {error && (
         <p role='alert' className='mt-3 text-sm text-red-600 dark:text-red-400'>
           {error}
@@ -322,7 +352,7 @@ function CommitBox({
         <button type='button' className={btnDark} disabled={disabled} onClick={onSend}>
           {busy ? 'Working…' : action}
         </button>
-        <button type='button' className={btn} onClick={() => navigate(`${repo.path}/tree/main`)}>
+        <button type='button' className={btn} onClick={() => navigate(linkTo(repo, 'tree'))}>
           Cancel
         </button>
       </div>
@@ -556,9 +586,10 @@ export function UploadFiles({ repo, dir }: { repo: RepoView; dir: string }): Rea
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
+  const [asPull, setAsPull] = useState(!repo.writable);
   if (!me) return <SignIn repo={repo} />;
-  if (!repo.mine) return <NotFound />;
-  if (!isConfirmed(me))
+  if (!repo.record || repo.past) return <NotFound />;
+  if (!mayPost(me))
     return (
       <section className={cn(wrap, 'flex-1 py-10')}>
         <Confirm />
@@ -572,7 +603,7 @@ export function UploadFiles({ repo, dir }: { repo: RepoView; dir: string }): Rea
   const preset = files.length === 1 ? `Upload ${files[0].name}` : `Upload ${files.length} files`;
   const send = async (): Promise<void> => {
     setBusy(true);
-    const done = await commit(repo.key, {
+    const change = {
       title: title.trim() || preset,
       body,
       add: files.map(({ volume, path, relativePath, sizeBytes }) => ({
@@ -580,11 +611,17 @@ export function UploadFiles({ repo, dir }: { repo: RepoView; dir: string }): Rea
         size: sizeBytes,
         from: { volume, path }
       }))
-    });
+    };
+    if (asPull) {
+      const problem = await propose(repo, change, navigate);
+      setBusy(false);
+      return setError(problem);
+    }
+    const done = await commit(repo.key, { ...change, branch: repo.rev });
     setBusy(false);
     if (!done.ok) return setError(done.error);
     toast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded`);
-    navigate(`${repo.path}/tree/main${dir ? `/${encodePath(dir)}` : ''}`, { replace: true });
+    navigate(linkTo(repo, 'tree', dir), { replace: true });
   };
   return (
     <section className={cn(wrap, 'flex-1 pt-6 pb-16')}>
@@ -649,7 +686,9 @@ export function UploadFiles({ repo, dir }: { repo: RepoView; dir: string }): Rea
         disabled={busy || !files.length}
         busy={busy}
         onSend={() => void send()}
-        action='Commit changes to main'
+        asPull={asPull}
+        onAsPull={setAsPull}
+        action={asPull ? 'Open pull request' : `Commit changes to ${repo.rev}`}
       />
       <p className='mt-4 text-sm text-gray-500'>
         Large folders are easier from a terminal:{' '}

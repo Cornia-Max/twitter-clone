@@ -287,6 +287,8 @@ export const startAnswering = (): Unsubscribe[] => [
   onTask('helper.answer', async ({ app, ref, stamp }, task) => {
     const later = waitedFor(task) > DAY ? undefined : { retryIn: 10 * MINUTE };
     if (!standingOf(app, ref)) return;
+    // They wrote again while the answer to the last message is still being written: that one is dropped, this one is next.
+    if (answering.has(keyOf({ app, ref }))) return { retryIn: PAUSE };
     if (!brainAvailable('react')) return later;
     try {
       await answer(app, ref, stamp);

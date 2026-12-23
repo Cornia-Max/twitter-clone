@@ -106,6 +106,7 @@ export class Refs {
     readonly dir: string
   ) {
     this.objects = new ObjectStore(files, dir);
+    this.objects.promised = async (sha) => (await import('./github')).promisedTree(this, sha);
   }
   async text(name: string): Promise<string | null> {
     const data = await this.files.read(`${this.dir}/${name}`);

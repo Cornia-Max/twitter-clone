@@ -53,6 +53,12 @@ export const startHelping = (): Unsubscribe =>
     send: (ref, text) =>
       send(ref, text).ok ? undefined : 'They are not in your network. A message to them needs Premium.',
     path: (ref) => `/messaging/${ref}`,
+    waiting: (since) =>
+      Object.values(threads.get().byId)
+        .filter((t) => t.messages.at(-1)?.from === 'actor' && t.messages.at(-1)!.at >= since)
+        .sort((a, b) => b.messages.at(-1)!.at - a.messages.at(-1)!.at)
+        .slice(0, 6)
+        .map(({ id }) => id),
     listen: (arrived) =>
       threads.subscribe(({ byId }, before) => {
         for (const thread of Object.values(byId)) {

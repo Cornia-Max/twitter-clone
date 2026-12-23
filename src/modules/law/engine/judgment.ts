@@ -75,6 +75,9 @@ export function enterJudgment(
   const loser = other(decision.winner);
   const appealDays = court.onlyDefendantAppeals && loser === 'plaintiff' ? 0 : court.appealDays;
   cancelHearing(file, 'The case was decided');
+  // What was still asked for is decided with the case itself.
+  for (const { id: paper, kind } of file.entries)
+    if (kind === 'motion') cancelTask(stepKey(id, 'rule', paper));
   dropDeadlines(id, at);
   const orders: CourtOrder[] = decision.orders.map(({ text, days, touches }) => ({
     id: newId('ord'),
@@ -172,9 +175,17 @@ export function enterJudgment(
       decision.winner === file.playerIs ? -8 : -1,
       4
     );
+  const mine = decided[file.playerIs].counsel?.actorId;
+  if (mine)
+    noteAbout(
+      mine,
+      `The judgment in ${file.title} is there since ${longDay(at)}: ${decision.winner === file.playerIs ? 'won for the player' : 'lost'}${appealDays ? `; ${file[loser].name} can appeal until ${longDay(at + appealDays * DAY)}` : ''}`
+    );
   // The other side has just read it too: pay, appeal, or gloat.
   if (loser !== file.playerIs)
-    plan(id, 'turn', at + 30 * HOUR, { why: 'You lost. The judgment is on your desk.' });
+    plan(id, 'turn', at + 30 * HOUR, {
+      why: `You lost. The judgment is on your desk. ${appealDays ? `You can appeal until ${longDay(at + appealDays * DAY)}, and a settlement now is about that: what it is worth to both of you that nobody appeals.` : 'It cannot be appealed, and there is nothing left to settle but the judgment itself.'}`
+    });
   maybeClose(id, at);
   return caseOf(id);
 }

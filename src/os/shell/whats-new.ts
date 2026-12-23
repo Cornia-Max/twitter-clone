@@ -42,6 +42,94 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'autopilot-decides',
+    at: '2026-12-23T01:00Z',
+    title: 'Autopilot decides by itself',
+    text: 'One switch, and it answers mails, offers, bills and your team without asking. Turn on "Accept by itself" and it settles the big things too. Stop ends it at once.',
+    icon: ShipWheel,
+    open: { label: 'Turn it on', app: 'company' }
+  },
+  {
+    id: 'autopilot-on-the-phone',
+    at: '2026-12-23T01:00Z',
+    title: 'Autopilot takes your calls',
+    text: 'It picks up, haggles, writes down what came of it and rings people for you. Tap the green line to follow every word, whisper what to say, listen or take over.',
+    app: 'phone',
+    open: { label: 'Choose which calls', app: 'phone', path: '/settings' }
+  },
+  {
+    id: 'brands-answer',
+    at: '2026-12-23T01:00Z',
+    title: 'Brands and famous people answer your posts',
+    text: 'Name a brand in a post, with or without the @, and it answers in its own voice. Others drop by on their own. Some write to you with something free or a paid post: bargain, sign, post, get paid.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/compose/post' }
+  },
+  {
+    id: 'hugging-face-to-use',
+    at: '2026-12-23T01:00Z',
+    title: 'Try, host and open models on Hugging Face',
+    text: 'Try a model right on its page. Deploy puts it on an address of your own that your code and your website can call, billed by the minute. Run a lab, and you can give the weights of its models away, for good.',
+    app: 'huggingface',
+    open: { label: 'Try a model', app: 'huggingface', path: '/Qwen/Qwen3-8B' }
+  },
+  {
+    id: 'company-mailbox',
+    at: '2026-12-23T01:00Z',
+    title: 'The company you run has its own Gmail and papers',
+    text: 'Its IT writes you the address and a first password. Mails from there come from the company, and what you promise counts for it. When somebody asks for papers, Gmail attaches those of the company.',
+    app: 'gmail',
+    open: { label: 'Open Gmail', app: 'gmail' }
+  },
+  {
+    id: 'travel-and-head-offices',
+    at: '2026-12-23T01:00Z',
+    title: 'Travel, and companies that move',
+    text: 'Book a trip as one thing: flights, hotel, visa, boarding pass. Your company can pay. And tell your people "we move to Austin": you see what it costs, who comes and who says no. Other companies may move too.',
+    app: 'outside',
+    open: { label: 'Plan a trip', app: 'outside', path: '/travel' }
+  },
+  {
+    id: 'companies-in-any-country',
+    at: '2026-12-23T01:00Z',
+    title: 'A company in any country',
+    text: 'Jamaica, Germany, Singapore or anywhere else: with the forms, fees, tax number, papers and banks of that country. What is due there stands under Duties.',
+    app: 'company',
+    open: { label: 'Start one', app: 'company', path: '/new' }
+  },
+  {
+    id: 'every-reply-is-there',
+    at: '2026-12-23T01:00Z',
+    title: 'Every reply on X can be opened',
+    text: 'Where a number stands under a post or a comment, a tap shows who wrote what, also under the posts of OpenAI or Elon Musk and under quotes. Answer anybody, and they answer back.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/' }
+  },
+  {
+    id: 'staff-run-the-rest',
+    at: '2026-12-23T01:00Z',
+    title: 'Your team runs Hugging Face, GitHub and the rest',
+    text: 'Tell them in Slack to delete a dataset, close an issue, post on LinkedIn or change your page on Google Play. They really do it, and they say so when they think it is a bad idea.',
+    app: 'slack',
+    open: { label: 'Open Slack', app: 'slack' }
+  },
+  {
+    id: 'thieves-and-dark-streets',
+    at: '2026-12-23T01:00Z',
+    title: 'Thieves, stolen cables and dark streets',
+    text: 'Somebody may take the cable in your street, or your server. Cameras, locks, batteries and copies help. Settings has a switch for quiet.',
+    app: 'googlehome',
+    open: { label: 'Open Google Home', app: 'googlehome', path: '/' }
+  },
+  {
+    id: 'companies-keep-their-money',
+    at: '2026-12-23T01:00Z',
+    title: 'The company you run keeps its money',
+    text: 'After skipping a day it could suddenly be out of money. That is fixed, also in worlds where it already happened.',
+    app: 'admin',
+    open: { label: 'Open Admin', app: 'admin' }
+  },
+  {
     id: 'governments-on-x',
     at: '2026-12-22T23:40Z',
     title: 'Trump and the others answer you on X',

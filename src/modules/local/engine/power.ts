@@ -2,7 +2,7 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { provide, tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { record } from '@/world/journal';
@@ -18,23 +18,48 @@ import { dateAt, homeAccount, local } from './state';
 import { appetite, household, readServers } from './usage';
 import type { Bill, LocalOffice, LocalityService, PowerOutage } from '@/contracts/bills';
 import type { Provider } from './providers';
+import type {} from '@/contracts/crime';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { HazardItem } from '@/contracts/mirror';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    'local.outage': { cause: string; hours: number };
+    'local.outage': { cause: string; hours: number; line?: boolean; stolen?: boolean };
+    'local.crew': { outageId: Id };
     'local.powerBack': { outageId: Id };
   }
 }
 
-export const outage = (): PowerOutage | undefined => local.get().outages.findLast(({ endedAt }) => !endedAt);
+export const outage = (): PowerOutage | undefined =>
+  local.get().outages.findLast(({ endedAt, line }) => !endedAt && !line);
+export const lineOutage = (): PowerOutage | undefined =>
+  local.get().outages.findLast(({ endedAt, line }) => !endedAt && line);
+
+const homeSites = () => (tryService('datacenter')?.sites() ?? []).filter(({ kind }) => kind === 'home');
+/** Batteries and a generator carry a house through an outage, not through an unpaid bill with a sealed meter. */
+const carriedBy = (site: { generatorHours: number; upsMinutes: number }): boolean =>
+  !cutKinds().includes('electricity') &&
+  (clock.now() - (outage()?.startedAt ?? 0)) / HOUR < site.generatorHours + site.upsMinutes / 60;
+/** What the player bought against this day: whatever still works at home while the street is dark. */
+function spare(): { house: boolean; servers: boolean; line: boolean } {
+  const own = tryService('crime')?.spare() ?? { house: false, servers: false, line: false };
+  const sites = homeSites();
+  return {
+    house: own.house || (Boolean(outage()) && sites.some(carriedBy)),
+    servers: own.servers,
+    line: own.line || sites.some(({ fibreCarriers }) => fibreCarriers > 1)
+  };
+}
 
 export function cutOff(): Bill['kind'][] {
   const kinds = new Set(cutKinds());
-  if (outage()) kinds.add('electricity');
+  const own = spare();
+  if (outage() && !own.house) kinds.add('electricity');
+  if (lineOutage()) kinds.add('internet');
+  if (own.line) kinds.delete('internet');
   // The router hangs on the same socket as everything else.
   if (kinds.has('electricity')) kinds.add('internet');
+  if (tryService('crime')?.crowded()) kinds.add('mobile');
   return [...kinds];
 }
 
@@ -44,13 +69,15 @@ export function cutOff(): Bill['kind'][] {
 export function followPower(): void {
   const center = tryService('datacenter');
   if (!center) return;
-  const hours = outage() ? (clock.now() - (outage()?.startedAt ?? 0)) / HOUR : Infinity;
-  const dead = cutOff().includes('electricity');
+  const dead = Boolean(outage()) || cutKinds().includes('electricity');
+  const own = spare();
+  // Servers behind a dead line run on, and nobody reaches them.
+  const cut = !own.line && (Boolean(lineOutage()) || cutKinds().includes('internet'));
   const { dark } = local.get();
   for (const site of center.sites().filter(({ kind }) => kind === 'home')) {
     const nodes = center.nodes(site.id);
-    // Batteries and a generator carry a house through an outage, not through an unpaid bill with a sealed meter.
-    const carried = !cutKinds().includes('electricity') && hours < site.generatorHours + site.upsMinutes / 60;
+    const carried = own.servers || (Boolean(outage()) && carriedBy(site));
+    center.reach?.(site.id, cut ? 'Network unreachable: the internet line at home is dead' : null);
     if (dead && !carried) {
       const running = nodes.filter(
         ({ id, status }) => status !== 'stopped' && status !== 'terminated' && !dark.includes(id)
@@ -60,7 +87,7 @@ export function followPower(): void {
       for (const { id, status } of nodes)
         if (dark.includes(id) && status !== 'stopped') center.power(id, 'off');
       if (running.length) local.set((s) => void s.dark.push(...running.map(({ id }) => id)));
-    } else if (!dead && dark.length) {
+    } else if ((!dead || carried) && dark.length) {
       for (const { id, status } of nodes)
         if (dark.includes(id) && status === 'stopped') center.power(id, 'on');
       local.set((s) => void (s.dark = s.dark.filter((id) => !nodes.some((node) => node.id === id))));
@@ -97,28 +124,48 @@ const CAUSES = [
   'a failed switch at the substation'
 ];
 
-onTask('local.outage', ({ cause, hours }, { at }) => {
-  const account = homeAccount('electricity');
-  if (!account || outage()) return;
+onTask('local.outage', ({ cause, hours, line, stolen }, { at }) => {
+  const account = homeAccount(line ? 'internet' : 'electricity');
+  if (!account || (line ? lineOutage() : outage())) return;
   const r = rng(`outage:${at}`);
   const entry: PowerOutage = {
     id: newId('outage'),
     startedAt: at,
     // Companies are wrong about this as often as not.
     expectedAt: Math.ceil((at + hours * r.float(0.6, 1.25) * HOUR) / (15 * MINUTE)) * 15 * MINUTE,
-    cause
+    cause,
+    ...(line && { line }),
+    ...(stolen && { stolen })
   };
   local.set((s) => void s.outages.push(entry));
   schedule('local.powerBack', { outageId: entry.id }, { at: at + hours * HOUR });
-  if (account.status === 'active') notices.outage(account, cause, entry.expectedAt, at + 9 * MINUTE);
+  if (account.status === 'active')
+    (line ? notices.lineDown : notices.outage)(account, cause, entry.expectedAt, at + 9 * MINUTE);
+  // A cable cannot be switched back on: a crew has to pull a new one, and says so when it is there.
+  if (stolen && hours > 3)
+    schedule('local.crew', { outageId: entry.id }, { at: at + hours * r.float(0.45, 0.65) * HOUR });
   record({
-    text: `The power went out in ${playerName()}'s street: ${cause}.`,
+    text: `The ${line ? 'internet and phone line' : 'power'} went out in ${playerName()}'s street: ${cause}.`,
     public: true,
     weight: 0.12,
     at,
     key: entry.id
   });
   bus.emit('local.supply', { at });
+});
+
+onTask('local.crew', ({ outageId }, { at }) => {
+  const entry = local.get().outages.find(({ id }) => id === outageId);
+  const account = homeAccount(entry?.line ? 'internet' : 'electricity');
+  if (!entry || entry.endedAt || account?.status !== 'active') return;
+  const back = pendingTasks('local.powerBack').find(({ payload }) => payload.outageId === outageId)?.at;
+  // By now they know what is missing, and are closer to the truth.
+  const expectedAt = Math.ceil(((back ?? entry.expectedAt) + 20 * MINUTE) / (15 * MINUTE)) * 15 * MINUTE;
+  local.set((s) => {
+    const mine = s.outages.find(({ id }) => id === outageId);
+    if (mine) mine.expectedAt = expectedAt;
+  });
+  notices.crewThere(account, expectedAt, at);
 });
 
 onTask('local.powerBack', ({ outageId }, { at }) => {
@@ -128,8 +175,8 @@ onTask('local.powerBack', ({ outageId }, { at }) => {
     const mine = s.outages.find(({ id }) => id === outageId);
     if (mine) mine.endedAt = at;
   });
-  const account = homeAccount('electricity');
-  if (account?.status === 'active') notices.outageOver(account, at);
+  const account = homeAccount(entry.line ? 'internet' : 'electricity');
+  if (account?.status === 'active') (entry.line ? notices.lineBack : notices.outageOver)(account, at);
   bus.emit('local.supply', { at });
 });
 
@@ -284,12 +331,18 @@ provide('locality', {
   },
   townHall: (place) => officeOf(hallAt(place)),
   bank: (place) => officeOf(businessBankAt(place)),
-  cutHome: ({ cause, hours, at }) =>
-    void schedule('local.outage', { cause, hours }, { at: at ?? clock.now(), key: 'local:street' }),
+  cutHome: ({ cause, hours, at, line, stolen }) =>
+    void schedule(
+      'local.outage',
+      { cause, hours, line, stolen },
+      { at: at ?? clock.now(), key: line ? 'local:line' : 'local:street' }
+    ),
   home: () => local.get().dwelling?.place,
   levy: ({ kind, label, dollars, at = clock.now(), days }) => {
     const bill = levy(kind, label, dollars, at, days);
     return bill && published(bill);
   },
-  neighbours: () => local.get().town.people
+  neighbours: () => local.get().town.people,
+  // The town knows bills and outages, so it is only loaded from here when it is needed.
+  meetNeighbours: () => import('./town').then(({ castTown }) => castTown(clock.now(), true))
 });

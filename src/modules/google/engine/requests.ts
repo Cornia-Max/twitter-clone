@@ -1,7 +1,9 @@
 import { brainAvailable } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
 import { mail } from '@/world/comms';
+import { roleInMail, roles } from '@/world/inname';
 import { readRequest, requests } from '@/world/papers';
+import { domainOf } from './addresses';
 import { splitText } from './quote';
 import { describeAttachments } from './correspondence';
 import { isAutomatic } from './receive';
@@ -19,6 +21,9 @@ const mine = (item: Email): boolean => item.provenance === 'player';
 export function worthReading(item: Email): boolean {
   if (mine(item) || isAutomatic(item) || ['spam', 'trash', 'drafts'].includes(item.folder)) return false;
   if (clock.now() - item.at > 90 * DAY || splitText(item.text).body.trim().length < 25) return false;
+  // The own people of a company the player runs have its papers.
+  const domain = domainOf(item.from.email);
+  if (roles().some((role) => role.domain === domain)) return false;
   return !mail
     .get()
     .items.some(
@@ -49,6 +54,7 @@ export async function messageOf(item: Email): Promise<Message> {
       text: splitText(m.text).body,
       files: m.attachments?.map(({ name }) => name)
     })),
+    companyId: roleInMail(item)?.companyId,
     attached: item.attachments?.length ? await describeAttachments(item) : undefined
   };
 }

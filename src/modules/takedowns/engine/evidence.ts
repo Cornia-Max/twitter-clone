@@ -9,7 +9,15 @@ import { findActor, getActor } from '@/world/actors';
 import { findOrg, orgActor, ORGS } from '@/world/orgs';
 import { currentCompany } from '@/world/company';
 import { placeOf, sites } from '@/world/sites';
-import { credits, pictureDistance, readable, SAME_PICTURE, sameFiles, sameText } from './compare';
+import {
+  credits,
+  pictureDistance,
+  readable,
+  SAME_PICTURE,
+  sameFiles,
+  sameText,
+  tellsSomething
+} from './compare';
 import { allPlatforms, publishedByPlayer } from '@/world/published';
 import type { Located } from '@/world/published';
 import { brokenBy, licenceOf } from './licences';
@@ -210,6 +218,7 @@ export function describeFiles(matches: FileMatch[], total: number, source: { tit
 
 async function fromDownloads(item: Located, mine: SourceFile[], sources: Source[]): Promise<Finding | null> {
   let best: Finding | null = null;
+  const total = mine.filter(tellsSomething).length;
   for (const source of sources) {
     const theirs = await readFiles(source.volume, source.dir);
     const matches = sameFiles(mine, theirs);
@@ -218,7 +227,7 @@ async function fromDownloads(item: Located, mine: SourceFile[], sources: Source[
     const original = theirs.some(isLicence) ? undefined : await licenceFile(source);
     const { broken, name } = terms(item, mine, original ? [...theirs, original] : theirs, source);
     if (!broken.length) continue;
-    const share = matches.length / Math.max(1, mine.filter((file) => !isLicence(file)).length);
+    const share = matches.length / Math.max(1, total);
     if (best && best.share >= share) continue;
     best = {
       kind: name ? 'licence' : 'files',
@@ -229,7 +238,7 @@ async function fromDownloads(item: Located, mine: SourceFile[], sources: Source[
         ownerName: source.ownerName
       },
       share: Math.min(1, share),
-      facts: `${describeFiles(matches, mine.length, source)} ${broken.join('; ')}.`,
+      facts: `${describeFiles(matches, total, source)} ${broken.join('; ')}.`,
       licence: { name: name ?? 'none', broken }
     };
   }

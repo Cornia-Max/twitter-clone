@@ -56,4 +56,11 @@ describe('processes of a script', () => {
     );
     expect(out).toBe('1\n1\nchild ended with 143\n0\n');
   });
+
+  it('ends one program of a line, not the line', async () => {
+    const { $ } = testShell();
+    const { out, status } = await $('(sleep 0.2; pkill -f "sleep 40") & sleep 40; echo "rc $?"; echo on');
+    expect(out).toBe('rc 143\non\n');
+    expect(status).toBe(0);
+  });
 });

@@ -66,7 +66,7 @@ function Inside({ me, parts, go }: { me: SimAccount; parts: string[]; go: Go }):
     );
   if (first === 'runs') {
     // The address other apps know: only the id of the run, or of the job that made it.
-    const run = runs.find(({ id, jobId }) => id === project || (jobId && jobId === project));
+    const run = runs.find(({ id }) => id === project);
     if (run)
       return <Redirect go={go} to={`/${entity}/${run.project}/runs/${run.id}${page ? `/${page}` : ''}`} />;
     return (
@@ -130,7 +130,13 @@ function Inside({ me, parts, go }: { me: SimAccount; parts: string[]; go: Go }):
             <NotFound go={go} what='Run' />
           )
         ) : page === 'overview' ? (
-          <ProjectOverview key={project} project={project} entity={entity} runs={mine} />
+          <ProjectOverview
+            key={project}
+            project={project}
+            entity={entity}
+            runs={mine}
+            onDeleted={() => go('/')}
+          />
         ) : page === 'table' || page === 'runs' ? (
           <RunsTable project={project} base={base} runs={mine} go={go} />
         ) : (

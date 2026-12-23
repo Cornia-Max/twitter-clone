@@ -12,7 +12,7 @@ import { shareOf } from '../../engine/captable';
 import { DEPARTMENTS } from '../../engine/jobs';
 import { moraleAt } from '../../engine/morale';
 import { loadedCost } from '../../engine/pay';
-import { payBonus, yearToDate } from '../../engine/payroll';
+import { isUnpaid, payBonus, yearToDate } from '../../engine/payroll';
 import { whenText } from '../../engine/situation';
 import {
   ALLOWANCE,
@@ -625,7 +625,7 @@ function Compensation({ e, file }: { e: Employee; file: StaffFile }): React.JSX.
               <To key='p' to={`/payrolls/${r.id}/${e.id}`}>
                 {dayOf(r.payday, { year: true })}
               </To>,
-              r.owedSince ? (
+              isUnpaid(r) ? (
                 <Pill key='o' tone='bad'>
                   Not paid
                 </Pill>

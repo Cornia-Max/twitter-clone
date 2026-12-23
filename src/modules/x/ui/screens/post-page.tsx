@@ -136,6 +136,8 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
     if (scroller.scrollTop < 5) scroller.scrollTo({ top: focused.current.offsetTop - 53 });
   }, [above, scroller]);
 
+  // Nobody stands here and nobody can come: the page says why, and offers nothing that would not work.
+  const silent = !groups.length && (noKey || !!trouble || !brainAvailable('live'));
   const phone = layout === 'narrow';
   const sorting = (
     <XMenu
@@ -233,7 +235,9 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
             Loading replies
           </p>
         )}
-        {(more.left || more.busy || more.trouble) && groups.length > 0 && <MoreReplies {...more} />}
+        {(more.left || more.busy || more.trouble) && !silent && !(writing && !groups.length) && (
+          <MoreReplies {...more} what='replies' />
+        )}
         {hidden.length > 0 &&
           (spam ? (
             hidden.map((reply) => <PostCard key={reply} id={reply} showReplyingTo={false} />)
@@ -246,7 +250,7 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
               Show probable spam
             </button>
           ))}
-        {!groups.length && !writing && (
+        {!groups.length && !writing && (silent || !(more.left || more.busy)) && (
           <Quiet
             trouble={trouble}
             noKey={noKey}
@@ -263,11 +267,16 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
 }
 
 /** The number under the post counts more people than stand here: the next of them, when somebody wants to read on. */
-function MoreReplies({ busy, trouble, show }: ThreadState['more']): React.JSX.Element {
+export function MoreReplies({
+  busy,
+  trouble,
+  show,
+  what
+}: Omit<ThreadState['more'], 'left'> & { what: 'replies' | 'quotes' }): React.JSX.Element {
   if (busy)
     return (
       <p className='flex h-14 items-center justify-center border-b border-(--x-line)' role='status'>
-        <Spinner size={20} strokeWidth={4} variant='ring' color='var(--x-accent)' label='Loading replies' />
+        <Spinner size={20} strokeWidth={4} variant='ring' color='var(--x-accent)' label={`Loading ${what}`} />
       </p>
     );
   return (
@@ -278,7 +287,7 @@ function MoreReplies({ busy, trouble, show }: ThreadState['more']): React.JSX.El
         className='w-full px-4 py-4 text-left text-(--x-accent) transition-colors hover:bg-(--x-hover)'
         onClick={show}
       >
-        Show more replies
+        Show more {what}
       </button>
     </div>
   );

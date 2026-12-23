@@ -24,6 +24,7 @@ import { houseOf, redraw } from './houses';
 import { comparison } from './judge';
 import { counterText, noticeText, standing } from './papers';
 import { addCase, allCases, caseById, isOver, move, openCaseOn, takedowns } from './state';
+import type { Lane } from '@/brain';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Evidence, NoticeForm, TakedownCase } from '@/contracts/takedowns';
@@ -58,8 +59,12 @@ export const mayAct = (actor: Actor | undefined): actor is Actor =>
   !!actor && actor.simulatable && !(actor.real && actor.kind === 'public_figure') && !controls(actor.id);
 
 /** Runs a call and tells apart "later" from "never". */
-export async function ask<T>(call: () => Promise<T>, late: Ms): Promise<T | { retryIn: Ms } | null> {
-  if (!brainAvailable('ambient')) return late < 7 * DAY ? { retryIn: 3 * HOUR } : null;
+export async function ask<T>(
+  call: () => Promise<T>,
+  late: Ms,
+  lane: Lane = 'ambient'
+): Promise<T | { retryIn: Ms } | null> {
+  if (!brainAvailable(lane)) return late < 7 * DAY ? { retryIn: 3 * HOUR } : null;
   try {
     return await call();
   } catch (error) {
@@ -263,7 +268,7 @@ async function ownerDecides(evidenceId: Id, at: Ms, late: Ms): Promise<void | { 
     () =>
       brain.json({
         task: 'takedowns.owner',
-        lane: 'ambient',
+        lane: 'react',
         system: OWNER,
         schema: Owner,
         prompt: [
@@ -274,7 +279,8 @@ async function ownerDecides(evidenceId: Id, at: Ms, late: Ms): Promise<void | { 
           `What does ${actor.name} do?`
         ].join('\n')
       }),
-    late
+    late,
+    'react'
   );
   if (!answer) return;
   if (isRetry(answer)) return answer;
@@ -462,7 +468,9 @@ const Claimant = z.object({
   demandUsd: z.number().describe('damages for sue; else 0'),
   emailSubject: z.string(),
   email: z.string().describe('to the player; empty when they do not write'),
-  wasWrong: z.boolean().describe('true when they know by now that their claim did not hold')
+  ownNoticeWasWrong: z
+    .boolean()
+    .describe('true only when you see by now that your OWN notice did not hold and nothing was copied')
 });
 
 const truth = (item: TakedownCase): string => {
@@ -534,7 +542,7 @@ async function uploaderThinks(item: TakedownCase, at: Ms, late: Ms): Promise<voi
     () =>
       brain.json({
         task: 'takedowns.uploader',
-        lane: 'ambient',
+        lane: 'react',
         system: UPLOADER,
         schema: Uploader,
         prompt: [
@@ -547,7 +555,8 @@ async function uploaderThinks(item: TakedownCase, at: Ms, late: Ms): Promise<voi
           `Where it stands at ${houseOf(item.platform)?.name}: ${standing(item)}`
         ].join('\n')
       }),
-    late
+    late,
+    'react'
   );
   if (!answer) return;
   if (isRetry(answer)) return answer;
@@ -582,9 +591,24 @@ async function uploaderThinks(item: TakedownCase, at: Ms, late: Ms): Promise<voi
   if (answer.decision === 'fix' && item.stage !== 'removed' && copy) await retire(copy, now);
 }
 
+/** Every letter and step between the two so far, also from before the notice. */
+const between = ({ evidenceId, entries }: TakedownCase): string =>
+  [
+    ...(allCases().find((c) => c.stage === 'closed' && evidenceId && c.evidenceId === evidenceId)?.entries ??
+      []),
+    ...entries
+  ]
+    .sort((a, b) => a.at - b.at)
+    .map(
+      ({ at, title, text }) =>
+        `${new Date(at).toDateString()}: ${title}${text ? `. ${text.slice(0, 260)}` : ''}`
+    )
+    .join('\n');
+
 async function claimantThinks(item: TakedownCase, at: Ms, late: Ms): Promise<void | { retryIn: Ms }> {
   const actor = getActor(item.claimant.actorId!);
   if (!mayAct(actor) || (item.stage !== 'countered' && item.stage !== 'returned')) return;
+  const venue = item.playerIs === 'uploader' && tryService('law')?.venueFor?.(actor.id, 'ip', 2_500_000);
   const answer = await ask(
     () =>
       brain.json({
@@ -598,13 +622,18 @@ async function claimantThinks(item: TakedownCase, at: Ms, late: Ms): Promise<voi
           `<remembered>\n${recall({ actorId: actor.id, about: item.material.title, limit: 6 }).join('\n')}\n</remembered>`,
           `<your_notice about="${item.material.url}" by="${item.uploader.name}">\n${noticeText(item)}\n</your_notice>`,
           `<comparison>\n${comparison(item).text}\n</comparison>`,
+          `<what_was_written_when>\n${between(item)}\n</what_was_written_when>`,
+          venue && `If you sue, it is filed at: ${venue}. The papers follow within days.`,
           item.stage === 'countered'
             ? `<counter_notice>\n${counterText(item)}\n</counter_notice>\nIt comes back on ${new Date(item.backAt ?? at).toDateString()} unless you go to court.`
             : `<question_of_the_platform>\n${item.missing?.join('\n')}\n</question_of_the_platform>`,
-          item.baseless ? 'You knew from the start that this claim does not hold.' : ''
-        ].join('\n')
+          item.baseless && 'You knew from the start that this claim does not hold.'
+        ]
+          .filter(Boolean)
+          .join('\n')
       }),
-    late
+    late,
+    'react'
   );
   if (!answer) return;
   if (isRetry(answer)) return answer;
@@ -612,7 +641,7 @@ async function claimantThinks(item: TakedownCase, at: Ms, late: Ms): Promise<voi
   if (!fresh || fresh.stage !== item.stage) return;
   const now = Math.max(at, clock.now() - DAY);
   if (item.playerIs === 'uploader') mailPlayer(actor, answer.emailSubject, answer.email, now);
-  if (answer.wasWrong) move(item.id, { baseless: true });
+  if (answer.ownNoticeWasWrong && answer.decision !== 'sue') move(item.id, { baseless: true });
   if (answer.decision === 'withdraw') {
     await withdraw(item.id, answer.answer, now);
     return;

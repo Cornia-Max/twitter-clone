@@ -11,10 +11,11 @@ import {
   smooth,
   sortRuns
 } from './series';
-import type { TrackedRun } from '@/contracts/ml';
+import type { TrackedRun } from '@/contracts/hub';
 
 const run = (id: string, extra: Partial<TrackedRun> = {}): TrackedRun => ({
   id,
+  entity: 'me',
   name: id,
   project: 'p',
   config: { lr: 0.1 },

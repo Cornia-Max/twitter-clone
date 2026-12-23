@@ -6,6 +6,7 @@ import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { noteAbout } from './actors';
 import { deliverEmail } from './comms';
+import { companyAddress, roleIn } from './inname';
 import { charge, credit, debit, money, usd } from './money';
 import type { Agreement, AgreementEvent, Claim, Obligation } from '@/contracts/agreements';
 import type { ChargeResult, MoneyAccount, PaySource, TxnCategory } from '@/contracts/money';
@@ -88,6 +89,7 @@ function letter(agreement: Agreement, at: Ms, subject: string, paragraphs: strin
   // Nobody writes lawyers' letters about a handshake: they say it themselves, see the `deals` module.
   if (agreement.handshake) return;
   deliverEmail({
+    to: (agreement.companyId && companyAddress(agreement.companyId)) || undefined,
     from: {
       name: agreement.counterpartyName,
       email: agreement.counterpartyEmail ?? 'notices@docusign.net'
@@ -387,6 +389,40 @@ export function reopenObligation(id: Id, obligationId: Id, what: string, at: Ms 
   if (obligation.by === 'player') declareDefault(updated, obligation, at, what);
 }
 
+/** A contract the player signed as the head of a company is paid from that company's books, never from their own card. */
+export function paysFromBooks({ companyId }: Pick<Agreement, 'companyId'>): string | undefined {
+  return roleIn(companyId)?.name;
+}
+
+function pay(agreement: Agreement, request: Parameters<typeof charge>[0]): ChargeResult {
+  const name = paysFromBooks(agreement);
+  const { amountCents, merchant, memo, category, ref, at = clock.now() } = request;
+  if (!name) return charge(request);
+  const companyId = agreement.companyId!;
+  const what = `${merchant}: ${memo ?? agreement.title}`;
+  if (!tryService('hq')?.book({ companyId, cents: -amountCents, what, kind: 'other', at }))
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      message: `${name} does not have ${usd(amountCents)} in cash.`
+    };
+  const accountId = `books:${companyId}`;
+  return {
+    ok: true,
+    txn: {
+      id: newId('txn'),
+      accountId,
+      at,
+      amountCents: -amountCents,
+      merchant,
+      memo,
+      category,
+      status: 'posted',
+      ref
+    }
+  };
+}
+
 /** The player pays what is due under the contract. */
 export function payObligation(id: Id, obligationId: Id, source: PaySource, at?: Ms): ChargeResult {
   const agreement = getAgreement(id);
@@ -399,7 +435,7 @@ export function payObligation(id: Id, obligationId: Id, source: PaySource, at?: 
   )
     return { ok: false, reason: 'not_found', message: 'There is nothing to pay.' };
   const { amountCents } = obligation.check;
-  const result = charge({
+  const result = pay(agreement, {
     source,
     amountCents,
     merchant: agreement.counterpartyName,
@@ -573,18 +609,22 @@ export function receivingAccount({ companyId }: Pick<Agreement, 'companyId'>): M
 export function payOwed(id: Id, amountCents?: Cents, at: Ms = clock.now()): boolean {
   const agreement = getAgreement(id);
   const owed = agreement?.owed;
+  const books = agreement && paysFromBooks(agreement) ? agreement.companyId : undefined;
   const account = agreement && receivingAccount(agreement);
-  if (!owed || !isOpen(owed) || !account) return false;
+  if (!owed || !isOpen(owed) || !(account || books)) return false;
   const sum = Math.min(amountCents ?? owed.amountCents, owed.amountCents);
-  credit({
-    accountId: account.id,
-    amountCents: sum,
-    merchant: agreement.counterpartyName,
-    memo: `Settlement of ${agreement.title}`,
-    category: 'income',
-    ref: `agreement:${id}`,
-    at
-  });
+  const what = `${agreement.counterpartyName}: settlement of ${agreement.title}`;
+  if (books) tryService('hq')?.book({ companyId: books, cents: sum, what, kind: 'other', at });
+  else if (account)
+    credit({
+      accountId: account.id,
+      amountCents: sum,
+      merchant: agreement.counterpartyName,
+      memo: `Settlement of ${agreement.title}`,
+      category: 'income',
+      ref: `agreement:${id}`,
+      at
+    });
   closeOwed(
     id,
     sum < owed.amountCents ? 'settled' : 'paid',
@@ -643,7 +683,7 @@ export function payClaim(id: Id, source: PaySource): ChargeResult {
   if (!agreement || !claim || !isOpen(claim))
     return { ok: false, reason: 'not_found', message: 'There is nothing to pay.' };
   const amountCents = claim.settleForCents ?? claim.amountCents;
-  const result = charge({
+  const result = pay(agreement, {
     source,
     amountCents,
     merchant: agreement.counterpartyName,

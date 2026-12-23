@@ -295,6 +295,7 @@ export function ModelsPage({
               <button
                 key={label}
                 type='button'
+                aria-label={label}
                 aria-pressed={table === value}
                 onClick={() => setTable(value)}
                 className={cn(

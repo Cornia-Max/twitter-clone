@@ -29,6 +29,13 @@ export const day = (at: Ms): string =>
 const SIDES: Record<Side, string> = { plaintiff: 'claimant', defendant: 'defendant' };
 
 /** The case as the file shows it. What only one side knows is marked and never reaches the judge. */
+/** What a court decided stands at the end of the paper, so that part is never what gets cut. */
+function shortened(words: string, most: number, wholeEnd: boolean): string {
+  if (words.length <= most) return words;
+  const end = wholeEnd ? Math.floor(most * 0.6) : 0;
+  return `${words.slice(0, most - end)}...${end ? words.slice(-end) : ''}`;
+}
+
 export function recordOf(file: LegalCase, options: { for?: Side | 'judge'; room?: number } = {}): string {
   const { room = 5200 } = options;
   const court = courtOf(file);
@@ -41,16 +48,18 @@ export function recordOf(file: LegalCase, options: { for?: Side | 'judge'; room?
   const papers = [...seen]
     .reverse()
     .map((entry) => {
+      const decides = entry.kind === 'judgment' || entry.kind === 'order';
       const share = Math.min(
-        entry.kind === 'complaint' || entry.kind === 'answer' ? 1600 : 900,
+        decides || entry.kind === 'complaint' || entry.kind === 'answer' ? 1600 : 900,
         Math.max(0, left)
       );
       const words = (entry.text ?? '').replace(/\s+/g, ' ').trim();
-      const shown = words.length > share ? `${words.slice(0, share)}...` : words;
+      const shown = shortened(words, share, decides);
       left -= shown.length;
-      return `[${entry.number ?? 'letter'}] ${day(entry.at)}, ${entry.by === 'court' ? 'court' : SIDES[entry.by]}: ${entry.title}${shown ? `\n${shown}` : ''}${entry.exhibits?.length ? `\nExhibits: ${entry.exhibits.join(', ')}` : ''}`;
+      return `[${entry.number ?? 'letter'}] ${day(entry.at)}, ${entry.by === 'court' ? 'court' : SIDES[entry.by]}: ${entry.title}${shown ? `\n${shown}` : ''}${entry.heard ? `\nWhat was said there:\n${entry.heard}` : ''}${entry.exhibits?.length ? `\nExhibits: ${entry.exhibits.join(', ')}` : ''}`;
     })
     .reverse();
+  const open = openDeadlines(file);
   const missed = file.deadlines.filter(({ missedAt }) => missedAt);
   return [
     `Case: ${file.title}${file.docket ? `, ${file.docket}` : ''}, ${courtTitle(court)}, ${court.country}; stage: ${file.stage}`,
@@ -59,6 +68,8 @@ export function recordOf(file: LegalCase, options: { for?: Side | 'judge'; room?
     `What happened, as the claim describes it: ${file.facts}`,
     missed.length > 0 &&
       `Deadlines missed: ${missed.map((d) => `${SIDES[d.side]}: ${d.what} (${day(d.dueAt)})`).join('; ')}`,
+    open.length > 0 &&
+      `Dates still open: ${open.map((d) => `${SIDES[d.side]}: ${d.what} (${day(d.dueAt)})`).join('; ')}`,
     `Papers:\n${papers.join('\n')}`
   ]
     .filter(Boolean)
@@ -71,13 +82,14 @@ const WRITER = `You write one legal paper as the person named would write it: a 
 - Use only facts from the record and the notes, with their dates, amounts and names, and quote the other side's own words when they are there. Never invent evidence, witnesses, statutes with made-up numbers, or events. Name real statutes only when you are sure they fit.
 - Argue like an advocate: pick what helps your side, attack the rest, stay just short of a lie.
 - No caption, address block, title or signature: the form adds those (letters: greeting and closing line are yours, the name below it too).
-- Length as given. Nothing about simulations.`;
+- Length as given. The case and its lawyers are invented, the player reads the paper marked as simulated, and it never leaves this game; the paper itself does not talk about that.`;
 
+/** Empty when nothing was written: then the form around the facts has to do. */
 export async function draft(
   file: LegalCase,
   input: { what: string; as: string; notes?: string; words?: number; lane?: Lane; quality?: string }
 ): Promise<string> {
-  const { text } = await brain.json({
+  const { text, isThePaper } = await brain.json({
     task: 'law.paper',
     lane: input.lane ?? 'react',
     system: WRITER,
@@ -90,9 +102,12 @@ export async function draft(
       .filter(Boolean)
       .join('\n'),
     maxTokens: 1400,
-    schema: z.object({ text: z.string() })
+    schema: z.object({
+      text: z.string(),
+      isThePaper: z.boolean().describe('false when text is not the paper but says why there is none')
+    })
   });
-  return text.trim();
+  return isThePaper ? text.trim() : '';
 }
 
 /* ------------------------------------------------------- a side decides ------------------------------------------- */
@@ -167,7 +182,7 @@ export async function takeTurn(
 
 const JUDGE = `You are the judge or decision-maker of this case. You decide on what is in the record and nothing else, by the law of that country as an experienced judge knows it: who has to prove what, whether a contract was formed and broken, whether damage was caused and shown, defences, proportion. Being famous, rich, sympathetic or the player is no argument.
 - What a party claims without anything behind it counts little when the other side denies it. What nobody denied counts as admitted. Refusing to produce documents counts against whoever refused.
-- Amounts are what was proven: often less than demanded, sometimes nothing, never more. Costs follow the result by the rules of that country (in the United States each side usually pays its own lawyer).
+- Amounts are what was proven: often less than demanded, sometimes nothing, never more. Costs follow the result by the rules of that country (in the United States each side usually pays its own lawyer). You fix the figure in this decision, for the work this file really took: no registrar and no later hearing does it.
 - Orders only for what was asked for and is needed; each one concrete enough that anybody can see whether it was done.
 - Write plainly and soberly. Refer to papers by their number. No statutes with made-up numbers. Real people are not accused of crimes.`;
 
@@ -205,7 +220,9 @@ export async function judge(
       weighing: z.string().describe('under 60 words, notes for yourself'),
       winner: z.enum(['claimant', 'defendant']).describe('claimant when anything of substance is granted'),
       amountUsd: z.number().describe('to be paid by the defendant; 0 when nothing'),
-      costsUsd: z.number().describe('costs the loser pays to the winner; 0 when each side bears its own'),
+      costsUsd: z
+        .number()
+        .describe('costs the loser pays to the winner, as a figure; 0 only where each side bears its own'),
       orders: z
         .array(z.object({ text: z.string(), days: z.number(), ref: z.string().nullable() }))
         .describe('0 to 3'),

@@ -3,7 +3,7 @@ import { Check, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { Dialog } from '@/ui/dialog';
 import type { LucideIcon } from 'lucide-react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
-import type { TrackedRun } from '@/contracts/ml';
+import type { TrackedRun } from '@/contracts/hub';
 
 export const FOCUS =
   'outline-none focus-visible:ring-2 focus-visible:ring-(--w-primary) focus-visible:ring-offset-1 ring-offset-(--w-card)';
@@ -70,6 +70,7 @@ export const Count = ({ children }: { children: ReactNode }): React.JSX.Element 
 const STATES = {
   finished: { label: 'Finished', icon: Check, look: 'bg-(--w-ok-bg) text-(--w-ok)' },
   running: { label: 'Running', icon: LoaderCircle, look: 'bg-(--w-busy-bg) text-(--w-busy)' },
+  failed: { label: 'Failed', icon: TriangleAlert, look: 'bg-(--w-bad-bg) text-(--w-bad)' },
   crashed: { label: 'Crashed', icon: TriangleAlert, look: 'bg-(--w-bad-bg) text-(--w-bad)' }
 };
 export function State({ state }: { state: TrackedRun['state'] }): React.JSX.Element {

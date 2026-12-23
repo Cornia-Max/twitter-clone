@@ -30,6 +30,9 @@ function watch(server: Server, source: Omit<InviteSource, 'joined'>): void {
   setServer(server.id, (s) => void (s.sources = [...s.sources, { ...source, joined: 0 }].slice(-40)));
 }
 
+/** On their way in, while it is worked out who they are. */
+const atTheDoor = new Set<Id>();
+
 /** `count` people used an invite. A few come in by name and are seen arriving, big waves are counted. */
 export function arrive(serverId: Id, code: string, count: number, from: string, now: Ms = clock.now()): void {
   const server = serverOf(serverId);
@@ -43,14 +46,20 @@ export function arrive(serverId: Id, code: string, count: number, from: string, 
   for (let n = 0; seeds.length < named && n < 40; n++) {
     const seed = `discord:${serverId}:guest:${memberCount(server) + seeds.length + n * 1000}`;
     const id = personaId(seed);
-    if (!server.members[id] && !server.bans.some(({ userId }) => userId === id)) seeds.push(seed);
+    if (!server.members[id] && !atTheDoor.has(id) && !server.bans.some(({ userId }) => userId === id))
+      seeds.push(seed);
   }
   setServer(serverId, (s) => {
     s.extraMembers += total - seeds.length;
     const used = s.invites.find((i) => i.code === code);
     if (used) used.uses += total;
   });
-  if (seeds.length) void comeIn(serverId, seeds, from, now);
+  if (!seeds.length) return;
+  const ids = seeds.map(personaId);
+  for (const id of ids) atTheDoor.add(id);
+  void comeIn(serverId, seeds, from, now).finally(() => {
+    for (const id of ids) atTheDoor.delete(id);
+  });
 }
 
 /** Who they are is worked out from how they got here; without Claude they are only sketched. */

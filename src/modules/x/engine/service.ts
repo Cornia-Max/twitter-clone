@@ -2,10 +2,12 @@ import { accountById, localAccount, me, playerAccounts } from './accounts';
 import { postAs } from './ambient';
 import { companyAccount, openCompanyAccount } from './companies';
 import { canMessage, sendMessage } from './dms';
+import { comeBy } from './famous';
 import { mentionsOf, repliesTo, storedPost, viewPost } from './posts';
 import * as publish from './publish';
 import { buzz, sentiment } from './reputation';
 import { lookup } from './sync';
+import { postWorth } from './worth';
 import type { SocialService, XPost } from '@/contracts/social';
 
 /** What the rest of the world may ask of X. */
@@ -38,6 +40,8 @@ export const social: SocialService = {
   mute: publish.mute,
   report: publish.report,
   sendMessage,
+  postWorth,
+  comeBy,
   buzz,
   sentiment,
   boost: (postId, budgetCents, days, source) => publish.boost(postId, budgetCents, days, source),

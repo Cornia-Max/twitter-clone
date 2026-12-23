@@ -6,6 +6,8 @@ import type { Host } from '../shell/host/host';
  * ones are kept for the next program of the same machine, and no more than a handful live at once.
  */
 const IDLE_MS = 4 * 60_000;
+/** Looking through the libraries takes well under a second; a fresh interpreter takes about three. */
+const EXAMINED_MS = 2500;
 /** Safari does not tell how much memory there is, and an iPhone closes a page long before a computer would. */
 const handheld = (): boolean =>
   /iPhone|iPad|Android|Mobile/.test(navigator.userAgent) ||
@@ -36,6 +38,19 @@ function retire(link: WorkerLink): void {
   link.close();
 }
 
+/** Waits for the answer whether the last program left something behind. Without one in time the interpreter is not used again. */
+async function inTime(link: WorkerLink): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      link.clean = false;
+      resolve();
+    }, EXAMINED_MS);
+  });
+  await Promise.race([link.examined, late]);
+  clearTimeout(timer);
+}
+
 /** An interpreter for this machine; waits while the limit is reached. */
 export async function take(host: Host, cwd: string, isWanted: () => boolean): Promise<WorkerLink | null> {
   for (;;) {
@@ -45,6 +60,16 @@ export async function take(host: Host, cwd: string, isWanted: () => boolean): Pr
       clearTimeout(parked.get(ready));
       parked.delete(ready);
       used.add(ready);
+      await inTime(ready);
+      if (!ready.clean || ready.dead) {
+        used.delete(ready);
+        ready.close();
+        continue;
+      }
+      if (!isWanted()) {
+        release(ready, true);
+        return null;
+      }
       ready.updatePackages();
       return ready;
     }

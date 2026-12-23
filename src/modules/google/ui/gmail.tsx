@@ -33,6 +33,7 @@ import { useSize } from '@/ui/gestures';
 import { Menu } from '@/ui/menu';
 import { Popover } from '@/ui/popover';
 import { switchAccount } from '@/world/accounts';
+import { roleOf } from '@/world/inname';
 import { signOutOfGoogle } from '../account/engine';
 import { parseAddresses } from '../engine/addresses';
 import { attach, clearEmptyDrafts, createDraft, driveLink, getMail, saveDraft } from '../engine/compose';
@@ -121,10 +122,12 @@ function AccountPanel({
 }): React.JSX.Element {
   const row = cn('flex min-h-14 w-full items-center gap-4 px-5 text-left text-[14px]', HOVER);
   const others = accounts.filter(({ id }) => id !== account.id);
+  const role = roleOf(account);
   return (
     <div className={cn('font-google', INK)}>
       <div className='relative px-4 pt-4 pb-5 text-center'>
         <p className='truncate px-10 text-[14px] font-medium'>{account.email}</p>
+        {role && <p className={cn('truncate px-10 text-[12px] leading-4', QUIET)}>Managed by {role.domain}</p>}
         <span className='absolute top-2 right-2'>
           <IconButton label='Close' onClick={close}>
             <X size={20} />

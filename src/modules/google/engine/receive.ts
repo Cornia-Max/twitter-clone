@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
+import { companyIdOf, groupAt } from '@/world/inname';
 import { heldUp } from '@/world/levers';
 import { dismissNotifications, mail, mailArrives, notify } from '@/world/comms';
 import { domainOf, isUnattended, sameMailbox } from './addresses';
@@ -28,11 +29,15 @@ export interface Incoming
         | 'important'
         | 'provenance'
         | 'at'
+        | 'read'
+        | 'unasked'
       >
     > {
   /** Which of the player's addresses it was sent to. */
   to: EmailAddress;
   spam?: boolean;
+  /** It lies there without a sound: what was waiting before somebody got the mailbox. */
+  silent?: boolean;
 }
 
 /** The player's account that receives mail for an address, if any. */
@@ -47,7 +52,7 @@ export function receive(input: Incoming): Email | null {
   // A company that stopped paying has no mailbox to deliver to.
   if (!account || (account.restriction?.kind === 'suspended' && workspaceOf(account))) return null;
   if (!mailArrives(input.to.email)) return null;
-  const { to, spam, ...rest } = input;
+  const { to, spam, silent, ...rest } = input;
   const id = newId('mail');
   const item: Email = {
     ...rest,
@@ -58,7 +63,7 @@ export function receive(input: Incoming): Email | null {
     at: input.at ?? clock.now(),
     folder: spam ? 'spam' : 'inbox',
     category: input.category ?? 'primary',
-    read: false,
+    read: input.read ?? false,
     starred: false,
     labels: [],
     provenance: input.provenance ?? 'system'
@@ -67,7 +72,7 @@ export function receive(input: Incoming): Email | null {
   bus.emit('mail.received', item);
   // Rules may have moved it in the meantime.
   const now = mail.get().items.find((m) => m.id === id);
-  if (now?.folder === 'inbox' && !now.read && worthNotifying(now, account)) announce(now);
+  if (!silent && now?.folder === 'inbox' && !now.read && worthNotifying(now, account)) announce(now);
   return now ?? null;
 }
 
@@ -134,12 +139,15 @@ export function sortIncoming(item: Email): void {
   const hits = prefs.filters.filter(({ query }) => matches(parseQuery(query), item, context));
   const blocked = prefs.blocked.some((address) => sameMailbox(address, item.from.email));
   const muted = gmail.get().muted.includes(item.threadId);
+  // Mail to press@ or legal@ of a company the player runs stands under that label.
+  const group = companyIdOf(account) && groupAt(item.to[0]?.email ?? '');
 
   change(
     [item.threadId],
     (m) => {
       m.accountId = account.id;
       m.category = categoryOf(m);
+      if (group && !m.labels.includes(group.label)) m.labels.push(group.label);
       if (m.folder === 'inbox' && (blocked || heldUp('mail', domainOf(m.from.email)))) m.folder = 'spam';
       if (m.folder === 'spam' && hits.some(({ neverSpam }) => neverSpam) && !blocked) m.folder = 'inbox';
       if (muted && m.folder === 'inbox') m.folder = 'archive';

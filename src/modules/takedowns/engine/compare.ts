@@ -110,6 +110,10 @@ export interface FileMatch {
 /** Below that many different runs of lines a file proves nothing. */
 const LEAST = 8;
 
+/** Whether there is enough in it to say where it comes from. */
+export const tellsSomething = ({ path, text }: SourceFile): boolean =>
+  !isAnybodys(path) && codePrint(text).size >= LEAST;
+
 /** The files of `mine` that are, whole or in large part, files of `theirs`. */
 export function sameFiles(mine: SourceFile[], theirs: SourceFile[]): FileMatch[] {
   const originals = theirs

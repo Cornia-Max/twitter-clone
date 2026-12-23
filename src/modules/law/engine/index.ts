@@ -4,7 +4,7 @@ import { provide } from '@/kernel/services';
 import { getAgreement } from '@/world/agreements';
 import { usd } from '@/world/money';
 import { contributeBrief } from '@/world/brief';
-import { complain, startAuthorities } from './authorities';
+import { complain, hearsComplaints, startAuthorities } from './authorities';
 import { startClerk } from './clerk';
 import { startCounsel } from './counsel';
 import { startCourse } from './course';
@@ -15,10 +15,11 @@ import { startHearings } from './hearing';
 import { startInspections } from './inspection';
 import { startJobs } from './jobs';
 import { closeCase } from './judgment';
-import { open, startService } from './open';
+import { open, pickCourt, startService } from './open';
 import { startPowers } from './powers';
 import { startSettlements } from './settle';
-import { allCases } from './state';
+import { courtTitle } from './courts';
+import { allCases, roleOf } from './state';
 import { startStays } from './stay';
 import type { Agreement } from '@/contracts/agreements';
 import type { Unsubscribe } from '@/contracts/common';
@@ -54,7 +55,11 @@ export function startLaw(): Unsubscribe[] {
     complain,
     defenders,
     retain,
-    defence
+    defence,
+    roleOf,
+    hearsComplaints,
+    venueFor: (actorId, kind, demandCents) =>
+      courtTitle(pickCourt({ actorId, kind, demandCents, cause: kind }).court)
   });
   contributeBrief('law', () =>
     allCases()
@@ -79,7 +84,7 @@ export function startLaw(): Unsubscribe[] {
     ...startAuthorities(),
     ...startCounsel(),
     ...startClerk(),
-    startPowers(),
+    ...startPowers(),
     startStays(),
     startJobs(),
     bus.on('agreement.changed', ({ agreement, event }) => {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CircleAlert, CirclePause, CirclePlay, Footprints, History } from 'lucide-react';
+import { CircleAlert, CirclePause, CirclePlay, Footprints, History, ShieldCheck } from 'lucide-react';
 import { brainAvailable, brainState, usage } from '@/brain';
 import { backgroundMay } from '@/brain/background';
 import { HOUR, MINUTE, useNow, useRealNow } from '@/kernel/clock';
@@ -11,8 +11,9 @@ import { explain } from '../../engine/connect';
 import { dayKey, money, taskLabel } from '../../engine/spend';
 import { callLog } from '../../engine/state';
 import { Button } from '../../shared/controls';
-import { Cell, Empty, Group, Line, Meter, Page, Row } from '../kit';
+import { Cell, Empty, Group, Line, Meter, Page, Row, SwitchRow } from '../kit';
 import type { Ms } from '@/contracts/common';
+import type { CrimeService } from '@/contracts/crime';
 
 function useStatus(): { live: boolean; title: string; detail: string } {
   const { active, queued, problem } = brainState.use((s) => ({
@@ -98,10 +99,27 @@ function PaceGroup({ now }: { now: Ms }): React.JSX.Element | null {
   );
 }
 
+/** Thieves and stolen cable are part of life. Somebody who has had enough of it turns them off. */
+function TroubleGroup({ crime }: { crime: CrimeService }): React.JSX.Element {
+  const quiet = crime.useQuiet();
+  return (
+    <Group>
+      <SwitchRow
+        icon={<Line>{<ShieldCheck />}</Line>}
+        title='Quiet'
+        detail='No thieves and no stolen cables'
+        on={quiet}
+        onChange={crime.setQuiet}
+      />
+    </Group>
+  );
+}
+
 const PAGE = 25;
 
 export function ActivityPage(): React.JSX.Element {
   const now = useRealNow(10_000);
+  const crime = tryService('crime');
   const here = useNow(10_000);
   const { calls, problems } = callLog.use();
   const today = usage.use((s) => s.days[dayKey(now)]);
@@ -130,6 +148,7 @@ export function ActivityPage(): React.JSX.Element {
       </Group>
 
       <PaceGroup now={here} />
+      {crime && <TroubleGroup crime={crime} />}
 
       {problems.length > 0 && (
         <Group title='Problems'>

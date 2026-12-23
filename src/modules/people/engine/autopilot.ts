@@ -119,7 +119,7 @@ function applicant(c: Candidate): Matter | undefined {
     facts: [
       `<job>\n${jobText(job)}\n</job>`,
       oneLine(
-        `${name}: ${c.current}, ${c.years} years in the trade, hopes for ${usd(c.asksCents)} a year. Usual pay for this work: about ${usd(goingRate(job.title, job.department))}. Applied ${day(c.appliedAt)}, stage: ${c.stage}. Other open applicants for this job: ${Object.values(hiring.get().candidates).filter((o) => o.jobId === c.jobId && o.id !== c.id && isOpenCandidate(o)).length}.${block ? ` No offer can go out yet: ${block.text}` : ''}`
+        `${name}: ${c.current}, ${c.years} years in the trade, hopes for ${usd(c.asksCents)} a year. Usual pay for this work: about ${usd(goingRate(job.title, job.department))}. Applied ${day(c.appliedAt)}, stage: ${c.stage}. Other open applicants for this job: ${Object.values(hiring.get().candidates).filter((o) => o.jobId === c.jobId && o.id !== c.id && isOpenCandidate(o)).length}.${block ? ` The position is open and has to be filled, only an offer can not go out yet: ${block.text} Talking, a task and an interview are possible now.` : ' The position is open.'}`
       ),
       `<application>\n${quoted([c.pitch, c.letter, resume && resumeText(resume)].filter(Boolean).join('\n').slice(0, 2200))}\n</application>`,
       c.takeHome &&
@@ -136,6 +136,7 @@ function applicant(c: Candidate): Matter | undefined {
     ]
       .filter(Boolean)
       .join('\n'),
+    story: last?.from === 'actor' ? last.text : `${c.current}. ${c.pitch}`,
     theirs: last?.from === 'actor' ? last.text : '',
     app: 'linkedin',
     path: `/hiring/jobs/${c.jobId}/applicants/${c.id}`,
@@ -183,6 +184,7 @@ function staffMatters(): Matter[] {
                 .join(', ') || 'nobody'
             }.`
           ),
+          story: `${t.kind} from ${t.from} to ${t.to}. ${t.note ?? ''}`,
           acts: [decide('approve', true), decide('refuse', false)]
         };
       });
@@ -197,6 +199,7 @@ function staffMatters(): Matter[] {
         facts: oneLine(
           `${name}, ${e.title}, earns ${usd(e.salaryCents)} and asks for ${usd(request.cents)} a year: "${request.text}". People like them get about ${usd(file!.marketCents)} elsewhere. Mood: ${Math.round(e.morale * 100)} of 100. Works here since ${day(e.startsAt)}.`
         ),
+        story: request.text,
         theirs: '',
         acts: [
           {
@@ -238,6 +241,7 @@ function staffMatters(): Matter[] {
         at: w.createdAt,
         stamp: `blocked:${(w.result ?? '').length}`,
         facts: `${oneLine(`${nameOf(e.actorId)}, ${e.title}, cannot go on with "${w.title}".`)}\n<they_ask>\n${quoted(w.result ?? '')}\n</they_ask>\n<the_work>\n${quoted(w.detail.slice(-1200))}\n</the_work>`,
+        story: w.result,
         theirs: '',
         app: 'gusto',
         path: `/people/${e.id}`,

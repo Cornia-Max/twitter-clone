@@ -8,9 +8,10 @@ The way out of the interpreter. Everything a program needs from its machine goes
 Handlers are registered on the page with registerPythonHost(name, handler).
 """
 import errno
-import json
+from json import dumps, loads  # Its own: a program may replace what is in the module.
 import os
 import signal
+import time
 
 try:
     from _mirror_js import (buried as _buried, call as _call, callBlocking as _call_blocking, emit as _emit, flush as _flush,
@@ -53,7 +54,7 @@ def _interrupted():
 
 
 def call(name, payload=None):
-    text = json.dumps(payload)
+    text = dumps(payload)
     if name.startswith(('fs.', 'shell.')):
         push_files()
     if can_wait():
@@ -62,7 +63,7 @@ def call(name, payload=None):
         raise HostError(f'{name} is not possible inside a callback from JavaScript')
     else:
         reply = _call_blocking(name, text)
-    reply = json.loads(reply)
+    reply = loads(reply)
     if reply.get('interrupted'):
         _interrupted()
         return None
@@ -82,20 +83,20 @@ def tell(name, payload):
     loop = _get_running_loop()
     _set_running_loop(_browser_loop)
     try:
-        _call(name, json.dumps(payload))
+        _call(name, dumps(payload))
     finally:
         _set_running_loop(loop)
 
 
 def nap(seconds):
-    """Blocks like time.sleep. Ctrl-C ends it."""
-    ms = seconds * 1000
-    if can_wait():
-        early = wait(_nap, ms)
-    else:
-        early = _nap_blocking(ms)
-    if early:
-        _interrupted()
+    """Blocks like time.sleep. A signal ends it when its handler raises something; Ctrl-C does."""
+    end = time.monotonic() + seconds
+    while True:
+        ms = max(0, end - time.monotonic()) * 1000
+        number = wait(_nap, ms) if can_wait() else _nap_blocking(ms)
+        if not number:
+            return
+        signal.raise_signal(number)
 
 
 def emit(kind, **output):
@@ -106,7 +107,7 @@ def emit(kind, **output):
             stream.flush()
         except Exception:
             pass
-    _emit(kind, json.dumps(output))
+    _emit(kind, dumps(output))
 
 
 def flush():
@@ -116,6 +117,10 @@ def flush():
 def machine():
     """{'gpus': [{'name', 'vram_gb', 'tflops', 'mem_bw_gbs'}], 'vcpus': 8, 'ram_gb': 62, ...}"""
     return _host.get('machine', {})
+
+
+#: Process ids of the program that runs, when it has a process of its own.
+process = {}
 
 
 def host():

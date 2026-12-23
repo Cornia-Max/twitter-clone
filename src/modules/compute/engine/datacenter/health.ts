@@ -25,6 +25,7 @@ export function power(machineId: Id, action: 'on' | 'off' | 'cycle'): Result {
   sync();
   const node = nodeById(machineId);
   if (!node) return { ok: false, message: 'Server not found.' };
+  if (node.gone) return { ok: false, message: 'The server does not answer.' };
   if (siteById(node.datacenterId)?.status === 'suspended')
     return { ok: false, message: 'Power to this cabinet is disconnected.' };
   if (action === 'off') {
@@ -67,7 +68,8 @@ onPlan('power.back', ({ id, epoch }) => {
 /** Puts a node into the state its open defects allow. */
 export function settleHealth(id: Id): void {
   const node = nodeById(id);
-  if (!node) return;
+  // Whatever wakes servers up again leaves alone what stands somewhere else by now.
+  if (!node || node.gone) return;
   if (siteById(node.datacenterId)?.status === 'suspended') {
     if (node.statusReason !== UNPAID) setStatus(id, 'offline', UNPAID, { resume: 'running' });
     return;

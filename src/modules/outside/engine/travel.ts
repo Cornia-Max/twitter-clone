@@ -141,7 +141,7 @@ export function nextDeparture(from: Airport, to: Airport, ready: Ms, offsetHours
   }
 }
 
-const airTime = (metres: number): Ms => 0.5 * HOUR + (metres / 1000 / 840) * HOUR;
+export const airTime = (metres: number): Ms => 0.5 * HOUR + (metres / 1000 / 840) * HOUR;
 
 export function flightFare(metres: number, change: boolean, seed: string): Cents {
   const base = 6500 + (metres / 1000) * 8.5;

@@ -11,7 +11,13 @@ import type { Link } from './state';
 
 /** Keeps what they did about it, for whoever asks later what it all goes back to. */
 export function led(cause: Id | undefined, who: Id, text: string, at: Ms = clock.now()): void {
-  const clean = text.trim().replace(/\s+/g, ' ').slice(0, 300);
+  // A letter or a call comes with lines for the envelope.
+  const clean = text
+    .replace(/^\s*(to|from|who|when):.*$/gim, '')
+    .replace(/^\s*(subject|about|why):\s*/gim, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 300);
   if (!cause || !clean) return;
   if (buzz.get().links.some((link) => link.cause === cause && link.who === who && link.text === clean))
     return;

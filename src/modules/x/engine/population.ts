@@ -160,9 +160,11 @@ export function pickCast(options: {
   exclude?: Iterable<Id>;
   /** People who follow or know the player show up more often under the player's posts. */
   preferFamiliar?: boolean;
+  /** Who can not have been there stays away. */
+  suits?: (actor: Actor) => boolean;
   random: Rng;
 }): Actor[] {
-  const { text, count, random } = options;
+  const { text, count, random, suits = () => true } = options;
   const { people, topics } = regulars();
   const subject = topicScores(text);
   const first = topicOf(text);
@@ -170,7 +172,7 @@ export function pickCast(options: {
   const included = [...new Set(options.include ?? [])]
     .filter((id) => !excluded.has(id))
     .map(personOf)
-    .filter((p): p is Actor => !!p?.simulatable && !p.relation.blockedPlayer && mayAct(p));
+    .filter((p): p is Actor => !!p?.simulatable && !p.relation.blockedPlayer && mayAct(p) && suits(p));
   for (const { id } of included) excluded.add(id);
 
   const nearby = new Set(crowd.get().nearby);
@@ -181,7 +183,10 @@ export function pickCast(options: {
     [...people, ...known.filter((a) => a.handles.x)].map((p) => [p.id, getActor(p.id) ?? p])
   );
   const ranked = [...pool.values()]
-    .filter((p) => !excluded.has(p.id) && !(options.preferFamiliar && p.relation.blockedPlayer) && mayAct(p))
+    .filter(
+      (p) =>
+        !excluded.has(p.id) && !(options.preferFamiliar && p.relation.blockedPlayer) && mayAct(p) && suits(p)
+    )
     .map((p) => {
       const theirs =
         topics.get(p.id) ?? (Object.keys(topicScores(`${p.occupation} ${p.interests.join(' ')}`)) as Topic[]);
@@ -228,17 +233,41 @@ function temperOf({ temper, humor, skepticism, warmth }: Traits): string {
   return loud.length ? `; by nature ${loud.slice(0, 2).join(', ')}` : '';
 }
 
-/** One line per person: enough for Claude to write like them, short enough to list twenty. */
-export function castLine(actor: Actor, handle = actor.handles.x ?? actor.name): string {
+/** How closely somebody looks and how much they bother to type is chance: no two of them are in the same state. */
+export function inPassing(random: Rng): string {
+  const read = random.weighted([
+    { item: 'read one line of it', weight: 3 },
+    { item: 'skimmed it', weight: 5 },
+    { item: 'read all of it', weight: 3 }
+  ]);
+  const [from, to] = random.weighted([
+    { item: [1, 4], weight: 3 },
+    { item: [5, 10], weight: 4 },
+    { item: [11, 18], weight: 3 },
+    { item: [20, 40], weight: 1.5 }
+  ]);
+  return `; now: ${read}, types ${random.int(from, to)} words`;
+}
+
+/**
+ * One line per person: enough for Claude to write like them, short enough to list twenty. `stranger`: where the player
+ * has no part in it, what they once had to do with the player stays out.
+ */
+export function castLine(
+  actor: Actor,
+  handle = actor.handles.x ?? actor.name,
+  { stranger = false }: { stranger?: boolean } = {}
+): string {
   const { relation } = actor;
+  const interests = [...new Set(actor.interests)];
   const account = accounts.get().byId[`x_${actor.handles.x?.toLowerCase()}`];
   const followers =
     account?.asRead === undefined ? '' : `, ${account.followers.toLocaleString('en-US')} followers`;
   const about = actor.real
     ? `REAL ${actor.kind === 'org' ? 'organisation' : 'public figure'}, ${actor.name}${followers}; ${(actor.bio ?? '').replace(/\s+/g, ' ').slice(0, 120)}`
-    : `${[actor.occupation, actor.age, actor.location].filter(Boolean).join(', ')}${actor.interests.length ? `; into ${actor.interests.join(', ')}` : ''}${temperOf(actor.traits)}`;
+    : `${[actor.occupation, actor.age, actor.location].filter(Boolean).join(', ')}${interests.length ? `; into ${interests.join(', ')}` : ''}${temperOf(actor.traits)}`;
   const history =
-    relation.familiarity > 2
+    relation.familiarity > 2 && !stranger
       ? `; ${mood(relation.sentiment)}${
           relation.notes.length
             ? `, remembers: ${relation.notes
@@ -248,5 +277,7 @@ export function castLine(actor: Actor, handle = actor.handles.x ?? actor.name): 
             : ''
         }`
       : '';
-  return `@${handle}: ${about}; writes: ${actor.voice}${history}`;
+  // Older worlds still hold what famous people passed on as if they had said it.
+  const voice = actor.voice.replace(/"RT @[^"]*"( \/ )?/g, '');
+  return `@${handle}: ${about}; writes: ${voice}${history}`;
 }

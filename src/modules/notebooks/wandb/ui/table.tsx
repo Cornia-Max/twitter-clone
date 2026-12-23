@@ -16,10 +16,10 @@ import { useNow } from '@/kernel/clock';
 import { duration, fullDate, RelativeTime } from '@/ui/format';
 import { Popover } from '@/ui/popover';
 import { saveDownload } from '../../colab/engine/helpers';
+import { removeRuns } from '../engine/cloud';
 import { columnsOf, showValue, valueOf } from '../engine/series';
 import { noteRun, setView, useView } from '../engine/state';
 import { columnName, FilterControl, GroupControl, SortControl } from './controls';
-import { NoTracking } from './home';
 import { Button, Count, Empty, FOCUS, Input, Modal, POPOVER, State, Tag } from './kit';
 import { groupsOf, useListed } from './use-workspace';
 import type { Run } from '../engine/runs';
@@ -111,7 +111,7 @@ export function DeleteRuns({
           <Button
             tone='danger'
             onClick={() => {
-              for (const run of runs) noteRun(run.id, { deleted: true });
+              removeRuns(runs.map(({ id }) => id));
               onClose();
               onDone?.();
             }}
@@ -404,7 +404,6 @@ export function RunsTable({
       <div className='min-h-0 flex-1 overflow-auto'>
         {!runs.length ? (
           <div className='p-5'>
-            <NoTracking />
             <Empty title='No runs in this project yet'>
               Every run gets a row here, with a column for each setting and result.
             </Empty>

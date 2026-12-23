@@ -1247,13 +1247,10 @@ export class Shell implements Scope {
       job.controller.abort(new Killed(SIGNALS.INT));
       return;
     }
-    if (
-      own.killedBy === SIGNALS.INT ||
-      own.killedBy === SIGNALS.PIPE ||
-      !this.current ||
-      this.source === null
-    )
+    if (own.killedBy === SIGNALS.INT || own.killedBy === SIGNALS.PIPE || !own.killedBy || !this.current)
       return;
+    if (this.interactive) this.current.io.stderr.write(`${deathText(own.killedBy)}\n`);
+    if (this.source === null) return;
     if (own.killedBy === SIGNALS.TERM) this.current.io.stderr.write('Terminated\n');
     else this.complain(this.current.io, this.obituary(own, commandText(this.running as Command)));
   }
@@ -2499,7 +2496,7 @@ export class Shell implements Scope {
   /* ----------------------------------------------------- programs ------------------------------------------------- */
 
   private async start(argv: string[], io: Io, job: Job, env: Record<string, string>): Promise<number> {
-    if (this.sole || this.interactive || this.source === null) return this.execute(argv, io, job, { env });
+    if (this.sole) return this.execute(argv, io, job, { env });
     return this.inside(job, (own) => this.execute(argv, io, own, { env }), true);
   }
 
@@ -2875,6 +2872,10 @@ export const SIGNAL_TEXT: Record<number, string> = {
   14: 'Alarm clock',
   15: 'Terminated'
 };
+
+/** What bash writes under a program that a signal ended. */
+export const deathText = (signal: number): string =>
+  `${SIGNAL_TEXT[signal] ?? ''}${[3, 4, 6, 8, 11].includes(signal) ? ' (core dumped)' : ''}`;
 
 const regexes = new Map<string, RegExp>();
 /** A POSIX extended regular expression, with the extras glibc knows, as one of JavaScript. */

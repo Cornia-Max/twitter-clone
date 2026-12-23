@@ -4,6 +4,8 @@ import os
 
 import numpy as np
 
+from . import _kern
+
 _TWO_PI = 2 * math.pi
 
 
@@ -62,8 +64,14 @@ class Generator:
     def skip(self, n):
         self._bits.random_raw(n, False)
 
+    @property
+    def at(self):
+        """Address of the generator's state: 624 words and the position in them."""
+        return self._bits.ctypes.state_address
+
     def uniform32(self, n):
-        return (self._bits.random_raw(n) & 0xFFFFFF).astype(np.float32) * np.float32(2.0 ** -24)
+        fast = _kern.uniform(self.at, n) if n > 64 else None
+        return fast if fast is not None else (self._bits.random_raw(n) & 0xFFFFFF).astype(np.float32) * np.float32(2.0 ** -24)
 
     def words64(self, n):
         w = self._bits.random_raw(2 * n).reshape(-1, 2)

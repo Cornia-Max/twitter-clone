@@ -6,9 +6,9 @@ import { Dialog } from '@/ui/dialog';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { Markdown } from '@/ui/markdown';
 import { SimMark } from '@/ui/sim-mark';
-import { isConfirmed } from '../../engine/account';
+import { mayPost } from '../../engine/account';
 import { awaitAnswer, merge } from '../../engine/community';
-import { asPerson, useMe } from '../../engine/me';
+import { asPerson, lockOf, useMe } from '../../engine/me';
 import {
   addEvent,
   editEvent,
@@ -278,9 +278,20 @@ export function OwnThread({ repo, thread }: { repo: RepoView; thread: Thread }):
         {files ? (
           <Diffs
             repo={repo}
-            files={(thread.patch ?? []).map(({ path, before, after }) =>
-              textDiff(path, before, after, before ? 'modified' : 'added')
-            )}
+            files={[
+              ...(thread.patch ?? []).map(({ path, before, after }) =>
+                textDiff(path, before, after, !before ? 'added' : after ? 'modified' : 'deleted')
+              ),
+              ...(thread.files ?? []).map(({ path, size }) => ({
+                path,
+                kind: 'added' as const,
+                hunks: [],
+                added: 0,
+                removed: 0,
+                binary: true,
+                sizeAfter: size
+              }))
+            ]}
           />
         ) : (
           thread.events.map((event) =>
@@ -347,7 +358,7 @@ export function OwnThread({ repo, thread }: { repo: RepoView; thread: Thread }):
           >
             <Icon name='branch' className='text-lg text-green-600' />
             <span className='mr-auto'>
-              {`This pull request changes ${(thread.patch ?? []).map(({ path }) => path).join(', ')}. `}
+              {`This pull request changes ${[...(thread.patch ?? []), ...(thread.files ?? [])].map(({ path }) => path).join(', ')}. `}
               <A to={`${threadPath(thread)}?tab=files`} className={link}>
                 Review the changes
               </A>
@@ -381,7 +392,7 @@ export function OwnThread({ repo, thread }: { repo: RepoView; thread: Thread }):
             </p>
           ) : thread.locked && !repo.mine ? (
             <Notice tone='yellow'>This discussion has been locked. Only maintainers can comment.</Notice>
-          ) : !isConfirmed(me) ? (
+          ) : !mayPost(me) ? (
             <Confirm />
           ) : (
             <Composer
@@ -457,15 +468,27 @@ export function OwnThread({ repo, thread }: { repo: RepoView; thread: Thread }):
   );
 }
 
-export const Confirm = (): React.JSX.Element => (
-  <Notice tone='yellow'>
-    Confirm your email address first. The link is in the mail Hugging Face sent you;{' '}
-    <A to='/settings/account' className={link}>
-      send it again
-    </A>{' '}
-    if it is gone.
-  </Notice>
-);
+/** Why somebody signed in may not post. */
+export function Confirm(): React.JSX.Element {
+  const locked = lockOf(useMe());
+  return (
+    <Notice tone='yellow'>
+      {locked ? (
+        <>
+          Your account is locked. {locked} Answer the mail Hugging Face sent you to have it looked at again.
+        </>
+      ) : (
+        <>
+          Confirm your email address first. The link is in the mail Hugging Face sent you;{' '}
+          <A to='/settings/account' className={link}>
+            send it again
+          </A>{' '}
+          if it is gone.
+        </>
+      )}
+    </Notice>
+  );
+}
 
 export function Composer({
   start = '',

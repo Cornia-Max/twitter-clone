@@ -81,6 +81,13 @@ function fetch(tries: number): void {
   schedule('justice.knock', { tries, place: target }, { in: drive, key: 'justice:knock' });
 }
 
+/** At a border everybody's name is looked up. The officers there do not need long. */
+export function recognised(place: Place): void {
+  if (!justice.get().wanted) return;
+  justice.set((s) => void (s.car = { sentAt: clock.now(), arrivesAt: clock.now() + 2 * MINUTE }));
+  schedule('justice.knock', { tries: 0, place }, { in: 2 * MINUTE, key: 'justice:knock' });
+}
+
 function officers(place: Place): Officer[] {
   return [0, 1].map((i): Officer => {
     const seed = `justice:officer:${place.city}:${i}:${Math.floor(clock.now() / (7 * DAY))}`;

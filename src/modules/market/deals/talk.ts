@@ -4,6 +4,7 @@ import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { converse, getActor } from '@/world/actors';
 import { deliverEmail, handleMailTo, playerEmail, sendEmail } from '@/world/comms';
+import { buyerMail, buyerSends } from './buyer';
 import { change, deals, getPursuit, isRunning, percent, urlOf } from './state';
 import { listedActor } from '../engine/register';
 import { deskOf, situationOf } from './situation';
@@ -111,6 +112,7 @@ function deliver(id: Id, messages: string[], at: Ms): void {
   addLine(id, { from: 'them', name: from?.name ?? p.name, text, at, mail: !p.listingId });
   if (!from) return;
   deliverEmail({
+    to: buyerMail(p),
     from: p.listingId ? { name: `${from.name} via Acquire.com`, email: from.email } : from,
     actorId: p.companyId,
     subject: p.listingId ? `New message about ${p.name}` : `Re: ${subjectOf(p)}`,
@@ -134,7 +136,8 @@ export function writeFirst(p: Pursuit, message: string): void {
   const to = officeOf(p);
   const mail = !p.listingId && !!to && !!playerEmail();
   say(p.id, message, { mail });
-  if (mail) sendEmail({ to: [to], subject: subjectOf(p), text: message, threadId: `deal:${p.id}` });
+  if (mail)
+    sendEmail({ ...buyerSends(p), to: [to], subject: subjectOf(p), text: message, threadId: `deal:${p.id}` });
 }
 
 /** Mail the player writes to the company's office belongs to the deal, also when it was written in Gmail. */

@@ -1,4 +1,5 @@
 import type { Id, Ms, Provenance } from '@/contracts/common';
+import type { Removal } from '@/world/published';
 import type { RepoType } from '@/contracts/hub';
 import type { Growth } from './growth';
 
@@ -62,6 +63,20 @@ export interface Inspection {
   quantization?: string;
 }
 
+/** A line of work beside main, with files of its own. `refs/pr/3` holds what a pull request brings. */
+export interface Branch {
+  volume: string;
+  files: RepoFile[];
+  readme?: string;
+  head: string;
+  updatedAt: Ms;
+}
+export interface Tag {
+  sha: string;
+  at: Ms;
+  message?: string;
+}
+
 export interface RepoRecord {
   key: RepoKey;
   id: string;
@@ -85,8 +100,8 @@ export interface RepoRecord {
   head: string;
   artifactId?: Id;
   discussionsOff?: boolean;
-  /** Taken down by Hugging Face. */
-  disabled?: { reason: string; at: Ms };
+  /** Taken down by Hugging Face. `cause` when a notice or a court asked for it, `noticeUrl` where that can be read. */
+  disabled?: { reason: string; at: Ms; cause?: Removal['reason']; noticeUrl?: string };
   deletedAt?: Ms;
   /** How somebody who knows the field saw it, 0..1. Missing until anyone has. */
   verdict?: { card: number; interest: number; at: Ms; sha: string };
@@ -94,6 +109,11 @@ export interface RepoRecord {
   announced?: boolean;
   /** First time it stood on the trending page. */
   trendedAt?: Ms;
+  /** All but main. */
+  branches?: Record<string, Branch>;
+  tags?: Record<string, Tag>;
+  /** Only while a branch is looked at in the place of main: the disk of the repo itself. */
+  base?: string;
 }
 
 export interface CommitChange {
@@ -143,6 +163,8 @@ export interface Thread {
   title: string;
   author: Person;
   pull: boolean;
+  /** Began on the real Hub, before somebody of the house took it in hand here. */
+  real?: boolean;
   status: 'open' | 'closed' | 'merged';
   pinned?: boolean;
   locked?: boolean;
@@ -150,6 +172,8 @@ export interface Thread {
   events: ThreadEvent[];
   /** The change a pull request proposes. */
   patch?: { path: string; before: string; after: string }[];
+  /** What it brings that is no text: weights, pictures. */
+  files?: { path: string; size: number }[];
 }
 
 export interface AccessToken {

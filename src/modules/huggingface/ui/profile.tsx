@@ -8,8 +8,7 @@ import { useHub } from '../data/client';
 import { colleagues, isPro, owns, useMe } from '../engine/me';
 import { canSee, ownerAvatar } from '../engine/repos';
 import { splitCard } from '../engine/card';
-import { hub, liveRepos, repos, threads } from '../engine/state';
-import { threadPath } from '../engine/threads';
+import { hub, liveRepos, repos } from '../engine/state';
 import {
   A,
   btn,
@@ -22,7 +21,6 @@ import {
   SearchInput,
   SortMenu,
   Tag,
-  Time,
   useFollow,
   useNav,
   Waiting,
@@ -30,6 +28,9 @@ import {
 } from './kit';
 import { fromDataset, fromModel, fromRecord, fromSpace, RepoCard, SpaceCard } from './cards';
 import { CollectionCard } from './collections';
+import { Articles, OrgTools, Pinned } from './org';
+import { changed } from '../engine/changes';
+import { Activity } from './activity';
 import { NotFound } from './frame';
 import type { OrgMember } from '../engine/types';
 import type { RepoType } from '@/contracts/hub';
@@ -44,6 +45,9 @@ export const toggleFollow = (name: string): void =>
     else s.follows[key] = clock.now();
   });
 
+/** Opens in the player's own browser, outside of this world. */
+const viewOriginal = (url: string): void => void window.open(url, '_blank', 'noopener,noreferrer');
+
 const h3 = 'mb-3 flex items-center text-lg font-semibold';
 
 interface Social {
@@ -51,12 +55,14 @@ interface Social {
   website?: string;
   github?: string;
   x?: string;
+  linkedin?: string;
 }
 
 export function Profile({ name, section }: { name: string; section?: string }): React.JSX.Element {
   const me = useMe();
   const state = hub.use();
   repos.use();
+  const changes = changed.use();
   const mine = me?.username.toLowerCase() === name.toLowerCase();
   const myOrg = state.orgs[name.toLowerCase()];
   const own = liveRepos().filter((repo) => repo.owner.toLowerCase() === name.toLowerCase() && canSee(repo));
@@ -75,7 +81,9 @@ export function Profile({ name, section }: { name: string; section?: string }): 
       return <Offline reload={org.failed ? org.reload : user.reload} what='this profile' />;
     return <NotFound />;
   }
-  const social: Social = state.profile[name.toLowerCase()] ?? {};
+  // What was changed at the page of a real organisation in this world.
+  const { pinned = [], ...ours } = changes.orgs[name.toLowerCase()] ?? {};
+  const social: Social = { ...state.profile[name.toLowerCase()], ...ours };
   const view = {
     name:
       myOrg?.name ??
@@ -98,7 +106,18 @@ export function Profile({ name, section }: { name: string; section?: string }): 
     bio: social.bio ?? myOrg?.interests ?? person?.details,
     social: { ...social, website: social.website ?? myOrg?.website }
   };
-  const lists = <Lists name={view.name} own={own} real={!!person} counts={person ?? {}} section={section} />;
+  const lists =
+    section === 'activity' ? (
+      <Activity
+        name={view.name}
+        own={own}
+        real={org.data ? 'org' : user.data ? 'user' : undefined}
+        mine={mine}
+        all
+      />
+    ) : (
+      <Lists name={view.name} own={own} real={!!person} counts={person ?? {}} section={section} />
+    );
 
   if (isOrg)
     return (
@@ -133,14 +152,29 @@ export function Profile({ name, section }: { name: string; section?: string }): 
                   )}
                 </h1>
                 <Socials social={view.social} name={name} org />
+                {!!org.data && changes.orgs[name.toLowerCase()] && (
+                  <p className='mt-1 text-xs text-gray-500'>
+                    A real page that was changed in this world ·{' '}
+                    <button
+                      type='button'
+                      className='cursor-pointer underline'
+                      onClick={() => viewOriginal(`https://huggingface.co/${view.name}`)}
+                    >
+                      View original on Hugging Face
+                    </button>
+                  </p>
+                )}
               </div>
             </div>
             <div className='flex items-center gap-2 self-start @5xl:self-end'>
               {owns(view.name) ? (
-                <A to='/new' className={cn(btn, 'text-sm')}>
-                  <Icon name='new' className='mr-1.5 text-xs' />
-                  New
-                </A>
+                <>
+                  {!!org.data && <OrgTools name={view.name} overview={org.data} />}
+                  <A to='/new' className={cn(btn, 'text-sm')}>
+                    <Icon name='new' className='mr-1.5 text-xs' />
+                    New
+                  </A>
+                </>
               ) : (
                 <Follow name={view.name} count={person?.numFollowers} />
               )}
@@ -150,7 +184,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
         <div className={cn(wrap, 'grid gap-6 pt-8 pb-16 @3xl:grid-cols-10')}>
           <aside className='min-w-0 @3xl:col-span-4 @3xl:pr-6 @5xl:col-span-3'>
             <Interests text={view.bio} />
-            <Activity name={view.name} own={own.map(({ key }) => key)} />
+            <Activity name={view.name} own={own} real={org.data ? 'org' : undefined} />
             <Members
               name={view.name}
               real={!!org.data}
@@ -161,7 +195,9 @@ export function Profile({ name, section }: { name: string; section?: string }): 
             />
           </aside>
           <div className='min-w-0 @3xl:col-span-6 @5xl:col-span-7'>
-            {!section && <OrgCard name={view.name} mine={!!myOrg} />}
+            {!section && <OrgCard name={view.name} mine={!!myOrg || owns(view.name)} />}
+            {!section && <Pinned keys={pinned} />}
+            {!section && <Articles owner={view.name} />}
             {lists}
           </div>
         </div>
@@ -244,7 +280,9 @@ export function Profile({ name, section }: { name: string; section?: string }): 
           <Socials social={view.social} name={name} />
         </div>
         <Interests text={view.bio} />
-        <Activity name={view.name} own={own.map(({ key }) => key)} />
+        {section !== 'activity' && (
+          <Activity name={view.name} own={own} real={user.data ? 'user' : undefined} mine={mine} />
+        )}
         {mine && Object.values(state.orgs).length > 0 && (
           <>
             <h3 className={h3}>
@@ -276,7 +314,12 @@ function Socials({ social, name, org }: { social: Social; name: string; org?: bo
     ['home-url', social.website ?? real.website, (url) => (/^https?:/.test(url) ? url : `https://${url}`)],
     ['x', social.x ?? real.twitter, (value) => `https://x.com/${value}`],
     ['github', social.github ?? real.github, (value) => `https://github.com/${value}`],
-    ['linkedin', real.linkedin, (value) => `https://www.linkedin.com/in/${value}`]
+    [
+      'linkedin',
+      social.linkedin ?? real.linkedin,
+      (value) =>
+        `https://www.linkedin.com/${value.includes('/') ? value.replace(/^\//, '') : `${org ? 'company' : 'in'}/${value}`}`
+    ]
   ];
   return (
     <p className='flex flex-wrap gap-x-3 gap-y-0.5 text-gray-600 dark:text-gray-400'>
@@ -335,43 +378,6 @@ function Follow({ name, count, big }: { name: string; count?: number; big?: bool
   );
 }
 
-/** What happened lately in the repos of this world that belong to them. */
-function Activity({ name, own }: { name: string; own: string[] }): React.JSX.Element | null {
-  const { byId } = threads.use();
-  const list = Object.values(byId)
-    .filter((thread) => own.includes(thread.key) || thread.author.name.toLowerCase() === name.toLowerCase())
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 4);
-  if (!list.length) return null;
-  return (
-    <>
-      <h3 className={h3}>
-        <Icon name='activity' className='mr-2 text-gray-500' />
-        Recent Activity
-      </h3>
-      <ul className='mb-9 space-y-2'>
-        {list.map((thread) => (
-          <li key={thread.id} className='flex gap-2.5'>
-            <Face src={thread.author.avatarUrl} name={thread.author.name} size={17} className='mt-0.5' />
-            <span className='min-w-0 flex-1 text-sm'>
-              <span className='flex items-baseline gap-1 overflow-hidden whitespace-nowrap'>
-                <A to={`/${thread.author.name}`} className={link}>
-                  {thread.author.name}
-                </A>
-                {thread.pull ? 'opened a pull request' : 'started a discussion'}
-                <Time at={thread.createdAt} className='truncate text-xs text-gray-400' />
-              </span>
-              <A to={threadPath(thread)} className={cn(link, 'block truncate text-[12.5px] text-gray-500')}>
-                {thread.title}
-              </A>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 function Members({
   name,
   real,
@@ -404,7 +410,7 @@ function Members({
         <span className='ml-3 font-normal text-gray-400'>
           {me ? people.length : (count ?? people.length)}
         </span>
-        {me && (
+        {(me ?? (real && owns(name))) && (
           <A to={`/organizations/${name}/members`} className={cn(btn, 'ml-auto h-10 text-sm font-normal')}>
             Manage
           </A>
@@ -437,6 +443,14 @@ function OrgCard({ name, mine }: { name: string; mine: boolean }): React.JSX.Ele
       <h3 className={h3}>
         <Icon name='org-card' className='mr-2 text-gray-500' />
         Organization Card
+        {mine && body && (
+          <A
+            to={`/spaces/${name}/README/edit/main/README.md`}
+            className={cn(btn, 'ml-auto h-8 text-sm font-normal')}
+          >
+            Edit
+          </A>
+        )}
       </h3>
       {body ? (
         <Markdown text={body} onLink={(url) => (follow(url), true)} />

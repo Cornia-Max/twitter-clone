@@ -14,7 +14,7 @@ export interface LogEntry extends Pick<IncomingCall, 'as' | 'subject' | 'matter'
   actorId?: Id;
   seen: boolean;
   /** Live captions of the call, for a while. */
-  lines?: Pick<CallLine, 'from' | 'text' | 'at'>[];
+  lines?: Pick<CallLine, 'from' | 'text' | 'at' | 'bot'>[];
   /** Somebody was still talking when this was written. Found at the next start, the page was closed in the middle. */
   open?: boolean;
   /** It was still ringing when this was written: closing the page then is not picking up. */
@@ -23,6 +23,9 @@ export interface LogEntry extends Pick<IncomingCall, 'as' | 'subject' | 'matter'
   situation?: string;
   /** The line went dead before it was over. */
   broke?: boolean;
+  /** Autopilot took it, under that name. `tookOver`: until the player did. */
+  bot?: string;
+  tookOver?: boolean;
 }
 
 export interface Voicemail {
@@ -112,9 +115,13 @@ export function logCall(call: Call, now: Ms): void {
     ...(call.subject && { subject: call.subject }),
     ...(call.matter && { matter: call.matter }),
     ...(call.spam && { spam: true }),
+    ...((call.bot || call.tookOver) && { bot: call.bot?.name ?? call.tookOver }),
+    ...(call.tookOver && { tookOver: true }),
     ...(call.end === 'failed' && call.connectedAt !== undefined && { broke: true }),
     ...(call.lines.length && {
-      lines: call.lines.slice(-120).map(({ from, text, at }) => ({ from, text, at }))
+      lines: call.lines
+        .slice(-120)
+        .map(({ from, text, at, bot }) => ({ from, text, at, ...(bot && { bot }) }))
     })
   };
   calls.set((s) => {

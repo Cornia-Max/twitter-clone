@@ -53,7 +53,7 @@ export async function talkTo(companyId: Id, text: string): Promise<void> {
       maxTokens: 600,
       prompt: [
         insideOf(pilot),
-        `<state>\n${pilot.on ? 'You are running.' : 'You are stopped and do nothing until they start you again.'} Today: ${dayText(sumOf(companyId, dayKey(clock.now())))}.\n</state>`,
+        `<state>\n${pilot.accept ? 'They let you accept by yourself: you ask nothing any more, you also decide the big things. ' : ''}${pilot.on ? 'You are running.' : 'You are stopped and do nothing until they start you again.'} Today: ${dayText(sumOf(companyId, dayKey(clock.now())))}.\n</state>`,
         `<log>\n${
           log
             .filter((l) => l.companyId === companyId)

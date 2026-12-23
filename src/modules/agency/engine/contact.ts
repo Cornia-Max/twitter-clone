@@ -5,6 +5,7 @@ import { tryService } from '@/kernel/services';
 import { actors, getActor } from '@/world/actors';
 import { deliverEmail, mail, playerEmail, receiveSms, sms } from '@/world/comms';
 import { activeEmployees } from '@/world/company';
+import { companyAddress, openDoor, roleInMail, roles } from '@/world/inname';
 import { orgOf, localTime } from '@/world/orgs';
 import { alsoKnowsPhone, hasLogin, howTheyKnowPhone, PUBLIC } from '@/world/phone-number';
 import { getPlayer, playerName } from '@/world/player';
@@ -63,14 +64,22 @@ export const isAnswering = (actor: Actor): boolean =>
 
 const worksForPlayer = (id: Id): boolean => activeEmployees().some(({ actorId }) => actorId === id);
 
-/** How they know the player's mail address, or null when they do not. */
-export function howTheyKnowMail(actor: Actor): string | null {
+function howTheyKnowPrivateMail(actor: Actor): string | null {
   if (!playerEmail()) return null;
   if (lastMail(actor)) return 'you have written to each other';
   if (worksForPlayer(actor.id)) return 'you work together';
   if (hasLogin(actor)) return 'the player has an account with you';
   const { email, emailWhere } = agency.get().published;
   return email ? `it stands ${emailWhere}` : null;
+}
+
+/** How they know an address of the player, or null when they do not. */
+export function howTheyKnowMail(actor: Actor): string | null {
+  const privately = howTheyKnowPrivateMail(actor);
+  if (privately) return privately;
+  // Whoever runs an organisation can be written to there. A stranger has to be somebody for that.
+  const role = isPerson(actor) && actor.reach < 2000 ? null : openDoor();
+  return role ? `${role.name}, which they run, prints its addresses on its website` : null;
 }
 
 alsoKnowsPhone(PUBLIC, () => {
@@ -91,6 +100,8 @@ const slug = (text: string): string =>
 export interface Letter {
   /** Department of an organisation, as they signed. */
   from?: string;
+  /** The company the player runs, when it is meant for that and not for them privately. */
+  to?: string;
   subject: string;
   body: string;
 }
@@ -105,8 +116,10 @@ export function parseLetter(text: string): Letter | null {
     return match[1].replace(/^["'<]+|["'>]+$/g, '').trim();
   };
   let from = take('from');
+  let to = take('to');
   let subject = take('subject');
   from ??= take('from');
+  to ??= take('to');
   // Everything on one line: 'Subject: Access. We looked at your …'
   if (subject && !rest.trim()) {
     const cut = /^(.{4,90}?)[.!?:]\s+(\S[\s\S]*)$/.exec(subject);
@@ -123,6 +136,7 @@ export function parseLetter(text: string): Letter | null {
   if (!body) return null;
   return {
     ...(from && { from: from.slice(0, 60) }),
+    ...(to && { to: to.slice(0, 80) }),
     subject: (subject || body.split(/[.!?\n]/)[0]).slice(0, 140).trim(),
     body
   };
@@ -148,7 +162,11 @@ export function senderOf(actor: Actor, department?: string, before?: Email): Ema
 export function sendLetter(actor: Actor, letter: Letter, at: Ms, thread = false): Email | null {
   const before = lastMail(actor);
   const goesOn = thread && before && clock.now() - before.at < 90 * DAY;
+  const role = (goesOn && roleInMail(before)) || (letter.to ? openDoor(letter.to) : howTheyKnowPrivateMail(actor) ? null : openDoor());
+  const box = isPerson(actor) && !actor.occupation?.match(/journalist|reporter|editor/i) ? 'partnerships' : 'press';
+  const to = role && companyAddress(role.companyId, goesOn ? undefined : box);
   return deliverEmail({
+    to: to ?? undefined,
     from: senderOf(actor, letter.from, before),
     subject: goesOn ? `Re: ${before.subject.replace(/^(re|fwd?):\s*/i, '')}` : letter.subject,
     text: letter.body,
@@ -190,11 +208,15 @@ export function contactPowers(actor: Actor): Power[] {
   if (byMail && !isAnswering(actor)) {
     const before = lastMail(actor);
     const thread = before && clock.now() - before.at < 90 * DAY ? before.subject : undefined;
+    const names = roles().map(({ name }) => name);
+    const companies = names.length
+      ? `for something that concerns ${names.join(' or ')} and not the player privately, first a line "To: ${names.length === 1 ? names[0] : '<that company>'}"; then ${isPerson(actor) ? '' : 'also '}`
+      : '';
     list.push({
       id: 'mail_player',
       when: 'alone',
       weight: 0.25,
-      what: `send ${playerName()} an email (${byMail}). text: ${isPerson(actor) ? '' : '"From: <department>", then on the next line '}"Subject: <subject>", then the complete mail as they would really type it, no placeholders.${thread ? ` amount: 1 to go on in the thread "${thread.slice(0, 80)}", otherwise leave it out.` : ''}`,
+      what: `send ${playerName()} an email (${byMail}). text: ${companies}${isPerson(actor) ? '' : '"From: <department>", then on the next line '}"Subject: <subject>", then the complete mail as they would really type it, no placeholders.${thread ? ` amount: 1 to go on in the thread "${thread.slice(0, 80)}", otherwise leave it out.` : ''}`,
       allow: ({ text }) => (text && parseLetter(text) ? true : 'a mail needs a subject and a text'),
       run: ({ text = '', amount }, moment) => {
         const letter = parseLetter(text);

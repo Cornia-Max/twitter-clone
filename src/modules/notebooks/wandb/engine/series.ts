@@ -1,4 +1,4 @@
-import type { TrackedRun } from '@/contracts/ml';
+import type { TrackedRun } from '@/contracts/hub';
 
 export interface Point {
   x: number;
@@ -179,7 +179,6 @@ export function valueOf(run: TrackedRun, key: string, now: number): Cell {
   if (key === 'runtime') return (run.finishedAt ?? now) - run.startedAt;
   if (key === 'state') return run.state;
   if (key === 'group') return run.group;
-  if (key === 'job') return run.jobId;
   return run.name;
 }
 

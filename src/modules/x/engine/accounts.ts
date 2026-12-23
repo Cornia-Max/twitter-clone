@@ -13,7 +13,7 @@ import { personByHandle, personOf } from './population';
 import { accounts, emptyActions, emptyRelations, actions, myId, posts, postIndex, relations } from './state';
 import { topicOf } from './topics';
 import type { Actor } from '@/contracts/actors';
-import type { Id, Provenance } from '@/contracts/common';
+import type { Id, Ms, Provenance } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
 import type { MirrorXProfile } from '@/contracts/mirror';
 import type { XAccount } from '@/contracts/social';
@@ -172,6 +172,10 @@ export function accountForActor(actor: Actor): StoredAccount {
     topic: topicOf(`${actor.occupation ?? ''} ${actor.interests.join(' ')}`)
   };
 }
+/** When somebody invented came to X, also of those nobody has met yet. */
+export const joinedAt = (actor: Actor): Ms =>
+  accounts.get().byId[actor.id]?.joinedAt ?? accountForActor(actor).joinedAt;
+
 /** A handle nobody has yet, as close as possible to the one that is taken. */
 function otherHandle(handle: string, id: Id): string {
   for (let n = hash(id) % 97; ; n++) {
@@ -277,7 +281,14 @@ export function kindOfProfile(profile: MirrorXProfile): {
 /** How they write, shown rather than described: the model imitates examples better than adjectives. */
 export function voiceFrom(profile: MirrorXProfile, kind: Actor['kind']): string {
   const samples = profile.latest
-    .filter(({ handle, text }) => handle.toLowerCase() === profile.handle.toLowerCase() && text.length > 12)
+    .filter(
+      ({ handle, text, repostOfId }) =>
+        handle.toLowerCase() === profile.handle.toLowerCase() &&
+        text.length > 12 &&
+        // Somebody else's words, passed on.
+        !repostOfId &&
+        !/^RT @/.test(text)
+    )
     .slice(0, 3)
     .map(
       ({ text }) =>

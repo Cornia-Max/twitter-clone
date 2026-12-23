@@ -7,6 +7,7 @@ import { Spinner } from '@/ui/spinner';
 import { Signature } from '@/ui/signature';
 import { usd } from '@/world/money';
 import {
+  isOrganisation,
   lineOf,
   makePaper,
   orderPaper,
@@ -61,6 +62,8 @@ export function PaperSheet({
   const costs = line?.state === 'order' ? line.costCents : plan?.by === 'issued' ? plan.costCents : 0;
   const issuer =
     line?.state === 'order' ? line.kind.issuer?.(company) : plan?.by === 'issued' ? plan.issuer : undefined;
+  /** The company pays for its papers itself. */
+  const itself = isOrganisation(company);
   const waits = line?.state === 'order' ? (line.kind.waits ?? 0) : plan?.by === 'issued' ? plan.waits : 0;
   const ready = made ?? (line?.state === 'ready' && !again ? (line.paper ?? 'filed') : null);
 
@@ -218,7 +221,7 @@ export function PaperSheet({
               <dl className='mt-4 space-y-1.5 text-[15px]'>
                 {[
                   ['From', issuer],
-                  ['Costs', costs ? usd(costs) : 'Nothing'],
+                  ['Costs', costs ? `${usd(costs)}${itself ? `, paid by ${company.name}` : ''}` : 'Nothing'],
                   ['Comes', waitText(waits)]
                 ].map(([label, value]) => (
                   <div key={label} className='flex justify-between gap-6'>
@@ -227,7 +230,7 @@ export function PaperSheet({
                   </div>
                 ))}
               </dl>
-              {costs > 0 ? (
+              {costs > 0 && !itself ? (
                 <Paying
                   total={costs}
                   busy={busy}

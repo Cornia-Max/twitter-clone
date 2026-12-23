@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { brain, BrainError, brainAvailable } from '@/brain';
 import { clock } from '@/kernel/clock';
+import { describeCompany } from '@/world/companies';
 import { companies } from '@/world/company';
 import { money, usd } from '@/world/money';
 import { recall } from '@/world/journal';
@@ -62,7 +63,7 @@ const describe = (merchant: Merchant): string => {
       ),
     `</merchant>`,
     company
-      ? `Company record: ${company.legalName}, ${company.type}, ${company.state}, ${company.status}, file number ${company.fileNumber ?? 'none'}, EIN on file ${company.ein ?? 'none'}.`
+      ? `Company record: ${company.legalName}, ${describeCompany(company)}, ${company.status}, file number ${company.fileNumber ?? 'none'}, EIN on file ${company.ein ?? 'none'}.`
       : 'No registered company is linked: verified as an individual.',
     bank
       ? `Payout account: ${bank.institution}, held by ${bank.holder}, ${bank.status}.`

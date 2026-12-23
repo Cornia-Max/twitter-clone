@@ -9,11 +9,14 @@ _scratch = 0
 _relaxed = False
 
 try:
+    import _mirror
     from _mirror import kernels as _loaded
     if _loaded is not None:
         _js, _scratch = _loaded.exports, _loaded.scratch
         _js_matmul, _js_unary, _js_softmax = _js.matmul, _js.unary, _js.softmax
         _js_standardize, _js_index_add, _js_adam = _js.standardize, _js.index_add, _js.adam
+        _js_softmax_grad, _js_attend, _js_layer_norm_grad = _js.softmax_grad, _js.attend, _js.layer_norm_grad
+        _js_uniform, _js_drop, _js_suits, _js_spread = _js.uniform, _js.drop, _loaded.suits, _loaded.spread
 except ImportError:
     pass
 
@@ -22,12 +25,19 @@ def available():
     return _js is not None
 
 
+def gather():
+    """Waits for the helpers that share large products, so that they are there when somebody measures. How many came."""
+    if _js is None or not _mirror.can_wait():
+        return 0
+    return _mirror.wait(_loaded.gather)
+
+
 def _plain(a):
     return a.dtype == F32 and a.flags.c_contiguous
 
 
 def matmul(a, b):
-    if _js is None or a.dtype != F32 or b.dtype != F32 or a.shape[-2] * b.size < 1500:
+    if _js is None or min(a.ndim, b.ndim) < 2 or a.dtype != F32 or b.dtype != F32 or a.shape[-2] * b.size < 1500:
         return np.matmul(a, b)
     shape = None
     if b.ndim == 2 and a.ndim > 2 and a.flags.c_contiguous:
@@ -39,7 +49,11 @@ def matmul(a, b):
         lead = np.broadcast_shapes(a.shape[:-2], b.shape[:-2])
         out = np.zeros(lead + (a.shape[-2], b.shape[-1]), F32)
     if out.size and a.size:
-        _js_matmul(id(a), id(b), id(out), _scratch)
+        # Big ones go to several cores, where Python can wait for them.
+        if a.shape[-1] * out.size > 1.2e8 and _js_suits(id(a), id(b), id(out)) and _mirror.can_wait():
+            _mirror.wait(_js_spread, id(a), id(b), id(out))
+        else:
+            _js_matmul(id(a), id(b), id(out), _scratch)
     return out if shape is None else out.reshape(shape)
 
 
@@ -140,6 +154,34 @@ def softmax(x, axis=-1):
     return e / e.sum(axis, keepdims=True)
 
 
+def softmax_grad(g, y, axis, scale=1.0):
+    if _js is not None and axis == y.ndim - 1 and y.size > 128 and _plain(y) and _plain(g) and g.shape == y.shape:
+        out = np.empty(y.shape, F32)
+        _js_softmax_grad(id(g), id(y), scale, id(out))
+        return out
+    gy = g * y
+    out = gy - y * gy.sum(axis, keepdims=True)
+    return out if scale == 1 else out * y.dtype.type(scale)
+
+
+def attend(scores, scale, causal):
+    """softmax(scores * scale) over the last axis, in place; with `causal` nothing looks ahead. None: do it yourself."""
+    if _js is None or not _plain(scores) or not scores.size:
+        return None
+    _js_attend(id(scores), scale, int(causal))
+    return scores
+
+
+def layer_norm_grad(g, w, xhat, inv, n, needs):
+    """Gradients for (x, weight, bias) as far as needed; None when the arrays do not qualify."""
+    g = np.ascontiguousarray(g)
+    if _js is None or not all(_plain(a) for a in (g, xhat, inv) + (() if w is None else (w,))):
+        return None
+    out = [np.empty(xhat.shape, F32) if needs[0] else None, *(np.zeros(n, F32) if need else None for need in needs[1:])]
+    _js_layer_norm_grad(id(g), 0 if w is None else id(w), id(xhat), id(inv), n, *(0 if a is None else id(a) for a in out))
+    return out
+
+
 def standardize(x, n, eps):
     """x: (rows, n). Returns the normalised rows and 1/sqrt(var + eps) as (rows, 1)."""
     if _js is not None and _plain(x):
@@ -170,3 +212,21 @@ def adam(p, g, m, v, b1, b2, step, root_bias, eps, keep, l2):
         return False
     _js_adam(id(p), id(g), id(m), id(v), b1, b2, step, root_bias, eps, keep, l2)
     return True
+
+
+def uniform(state, n):
+    """n uniform float32 numbers from the generator whose state lies at that address, or None."""
+    if _js is None:
+        return None
+    out = np.empty(n, F32)
+    _js_uniform(state, out.ctypes.data, n)
+    return out
+
+
+def drop(state, x, keep, value):
+    """(x * mask, mask), where mask is `value` with probability `keep` and 0 otherwise; None when x does not qualify."""
+    if _js is None or not _plain(x):
+        return None
+    mask, out = np.empty(x.shape, F32), np.empty(x.shape, F32)
+    _js_drop(state, id(x), keep, value, id(mask), id(out))
+    return out, mask

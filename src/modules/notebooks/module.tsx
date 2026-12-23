@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { colabCatchUp, colabTicks, startColab } from './colab/engine';
+import { startCloud } from './wandb/engine/cloud';
 import { startDesk } from './wandb/engine/desk';
 import type { ModuleDef } from '@/contracts/module';
 
@@ -51,7 +52,7 @@ const definition: ModuleDef = {
   ],
   sites: [
     {
-      hosts: ['colab.research.google.com', 'colab.google.com', 'colab.google'],
+      hosts: ['colab.research.google.com', 'colab.google.com', 'colab.google', 'colab.new'],
       title: 'Google Colab',
       brand: 'colab',
       component: Colab,
@@ -65,7 +66,7 @@ const definition: ModuleDef = {
       appId: 'wandb'
     }
   ],
-  start: () => [...startColab(), startDesk()],
+  start: () => [...startColab(), ...startCloud(), startDesk()],
   ticks: colabTicks,
   catchUp: colabCatchUp
 };

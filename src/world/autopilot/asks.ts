@@ -40,6 +40,7 @@ export function createAsk(
     why: string;
     cents: Cents;
     would: Omit<Choice, 'id'>;
+    held?: string;
     careful?: Omit<Choice, 'id'> | null | false;
   }
 ): Ask {
@@ -59,9 +60,10 @@ export function createAsk(
     run: pilot.run,
     at: now,
     title: matter.title,
-    what: matter.theirs?.replace(/\s+/g, ' ').trim().slice(0, 600) ?? '',
+    what: (matter.story || matter.theirs || '').replace(/\s+/g, ' ').trim().slice(0, 600),
     why: input.why,
     because: input.because,
+    ...(input.held && { held: input.held }),
     choices,
     careful: choices.some(({ id }) => id === 'careful') ? 'careful' : undefined,
     dueAt,
@@ -145,6 +147,19 @@ export function answerFreely(id: Id, text: string): void {
   changePilot(ask.companyId, (p) => {
     p.wishes[ask.matter] = words;
     delete p.handled[ask.matter];
+  });
+  lookIn(ask.companyId, 1000);
+}
+
+/** The player gives one question back: this once it decides what it would have asked about. */
+export function letDecide(id: Id): void {
+  const ask = askOf(id);
+  if (ask?.status !== 'open') return;
+  close(id, { status: 'answered', answer: 'Autopilot decides' });
+  changePilot(ask.companyId, (p) => {
+    (p.given ??= {})[ask.matter] = ask.stamp;
+    delete p.handled[ask.matter];
+    if (ask.matter.startsWith('own:')) delete p.ownDay;
   });
   lookIn(ask.companyId, 1000);
 }

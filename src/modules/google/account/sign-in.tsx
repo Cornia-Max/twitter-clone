@@ -27,6 +27,7 @@ import {
   TextButton
 } from './parts';
 import { CodeField, useCode } from './code-field';
+import { closedAt } from '../engine/company-mail';
 import { googleAccounts } from '../engine/state';
 import { Avatar } from '@/ui/avatar';
 import type { ReactNode } from 'react';
@@ -42,7 +43,8 @@ export const SIGN_IN_STEPS = [
   'found',
   'recover',
   'recover-code',
-  'new-password'
+  'new-password',
+  'managed'
 ] as const;
 export type SignInStep = (typeof SIGN_IN_STEPS)[number];
 
@@ -51,6 +53,8 @@ interface Props {
   go: (step: SignInStep) => void;
   /** Known already: chosen in the account chooser. */
   preset?: SimAccount;
+  /** An address that came with the link. */
+  hint?: string;
   /** 'to continue to Gmail'. */
   purpose?: string;
   onDone: (account: SimAccount) => void;
@@ -111,13 +115,14 @@ export function SignIn({
   step: wanted,
   go,
   preset,
+  hint = '',
   purpose,
   onDone,
   onCreate,
   onChoose
 }: Props): React.JSX.Element {
   const [account, setAccount] = useState(preset);
-  const [identifier, setIdentifier] = useState(preset?.email ?? '');
+  const [identifier, setIdentifier] = useState(preset?.email ?? hint);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [name, setName] = useState({ first: '', last: '' });
@@ -130,7 +135,7 @@ export function SignIn({
   const step =
     !account && !['identifier', 'find-contact', 'find-name', 'found'].includes(wanted)
       ? 'identifier'
-      : (wanted === 'second' || wanted === 'ways') && !passed
+      : (wanted === 'second' || wanted === 'ways' || wanted === 'managed') && !passed
         ? 'password'
         : wanted;
 
@@ -177,6 +182,11 @@ export function SignIn({
                 return setError('Enter a valid email or phone number');
               wait(() => {
                 const found = findGoogleAccount(typed);
+                const gone = closedAt(typed);
+                if (!found && gone)
+                  return setError(
+                    `This account was deleted. ${gone.organisation} managed it: ask its administrator.`
+                  );
                 if (!found) return setError('Couldn\u2019t find your Google Account');
                 setAccount(found);
                 setPassword('');
@@ -229,6 +239,12 @@ export function SignIn({
                         ? 'Wrong password. Your password was changed recently. Try again or click Forgot password to reset it.'
                         : 'Wrong password. Try again or click Forgot password to reset it.'
                     );
+                  }
+                  // An account of an organisation: whose it is comes first, then a password only its user knows.
+                  if (profileOf(account!).firstPassword) {
+                    setPassed(true);
+                    setPassword('');
+                    return move('managed');
                   }
                   if (!needsSecondStep(account!)) return finish(account!);
                   setPassed(true);
@@ -451,14 +467,46 @@ export function SignIn({
           <CodeField code={code} setValue={setValue} request={request} />
         </Card>
       );
+    case 'managed': {
+      const [, domain] = (account!.email ?? '').split('@');
+      return (
+        <Card
+          step={step}
+          title='Welcome to your new account'
+          chip={chip}
+          busy={busy}
+          next={{ label: 'I understand', run: () => wait(() => move('new-password')) }}
+        >
+          <div className={cn('space-y-4 text-[14px] leading-5', QUIET)}>
+            <p>
+              Your new account <span className={cn('font-medium break-all', INK)}>{account!.email}</span> gives
+              you access to {domain} services like Gmail, Calendar and Drive.
+            </p>
+            <p>
+              This account is managed by <span className={cn('font-medium', INK)}>{domain}</span>. Its
+              administrator has access to everything in it, decides which services you can use with it, and can
+              change or delete it at any time.
+            </p>
+            <p>
+              Your organization may ask you to keep private things in another account. You can switch between
+              your accounts whenever you want.
+            </p>
+          </div>
+        </Card>
+      );
+    }
     case 'new-password':
       if (!passed)
         return <SignIn {...{ go, preset: account, purpose, onDone, onCreate, onChoose }} step='recover' />;
       return (
         <Card
           step={step}
-          title='Change password'
-          subtitle='Create a new, strong password that you don&rsquo;t use for other websites'
+          title={profileOf(account!).firstPassword ? 'Create a strong password' : 'Change password'}
+          subtitle={
+            profileOf(account!).firstPassword
+              ? 'Create a new, strong password that you don\u2019t use for other websites. Your administrator will not see it.'
+              : 'Create a new, strong password that you don\u2019t use for other websites'
+          }
           chip={chip}
           busy={busy}
           next={{

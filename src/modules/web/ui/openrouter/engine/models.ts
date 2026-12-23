@@ -1,9 +1,20 @@
 import { mirror } from '@/mirror';
+import { tryService } from '@/kernel/services';
 import { useMirror } from '@/mirror/use-mirror';
 import type { MirrorState } from '@/mirror/use-mirror';
 import type { AiModelItem } from '@/contracts/mirror';
 
-export const useModels = (): MirrorState<AiModelItem[]> => useMirror(() => mirror.aiModels(), []);
+/** The real list, and with it whose weights were given away in this world. */
+export const useModels = (): MirrorState<AiModelItem[]> =>
+  useMirror(async () => {
+    const opened = new Set(
+      tryService('race')
+        ?.models()
+        .flatMap(({ id, license }) => (license ? [id] : []))
+    );
+    const list = await mirror.aiModels();
+    return opened.size ? list.map((one) => (opened.has(one.id) ? { ...one, openWeights: true } : one)) : list;
+  }, []);
 
 export const isFree = (m: AiModelItem): boolean => !m.inputPerMUsd && !m.outputPerMUsd;
 

@@ -86,6 +86,7 @@ export function buildCommands({ doc, kernel, view, navigate }: Tools) {
       run: () => view.root?.querySelector<HTMLInputElement>('[data-notebook-name]')?.select()
     },
     copyToDrive: { label: 'Save a copy in Drive', run: copyDrive },
+    copyToGitHub: { label: 'Save a copy in GitHub', run: () => view.open('github') },
     save: {
       label: 'Save',
       keys: 'Ctrl+S',

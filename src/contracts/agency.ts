@@ -33,6 +33,8 @@ export interface AgencyService {
     within?: Ms;
     /** The headline this is about, so that what they do can be followed back to it. */
     because?: Id;
+    /** Their own wages or job hang on it: they think about it before anything they only read about. */
+    pressing?: boolean;
   }): void;
   /** The one actor behind a name, a domain or an X handle, with real facts about them. */
   meet(nameOrDomain: string): Promise<Actor | null>;

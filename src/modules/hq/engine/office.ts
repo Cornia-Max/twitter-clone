@@ -1,7 +1,7 @@
 import { clock, DAY } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
-import { headOffice, officeKnown, sameTown, townName } from '@/world/head-office';
+import { headOffice, officeKnown, sameTown, townName } from '@/world/offices';
 import { getPlayer, playerName } from '@/world/player';
 import { activeSeat, seats } from '@/world/seats';
 import { activePeople, getFirm } from './state';
@@ -10,6 +10,7 @@ import type { Id, Ms } from '@/contracts/common';
 
 const KIND = 'hq.office';
 const asking = new Set<Id>();
+const MOVED_OUT = 'The office has moved.';
 
 /** The building one goes to in the morning, where the organisation really is. */
 async function buildingOf(companyId: Id, name: string): Promise<Place | null> {
@@ -33,6 +34,14 @@ async function buildingOf(companyId: Id, name: string): Promise<Place | null> {
   };
 }
 
+/** After a move nobody waits behind the old door. The new one opens with the next look, see below. */
+export function leaveOldOffice(companyId: Id): void {
+  const outside = tryService('outside');
+  for (const visit of outside?.visits() ?? [])
+    if (visit.kind === KIND && visit.ref === companyId && visit.status === 'open')
+      outside?.cancel(visit.id, MOVED_OUT);
+}
+
 /** The head of a company has a desk there: the door is open to them and people they know are in. Nobody waits for them. */
 export function keepOffices(now: Ms = clock.now()): void {
   const outside = tryService('outside');
@@ -44,7 +53,11 @@ export function keepOffices(now: Ms = clock.now()): void {
     // Whoever lives elsewhere runs it from there; the building is not down their road.
     const known = officeKnown(companyId);
     if (known && !sameTown(known.place, me.home)) continue;
-    const mine = outside.visits().filter(({ kind, ref }) => kind === KIND && ref === companyId);
+    const mine = outside
+      .visits()
+      .filter(({ kind, ref }) => kind === KIND && ref === companyId)
+      // The door they left behind when they moved says nothing about the new one.
+      .filter((visit) => (visit as { summary?: string }).summary !== MOVED_OUT);
     // Once it was called off, nobody insists. After a day there, the next one begins tomorrow.
     if (mine.some(({ status }) => status === 'open' || status === 'here' || status === 'cancelled')) continue;
     if (mine.some((visit) => now - ((visit as { endedAt?: Ms }).endedAt ?? 0) < DAY / 2)) continue;

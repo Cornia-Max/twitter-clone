@@ -31,11 +31,14 @@ const explain = (error: unknown): { title: string; text: string } => ({
 function Opened({
   notebook,
   theme,
-  navigate
+  navigate,
+  greet
 }: {
   notebook: string;
   theme: 'light' | 'dark';
   navigate: SurfaceProps['navigate'];
+  /** The front door: whoever has notebooks is asked which one to open. */
+  greet: boolean;
 }): React.JSX.Element {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -77,7 +80,7 @@ function Opened({
         </button>
       </div>
     );
-  return <NotebookScreen key={notebook} doc={loaded.doc} theme={theme} navigate={navigate} />;
+  return <NotebookScreen key={notebook} doc={loaded.doc} theme={theme} navigate={navigate} greet={greet} />;
 }
 
 let creating: Promise<string> | null = null;
@@ -124,10 +127,10 @@ function NewNotebook({ navigate }: { navigate: SurfaceProps['navigate'] }): Reac
   );
 }
 
-export default function Colab({ path, navigate, back }: SurfaceProps): React.JSX.Element {
+export default function Colab({ path, host, navigate, back }: SurfaceProps): React.JSX.Element {
   const theme = useColabTheme();
   const account = useAccount('google');
-  const place = placeOf(path);
+  const place = placeOf(host === 'colab.new' && path === '/' ? '/new' : path);
   const restriction = account && restrictionOf('google');
   const go = useCallback<SurfaceProps['navigate']>((to, options) => navigate(to, options), [navigate]);
   return (
@@ -152,7 +155,7 @@ export default function Colab({ path, navigate, back }: SurfaceProps): React.JSX
         ) : place.kind === 'new' ? (
           <NewNotebook navigate={go} />
         ) : place.kind === 'notebook' ? (
-          <Opened notebook={place.key} theme={theme} navigate={go} />
+          <Opened notebook={place.key} theme={theme} navigate={go} greet={!!account && /^\/?$/.test(path)} />
         ) : (
           <Trouble
             title='Page not found'

@@ -4,13 +4,14 @@ import { tryService } from '@/kernel/services';
 import { charge, credit, money, usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { record } from '@/world/journal';
-import { closeAccount, issue, openCycle } from './billing';
+import { closeAccount, editAccount, issue, openCycle } from './billing';
 import { openAccount, providerActor } from './dwelling';
 import { currencyOf, perUsd, round, toCents } from './money';
 import * as notices from './notices';
 import { insurerAt } from './providers';
 import { cycleEnd, dateAt, local, providerById } from './state';
 import type { Provider } from './providers';
+import type {} from '@/contracts/crime';
 import type { Ability } from '@/contracts/actors';
 import type { Cents, Ms } from '@/contracts/common';
 import type { ChargeResult, PaySource } from '@/contracts/money';
@@ -109,10 +110,11 @@ export function verifiable(at: Ms): string[] {
     ...outages
       .filter(({ endedAt, startedAt }) => at - startedAt < 60 * DAY && (endedAt ?? at) - startedAt > HOUR)
       .map(
-        ({ startedAt, endedAt, cause }) =>
-          `${notices.day(startedAt)}: power outage of ${(((endedAt ?? at) - startedAt) / HOUR).toFixed(1)} hours, cause ${cause}`
+        ({ startedAt, endedAt, cause, line }) =>
+          `${notices.day(startedAt)}: ${line ? 'internet' : 'power'} outage of ${(((endedAt ?? at) - startedAt) / HOUR).toFixed(1)} hours, cause ${cause}`
       ),
     ...damaged(),
+    ...(tryService('crime')?.claim(at) ?? []),
     ...(tryService('emergency')?.reports() ?? [])
       .filter((report) => at - report.at < 60 * DAY)
       .map((report) => `${notices.day(report.at)}: police or fire report ${report.ref}: ${report.text}`)
@@ -170,7 +172,11 @@ export function claimAbilities(account: Account): Ability[] {
           weight: 0.3,
           at: clock.now()
         });
-        return `${usd(Math.round(amount * 100))} was paid into the player's bank account.`;
+        // Whoever has cost them money costs them more from now on.
+        editAccount(account.id, (draft) => {
+          if (draft.fixed) draft.fixed.amount = round(draft.fixed.amount * 1.3, draft.currency);
+        });
+        return `The premium rises by 30% from the next month on. ${usd(Math.round(amount * 100))} was paid into the player's bank account.`;
       }
     }
   ];

@@ -109,21 +109,23 @@ export async function ambient(now: Ms): Promise<void> {
     const gap = lastAmbientAt ? now - lastAmbientAt : 5 * HOUR;
     const count = gap > DAY / 2 ? 12 : xInFront() ? 8 : 5;
     const subjects = await currentSubjects();
-    const timeline = lately(now);
+    const late = gap > 3 * every;
+    const [from, to] = late ? [now - Math.min(gap, 2 * DAY), now + every * 0.5] : [now, now + every];
+    // What they write is dated to the hours before: nobody talks about what only happened after.
+    const timeline = lately(now).filter((p) => !late || p.provenance === 'mirrored' || p.createdAt < from);
     const cast = pickCast({
       text: chaos.chance(0.4) ? subjects.join(' ') : '',
       count: count + 5,
       include: chaos.sample(Object.keys(relationsOf(myId()).following), 3),
       random: chaos
     }).filter((actor) => !actor.real);
-    const [from, to] =
-      gap > 3 * every ? [now - Math.min(gap, 2 * DAY), now + every * 0.5] : [now, now + every];
     await write({
       system: AMBIENT_SYSTEM,
       task: 'x.ambient',
       cast,
       count,
       timeline,
+      ...(late && { knownAt: from }),
       body: `<subjects>\n${subjects.map((s) => `- ${s}`).join('\n') || '- (a quiet day)'}\n</subjects>`,
       // Most of what one finds is from the last hours.
       times: (i, n) => to - (1 - (i + chaos.next()) / n) ** (to - from > DAY / 2 ? 2.2 : 1) * (to - from)
@@ -181,8 +183,10 @@ async function write(options: {
   notes?: Map<Id, string>;
   lane?: 'ambient' | 'react';
   boost?: number;
+  /** They write in the past: this is the last moment they know of, and nothing of what the player did since. */
+  knownAt?: Ms;
 }): Promise<StoredPost[]> {
-  const { cast, count, timeline } = options;
+  const { cast, count, timeline, knownAt } = options;
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
   if (!people.size || count < 1) return [];
   if (xInFront()) await seePictures(timeline.slice(-4), options.lane ?? 'ambient');
@@ -190,13 +194,13 @@ async function write(options: {
     task: options.task,
     lane: options.lane ?? 'ambient',
     system: options.system,
-    prompt: `${worldBrief({ news: 4 })}
+    prompt: `${knownAt ? worldBrief({ news: 4, at: knownAt, only: ['ai_race', 'government'] }) : worldBrief({ news: 4 })}
 ${options.body}
 <timeline>
 ${timeline.map((p, i) => `${i + 1}. ${postLine(p, { limit: 260 })}`).join('\n') || '(empty)'}
 </timeline>
 <cast>
-${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${options.notes?.get(actor.id) ?? ''}`).join('\n')}
+${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !!knownAt })}${options.notes?.get(actor.id) ?? ''}`).join('\n')}
 </cast>
 Write ${count} posts by different people from the cast.`,
     schema: Post([...people.keys()] as [string, ...string[]], `${count} to ${count + 1} posts`)
@@ -315,6 +319,8 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   const now = clock.now();
   if (now - (story.since ?? now) > 2 * DAY) return undefined;
   if (!brainAvailable('react')) return { retryIn: 20 * MINUTE };
+  // Somebody who skips an hour finds what was said in that hour, not everybody starting to talk as they come back.
+  const from = story.wave === 0 ? Math.max(story.since ?? now, now - 6 * HOUR) : now;
   // Whoever announces something does it from their real account, once it is known which one that is.
   const about = story.actorId ? getActor(story.actorId) : undefined;
   if (about?.kind === 'org') await seekAccount(about);
@@ -344,9 +350,9 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
     body: `<event>\n${story.title}\n${story.facts}${story.url ? `\nLink: ${story.url}` : ''}\nImportance: ${Math.round(story.importance * 10)} of 10${story.wave ? '\nThis is a few hours old; people now argue about details and consequences.' : ''}\n</event>`,
     times: (i, n) =>
       i === 0 && announces
-        ? now
+        ? from
         : // Most of them in the first minutes: what is new is said at once or not at all.
-          now + ((i + chaos.next()) / n) ** 1.7 * (10 + 50 * story.importance) * MINUTE,
+          from + ((i + chaos.next()) / n) ** 1.7 * (10 + 50 * story.importance) * MINUTE,
     boost: story.importance
   });
   const account = main && accountOfActor(main);

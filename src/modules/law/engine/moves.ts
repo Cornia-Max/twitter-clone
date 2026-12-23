@@ -24,7 +24,8 @@ const wordy =
 function titled(text: string, fallback: string): { title: string; body: string } {
   const [first, ...rest] = text.trim().split('\n');
   const clean = first.replace(/^[#*\s]+|[*:\s]+$/g, '');
-  return clean.length > 3 && clean.length <= 90 && rest.join('').trim().length > 40
+  // A list that begins at once has no title.
+  return !/^\d+[.)]/.test(clean) && clean.length > 3 && clean.length <= 90 && rest.join('').trim().length > 40
     ? { title: clean, body: rest.join('\n').trim() }
     : { title: fallback, body: text.trim() };
 }

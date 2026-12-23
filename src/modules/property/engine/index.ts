@@ -23,6 +23,7 @@ import {
   payProjects,
   permitFeeCents,
   projectContractChanged,
+  robbed,
   savePlan,
   stopWorks
 } from './project';
@@ -75,6 +76,7 @@ const service: PropertyService = {
   choose,
   permitFeeCents,
   filePermit,
+  robbed,
   attendHearing: (projectId) => {
     const visitId = projectById(projectId)?.permit?.visitId;
     return tryService('outside')

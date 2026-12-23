@@ -1,7 +1,7 @@
 """Notebook cells run in a real IPython shell; what it displays goes to the page as Jupyter mime bundles."""
 import base64
 import builtins
-import json
+from json import dumps, loads  # Its own: a program may replace what is in the module.
 import os
 import sys
 
@@ -17,7 +17,7 @@ def _bundle(data):
         if isinstance(value, bytes):
             value = base64.b64encode(value).decode()
         elif not isinstance(value, str):
-            value = json.dumps(value)
+            value = dumps(value)
         out[mime] = value
     return out
 
@@ -27,7 +27,7 @@ def _make():
     from IPython.core.displayhook import DisplayHook
     from IPython.core.displaypub import DisplayPublisher
     from IPython.core.interactiveshell import InteractiveShell
-    from _mirror._kernel import linux_errno, ordinary_path
+    from _mirror._kernel import ordinary_path
 
     class Results(DisplayHook):
         def write_output_prompt(self):
@@ -88,8 +88,7 @@ def _make():
         def _showtraceback(self, etype, evalue, stb):
             lines = stb if isinstance(stb, list) else [stb]
             text = ordinary_path('\n'.join(lines).replace('m/lib/', 'm /lib/')).replace('m /usr/', 'm/usr/')
-            text = linux_errno(text)
-            _mirror.emit('error', text=text, data={'ename': etype.__name__, 'evalue': linux_errno(str(evalue))})
+            _mirror.emit('error', text=text, data={'ename': etype.__name__, 'evalue': str(evalue)})
 
         def ask_exit(self):
             self.exit_now = True

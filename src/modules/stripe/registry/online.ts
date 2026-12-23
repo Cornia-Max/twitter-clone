@@ -2,6 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { provide } from '@/kernel/services';
 import { companies, saveCompany } from '@/world/company';
+import { withAbroad } from '@/world/companies/register';
 import { charge } from '@/world/money';
 import { baseFee, LLC_TAX, REPORT_FEE } from './fees';
 import { fileChange, newFiling, PAR_CENTS, subscribeAgent } from './filings';
@@ -190,6 +191,6 @@ const service: RegisterService = {
 };
 
 export function startOnline(): (() => void)[] {
-  provide('register', service);
+  provide('register', withAbroad(service));
   return [startOnlineMail()];
 }

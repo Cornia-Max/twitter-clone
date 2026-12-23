@@ -9,7 +9,7 @@ import { toBase64 } from './text';
 import { idText, said, stamp, table } from './util';
 import type { Fs } from '../host/fs';
 import type { Proc, Program } from '../host/proc';
-import type { HostingProject, SimRequest, SimResponse, WebService } from '@/contracts/web';
+import type { EnvTarget, HostingProject, SimRequest, SimResponse, WebService } from '@/contracts/web';
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -178,7 +178,7 @@ async function link(p: Proc, root: string, owner: string, yes: boolean): Promise
   };
   if (!/^y/i.test(await ask(`Set up and deploy “${root.replace(p.host.home, '~')}”?`, '(Y/n)', 'yes')))
     throw new Fatal('Canceled. Project not set up.', 0, false);
-  await ask('Which scope should contain your project?', `${owner}'s projects`, owner);
+  await ask('Which scope should contain your project?', owner, owner);
   let project = known;
   if (project) {
     if (!/^y/i.test(await ask(`Found project “${owner}/${project.name}”. Link to it?`, '(Y/n)', 'yes')))
@@ -325,8 +325,8 @@ export const vercel: Program = async (p) => {
     user = await vercelLogin(p);
   }
   const web = service();
-  const owner = user.username;
-  if (verb === 'whoami') return p.line(owner);
+  if (verb === 'whoami') return p.line(user.username);
+  const owner = web.vercelTeam?.() ?? user.username;
   if (verb === 'projects' || verb === 'project') {
     const list = web.projects();
     return p.out(
@@ -440,7 +440,7 @@ export const vercel: Program = async (p) => {
                 error: '● Error',
                 building: '● Building',
                 queued: '● Queued',
-                superseded: '● Canceled'
+                superseded: '● Ready'
               }[d.status],
               d.target === 'preview' ? 'Preview' : 'Production',
               d.readyAt ? `${Math.round((d.readyAt - d.createdAt) / 1000)}s` : '--'
@@ -466,17 +466,27 @@ export const vercel: Program = async (p) => {
         );
       return 0;
     case 'env': {
-      const [action = 'ls', name] = rest;
-      const env = { ...project.env };
+      const [action = 'ls', name, place] = rest;
+      const PLACES: EnvTarget[] = ['production', 'preview', 'development'];
+      if (place && !PLACES.includes(place as EnvTarget))
+        throw new Fatal(`Error: Environment "${place}" was not found.`, 1, false);
+      const targets = place ? [place as EnvTarget] : PLACES;
       if (action === 'ls' || action === 'list') {
-        const names = Object.keys(env);
+        const by = PLACES.map((target) => web.envOf(project!.id, target));
+        const names = [...new Set(by.flatMap(Object.keys))];
         if (!names.length) return p.err(`> No Environment Variables found for ${owner}/${project.name}\n`);
         p.err(`> Environment Variables found for ${owner}/${project.name}\n\n`);
         return p.out(
           table(
             [
               ['name', 'value', 'environments'],
-              ...names.map((n) => [n, 'Encrypted', 'Production, Preview, Development'])
+              ...names.map((n) => [
+                n,
+                'Encrypted',
+                PLACES.filter((_, i) => n in by[i])
+                  .map((target) => target[0].toUpperCase() + target.slice(1))
+                  .join(', ')
+              ])
             ],
             [],
             6
@@ -495,20 +505,20 @@ export const vercel: Program = async (p) => {
           ? await p.ask(`? What’s the value of ${key}? `, { secret: true })
           : (await p.stdin.text()).trim();
         if (value === null) return 1;
-        web.updateProject(project.id, { env: { ...env, [key]: value } });
+        web.setEnv(project.id, { key, value, targets });
         return p.err(`Added Environment Variable ${key} to Project ${project.name}\n`);
       }
       if (action === 'rm' || action === 'remove') {
-        if (!name || !(name in env)) throw new Fatal('Error: Environment Variable was not found.', 1, false);
-        delete env[name];
-        web.updateProject(project.id, { env });
+        if (!name || !targets.some((target) => name in web.envOf(project!.id, target)))
+          throw new Fatal('Error: Environment Variable was not found.', 1, false);
+        web.setEnv(project.id, { key: name, targets });
         return p.err(`Removed Environment Variable ${name} from Project ${project.name}\n`);
       }
       if (action === 'pull') {
         const file = name ?? '.env.local';
         await p.fs.write(
           p.path(file),
-          `# Created by Vercel CLI\n${Object.entries(env)
+          `# Created by Vercel CLI\n${Object.entries(web.envOf(project.id, 'development'))
             .map(([k, v]) => `${k}=${JSON.stringify(v)}\n`)
             .join('')}`
         );

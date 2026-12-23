@@ -17,8 +17,10 @@ import { orgOfLab, priceTag } from '../race/releases';
 import { changeModel, modelById } from '../race/state';
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
+import { isLater, openNow, openWords } from './open';
 import type { Feature } from '../chat/rules';
 import type { Id, Unsubscribe } from '@/contracts/common';
+import type { OpenChange } from './open';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -38,6 +40,7 @@ export type Change =
   | { kind: 'model_price'; modelId: string; inputPerMUsd: number; outputPerMUsd: number }
   | { kind: 'model_plans'; modelId: string; planIds: string[] }
   | { kind: 'retire'; modelId: string }
+  | OpenChange
   | { kind: 'pause'; text: string }
   | { kind: 'resume' }
   | { kind: 'site' | 'terms'; text: string };
@@ -124,6 +127,8 @@ export function inPlainWords(labId: Id, change: Change): string {
         : '';
     case 'retire':
       return model ? `${model.name} is switched off for good, in the app and in the API.` : '';
+    case 'open_weights':
+      return openWords(change);
     case 'pause':
       return product
         ? `${product.name} is taken offline for everybody. It says: "${oneLine(change.text)}"`
@@ -156,6 +161,8 @@ export function tidy(change: Change): Change {
       return { ...change, text: oneLine(change.text).slice(0, 80) };
     case 'banner':
       return { ...change, text: oneLine(change.text).slice(0, 160) };
+    case 'open_weights':
+      return { ...change, text: oneLine(change.text).slice(0, 600) };
     case 'pause':
       return {
         ...change,
@@ -250,6 +257,8 @@ function carry(labId: Id, change: Change): void {
     case 'retire':
       rules((r) => void r.gone.push(change.modelId));
       return changeModel(change.modelId, { retiredAt: now, at: now });
+    case 'open_weights':
+      return openNow(labId, change);
     case 'pause':
       return rules((r) => void (r.paused = { at: now, text: change.text }));
     case 'resume':
@@ -278,6 +287,7 @@ const NOTICED: Record<Change['kind'], number | null> = {
   model_price: 0.35,
   model_plans: 0.3,
   retire: 0.45,
+  open_weights: 0.95,
   pause: 0.7,
   resume: 0.4,
   site: null,
@@ -302,7 +312,8 @@ export function carryOutAll(
     if (!words) continue;
     carry(labId, change);
     done.push(words);
-    const weight = NOTICED[change.kind];
+    // A day that is only planned is known inside, until it comes.
+    const weight = change.kind === 'open_weights' && isLater(change) ? null : NOTICED[change.kind];
     // Outside, people see how it talks now, not what it was told.
     const seen =
       change.kind === 'house'
@@ -336,7 +347,11 @@ export function carryOutAll(
     publishHeadline({
       title: `${entry.name}: ${first.replace(/\.$/, '').slice(0, 140)}`,
       facts: `${facts} In force since today.`,
-      kind: changes.some(({ kind }) => kind === 'pause') ? 'outage' : 'other',
+      kind: changes.some(({ kind }) => kind === 'pause')
+        ? 'outage'
+        : changes.some(({ kind }) => kind === 'open_weights')
+          ? 'model_release'
+          : 'other',
       about: 'rival',
       actorId: orgOfLab(labId)?.id,
       importance: Math.round(weight * entry.fame * 100) / 100,

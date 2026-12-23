@@ -28,11 +28,13 @@ import {
   useMyId
 } from '../../engine';
 import { onClaudeTask } from '../../engine/claude-task';
+import { postWorth } from '../../engine/worth';
 import { fileReport, AUTOMATED } from '../../engine/moderation';
 import { organicViews } from './stats';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement, Obligation } from '@/contracts/agreements';
-import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { BrandOffer } from '@/contracts/brands';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { XPost } from '../../engine';
 
 declare module '@/kernel/scheduler' {
@@ -52,7 +54,11 @@ export interface Approach {
   /** What they want, in one line. */
   wants: string;
   at: Ms;
+  /** What they put on the table first, and how long it stands. Real companies say so; the others only in their message. */
+  gives?: string;
+  until?: Ms;
 }
+export { postWorth };
 export const partners = createSlice('x.partners', () => ({
   approaches: [] as Approach[],
   /** Posts the player chose not to label. */
@@ -63,16 +69,6 @@ export const partners = createSlice('x.partners', () => ({
 export function useApproaches(): Approach[] {
   const id = useMyId();
   return partners.use((s) => s.approaches.filter((a) => a.accountId === id));
-}
-
-/** What a post of this account is worth to an advertiser: the usual views, at what sponsors pay for a thousand of them. */
-export function postWorth(accountId: Id, now = clock.now()): { views: number; low: Cents; high: Cents } {
-  const recent = postsBy(accountId, now)
-    .filter((p) => !p.repostOfId && !p.replyToId && !p.promoted && now - p.createdAt < 45 * DAY)
-    .map((p) => p.metrics.views + (p.waves ?? []).reduce((sum, w) => sum + w.views, 0))
-    .sort((a, b) => a - b);
-  const views = recent.length ? recent[Math.floor(recent.length / 2)] : 0;
-  return { views, low: Math.round(views * 1.2), high: Math.round(views * 3.2) };
 }
 
 /** Brands that write per day. Nobody writes to an account nobody reads. */
@@ -276,6 +272,18 @@ export async function brandWrites(accountId: Id, at: Ms): Promise<void> {
   });
 }
 
+/** A real company made an offer, under a post or by message: it stands in the same list. */
+function noteOffer({ accountId, actorId, handle, name, wants, gives, at, until }: BrandOffer): void {
+  const brandId = findAccount(handle)?.id;
+  if (!brandId) return;
+  partners.set((s) => {
+    s.approaches = [
+      { id: newId('pitch'), accountId, brandId, actorId, name, via: 'x' as const, wants, gives, at, until },
+      ...s.approaches
+    ].slice(0, 60);
+  });
+}
+
 /** Looks twice a day whether some brand has noticed the account. */
 export function scoutBrands(accountId: Id, at: Ms): void {
   const impressions = organicViews(accountId, at - 28 * DAY, at);
@@ -355,5 +363,6 @@ export const startPartners = (): Unsubscribe[] => [
   onClaudeTask('x.brands', ({ accountId }, at) =>
     brandWrites(accountId, Math.max(at, clock.now() - 6 * HOUR))
   ),
-  bus.on('x.posted', labelPaid)
+  bus.on('x.posted', labelPaid),
+  bus.on('brand.offered', noteOffer)
 ];

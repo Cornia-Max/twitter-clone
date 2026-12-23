@@ -19,6 +19,7 @@ const STEPS: (keyof TaskMap)[] = [
   'basics.text.think',
   'x.judge',
   'x.real',
+  'brands.hear',
   'x.dm.answer',
   'discord.dm',
   'slack.dm',
@@ -124,6 +125,8 @@ const DECISIONS: (keyof TaskMap)[] = [
   'spheron.joined',
   'shopping.business',
   'local.permit',
+  'journey.permit',
+  'offices.draft',
   'property.contract',
   'emergency.detective',
   'law.inbox',
@@ -135,7 +138,10 @@ const DECISIONS: (keyof TaskMap)[] = [
   'web.names.handover',
   'web.sales.arrive',
   'account.review',
-  'account.promise'
+  'account.promise',
+  'abroad.step',
+  'abroad.change',
+  'abroad.bank'
 ];
 
 /** Whoever writes two messages in a row is read once, after the second. */

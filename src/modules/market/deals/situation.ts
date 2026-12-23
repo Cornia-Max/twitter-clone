@@ -1,10 +1,12 @@
 import { clock, DAY } from '@/kernel/clock';
 import { getActor } from '@/world/actors';
-import { holdings } from '@/world/holdings';
-import { liquidCents, usd } from '@/world/money';
+import { belongingTo, holdings } from '@/world/holdings';
+import { roleLine } from '@/world/inname';
+import { usd } from '@/world/money';
 import { player, playerName } from '@/world/player';
 import { getAgreement } from '@/world/agreements';
 import { connectsPayments } from './books';
+import { buyerName, buyerPerson, buyerRole, purse } from './buyer';
 import { floorCents } from './rules';
 import { listings } from './listings';
 import { ownedBefore, percent, refusedBefore } from './state';
@@ -50,16 +52,18 @@ export function situationOf(p: Pursuit): string {
   const listing = p.listingId ? listings.get().items[p.listingId] : undefined;
   const cash = p.agreedCents ?? p.bidCents;
   const refused = refusedBefore(p);
+  const role = buyerRole(p);
   const nda = p.ndaId ? getAgreement(p.ndaId) : undefined;
   const funds =
     p.funds === 'shown'
-      ? `Proof of funds shown: the letter came from the buyer's bank straight to the deal room, whose desk checked it with the bank. Account holder ${playerName()}, ${usd(liquidCents(), { compact: true })} in cash${cash && liquidCents() >= cash ? ', which covers the whole price' : ''}${accepted(p) ? `, ${usd(accepted(p), { compact: true })} promised by backers` : ''}.`
+      ? `Proof of funds shown: the letter came from the buyer's bank straight to the deal room, whose desk checked it with the bank. Account holder ${buyerName(p)}, ${usd(purse(p), { compact: true })} in cash${cash && purse(p) >= cash ? ', which covers the whole price' : ''}${accepted(p) ? `, ${usd(accepted(p), { compact: true })} promised by backers` : ''}.`
       : p.funds === 'asked'
         ? 'They asked for proof of funds and have not got it.'
         : 'Nobody has seen proof that the buyer has the money.';
   return [
     `<deal>`,
-    `${playerName()} wants to buy ${percent(p.share)} of ${p.name}${ownedBefore(p) ? ` and owns ${percent(ownedBefore(p))} already` : ''}.`,
+    role && `${roleLine(role)} ${p.buyer!.name} would own ${p.name} and pays from its own books.`,
+    `${buyerPerson(p)} wants to buy ${percent(p.share)} of ${p.name}${ownedBefore(p) ? ` and owns ${percent(ownedBefore(p))} already` : ''}.`,
     STAGE[p.stage],
     refused?.ended && `The last attempt ended on ${day(refused.ended.at)}: ${refused.ended.reason}`,
     listing
@@ -86,7 +90,7 @@ The buyer ${listing.access === 'granted' ? `sees the name, the website and the m
       'The buyer has given everything that can be asked for at this point. What is open is the price: the owners take the bid, say what they want instead, or do not sell.',
     p.agreedCents &&
       'The money goes through escrow from the deal room when the deal closes, never straight to somebody.',
-    cash && p.funds === 'shown' && liquidCents() + accepted(p) < cash && 'That is less than the price.',
+    cash && p.funds === 'shown' && purse(p) + accepted(p) < cash && 'That is less than the price.',
     ...p.rivals.map(
       ({ name, cents, at }) => `Another bidder: ${name}, ${usd(cents)} for the same part, since ${day(at)}.`
     ),
@@ -129,13 +133,20 @@ const about = (companyId: Id, text = getActor(companyId)?.headline): string => (
 /** What an authority gets to read: a notification with the facts of the market, not the talks between the two sides. */
 export async function filingOf(p: Pursuit): Promise<string> {
   const target = getActor(p.companyId);
-  const own = Object.values(holdings.get().items).map(
+  const buyer = p.buyer && getActor(p.buyer.companyId);
+  const own = Object.values(p.buyer ? {} : holdings.get().items).map(
     ({ companyId, name, share, business }) =>
       `${percent(share)} of ${name}${about(companyId, business?.description)}`
   );
   return [
     '<notification>',
-    `Buyer: ${playerName()}, a private person, ${player.get().me?.home.country ?? ''}. Owns besides: ${own.join(', ') || 'no company'}.`,
+    p.buyer
+      ? `Buyer: ${p.buyer.name}, run by ${playerName()}. What it does and how large it is decides whether customers lose a choice:\n${buyer ? await publicFacts(buyer) : ''}\nIt owns besides: ${
+          belongingTo(p.buyer.companyId)
+            .map(({ name }) => name)
+            .join(', ') || 'no other company'
+        }.`
+      : `Buyer: ${playerName()}, a private person, ${player.get().me?.home.country ?? ''}. Owns besides: ${own.join(', ') || 'no company'}.`,
     `Object: ${percent(p.share)} of ${p.name} for ${usd(p.agreedCents ?? 0)}, ${p.finance.some(({ status }) => status === 'accepted') ? 'partly with money of backers' : 'paid in cash'}.`,
     target && `What is publicly known about it:\n${await publicFacts(target)}`,
     'Contracts, staff and risks found in the books are settled between buyer and seller and are not before this body.',

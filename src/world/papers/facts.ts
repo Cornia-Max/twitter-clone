@@ -6,6 +6,11 @@ import { companies, currentCompany } from '@/world/company';
 import { playerEmail } from '@/world/comms';
 import { money, usd } from '@/world/money';
 import { getPlayer, playerName } from '@/world/player';
+import { roleIn } from '@/world/inname';
+import { formOf, isAbroad, sheetFor } from '@/world/companies';
+import { abroadFacts } from './abroad-kinds';
+import { longDay } from './dates';
+import { isOrganisation, organisationFacts, organisationOf } from './organisation';
 import { answerTo, known } from './state';
 import type {} from '@/contracts/register';
 import type { Company } from '@/contracts/company';
@@ -14,8 +19,7 @@ import type { MoneyAccount, Txn } from '@/contracts/money';
 
 /** What is true about a company and its owner in this world, from wherever it is kept. Papers and answers use only this. */
 
-export const longDay = (at: number): string =>
-  new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: getPlayer()?.home.timezone }).format(at);
+export { longDay } from './dates';
 
 /** 'Alex Rivera, Kingston' without empty places. */
 const joined = (parts: (string | false | undefined)[]): string => {
@@ -35,6 +39,8 @@ export function homeAddress(): string {
 /** Where the company sits. Whoever only gave the town works from home. */
 export function businessAddress(company: Company): string {
   const given = company.address?.trim() ?? '';
+  // Where the player lives is no address of an organisation they run.
+  if (isOrganisation(company)) return given || (company.domain ?? '');
   const home = getPlayer()?.home;
   if (/\d/.test(given) || (given && home && !given.toLowerCase().includes(home.city.toLowerCase())))
     return given;
@@ -81,6 +87,10 @@ export function ownersOf(company: Company): Owner[] {
 /** Whoever runs it and may bind it alone. */
 export function signerOf(company: Company): { name: string; title: string } {
   const me = playerName();
+  const role = isOrganisation(company) ? roleIn(company.id) : null;
+  if (role) return { name: me, title: role.title };
+  const sheet = sheetFor(company);
+  if (sheet && formOf(sheet, company.form).type !== 'LLC') return { name: me, title: 'Director' };
   return {
     name: me,
     title:
@@ -132,6 +142,8 @@ export function fundsOf(company: Company): { accounts: MoneyAccount[]; ofOwner: 
 
 export const bankName = (account: MoneyAccount): string =>
   ({ chase: 'JPMorgan Chase Bank, N.A.', mercury: 'Mercury' })[account.institution] ??
+  // Banks of other countries write their name into the name of the account.
+  / business account$/.exec(account.name)?.input.replace(/ business account$/, '') ??
   account.institution[0].toUpperCase() + account.institution.slice(1);
 
 export interface Books {
@@ -215,6 +227,7 @@ export interface Fact {
 
 /** Everything that may be told to somebody who asks. Never a password, key or token, and never a card. */
 export function factsOf(company: Company): Fact[] {
+  if (isOrganisation(company)) return listed([...organisationFacts(company), ...answersOf(company.id)]);
   const register = tryService('register');
   const owners = ownersOf(company);
   const signer = signerOf(company);
@@ -235,13 +248,17 @@ export function factsOf(company: Company): Fact[] {
   const [site = company.domain] = playerSites();
   const facts: [string, string | false | undefined][] = [
     ['Legal name', company.legalName],
-    ['Type', `${company.type}, State of ${company.state}`],
+    ...(isAbroad(company)
+      ? abroadFacts(company)
+      : ([
+          ['Type', `${company.type}, State of ${company.state}`],
+          ['Delaware file number', company.fileNumber],
+          ['EIN (tax number)', company.ein],
+          ['Registered office, as on the certificate', register?.registeredOffice?.(company.id)],
+          ['Registered agent', register?.registeredAgent(company.id)]
+        ] satisfies [string, string | false | undefined][])),
     ['Status', company.status === 'active' ? 'active, in good standing' : company.status],
     ['Formed on', !!company.incorporatedAt && longDay(company.incorporatedAt)],
-    ['Delaware file number', company.fileNumber],
-    ['EIN (tax number)', company.ein],
-    ['Registered office, as on the certificate', register?.registeredOffice?.(company.id)],
-    ['Registered agent', register?.registeredAgent(company.id)],
     ['Business and billing address', businessAddress(company)],
     [
       'Owners',
@@ -285,10 +302,13 @@ export function factsOf(company: Company): Fact[] {
       bank && `${bankName(bank)}, routing ${bank.routing}, account ${bank.number}, holder ${bank.holder}`
     ],
     ['Income so far', `${usd(sumOf(books.income))} since ${longDay(books.from)}`],
-    ...known(company.id).map(({ question, answer }): [string, string] => [question, answer])
+    ...answersOf(company.id)
   ];
-  return facts.flatMap(([label, value]) => (value ? [{ label, value: value.replace(/\s+/g, ' ') }] : []));
+  return listed(facts);
 }
+const answersOf = (id: Id): [string, string][] => known(id).map(({ question, answer }) => [question, answer]);
+const listed = (facts: [string, string | false | undefined][]): Fact[] =>
+  facts.flatMap(([label, value]) => (value ? [{ label, value: value.replace(/\s+/g, ' ') }] : []));
 
 /** The company somebody most likely means: the one named in the text, else the one the player acts for. */
 export function companyFor(text = ''): Company | undefined {
@@ -301,4 +321,5 @@ export function companyFor(text = ''): Company | undefined {
     .sort((a, b) => b.legalName.length - a.legalName.length)[0];
   return named ?? currentCompany() ?? all[0];
 }
-export const companyById = (id: Id): Company | undefined => companies.get().items[id];
+/** Also an organisation the player runs without having founded it. */
+export const companyById = (id: Id): Company | undefined => companies.get().items[id] ?? organisationOf(id);

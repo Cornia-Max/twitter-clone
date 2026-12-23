@@ -4,7 +4,7 @@ import { Check, Circle, CircleAlert, Clock3 } from 'lucide-react';
 import { openApp, openUrl, toast } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
 import { PayWith } from '@/ui/pay-with';
-import { payObligation } from '@/world/agreements';
+import { payObligation, paysFromBooks } from '@/world/agreements';
 import { usd } from '@/world/money';
 import { useNow } from '@/kernel/clock';
 import { defaultLetter, demand } from '../engine/claims';
@@ -147,6 +147,7 @@ export function Duty({ agreement, duty }: { agreement: Agreement; duty: Obligati
           open={dialog === 'pay'}
           heading={duty.text}
           amountCents={duty.check.amountCents}
+          books={paysFromBooks(agreement)}
           autopayId={duty.everyMs ? id : undefined}
           onClose={() => setDialog(null)}
           pay={(source) => payObligation(id, duty.id, source)}
@@ -160,6 +161,7 @@ export function PayDialog({
   open,
   heading,
   amountCents,
+  books,
   autopayId,
   onClose,
   pay
@@ -167,12 +169,14 @@ export function PayDialog({
   open: boolean;
   heading: string;
   amountCents: number;
+  /** The company that pays, when the player signed as its head. */
+  books?: string;
   /** Offers to pay the following instalments of this agreement by itself. */
   autopayId?: string;
   onClose: () => void;
   pay: (source: PaySource) => { ok: true } | { ok: false; message: string };
 }): React.JSX.Element {
-  const [source, setSource] = useState<PaySource | null>(null);
+  const [source, setSource] = useState<PaySource | null>(books ? { accountId: 'books' } : null);
   const [auto, setAuto] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = (): void => {
@@ -194,7 +198,11 @@ export function PayDialog({
       <h2 className='text-[20px] leading-7'>Pay {usd(amountCents)}</h2>
       <p className='mt-1 text-[14px] leading-5 text-[#130032b3]'>{heading}</p>
       <div className='mt-5'>
-        <PayWith value={source} onChange={setSource} allowAccounts autoSelect showBalance />
+        {books ? (
+          <p className='text-[15px]'>From the books of {books}</p>
+        ) : (
+          <PayWith value={source} onChange={setSource} allowAccounts autoSelect showBalance />
+        )}
       </div>
       {autopayId && (
         <label className='mt-4 flex items-center gap-3 text-[14px]'>

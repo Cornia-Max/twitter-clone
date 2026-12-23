@@ -10,6 +10,8 @@ export interface Stir {
   noticeAt: Ms;
   /** The headline it was. */
   because?: Id;
+  /** Their own wages or job hang on it: this goes before anything they only read about. */
+  pressing?: boolean;
 }
 
 /** How one party stands with another, the player left out. Learned from what they did to each other. */

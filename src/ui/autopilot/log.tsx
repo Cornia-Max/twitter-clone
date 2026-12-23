@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { ArrowUpRight, Undo2 } from 'lucide-react';
+import { ArrowUpRight, Phone, Undo2 } from 'lucide-react';
 import { clock, DAY, SECOND, useNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
 import { dayKey, keepMine, mayTakeBack, takeBack, teach, usePilot } from '@/world/autopilot';
@@ -36,7 +36,7 @@ function Until({ at }: { at: number }): React.JSX.Element {
 }
 
 export function Line({ line, onOpen }: { line: LogLine; onOpen: () => void }): React.JSX.Element {
-  const Icon = AREA_ICON[line.area];
+  const Icon = line.app === 'phone' ? Phone : AREA_ICON[line.area];
   const gone = ['called_off', 'taken_back'].includes(line.status);
   return (
     <button
@@ -77,6 +77,9 @@ export function Line({ line, onOpen }: { line: LogLine; onOpen: () => void }): R
         </span>
         <span className={cn('block truncate text-[14px] leading-5', QUIET)}>{line.title}</span>
         <span className='block text-[14px] leading-5'>{line.why}</span>
+        {line.unasked && !gone && (
+          <span className={cn('block text-[14px] leading-5', QUIET)}>Decided without asking you.</span>
+        )}
         {line.note && line.status !== 'done' && (
           <span className={cn('block text-[14px] leading-5', line.status === 'failed' ? BAD : QUIET)}>
             {line.note}
@@ -173,7 +176,7 @@ export function LineSheet({
         )}
         {!(own && line.status !== 'done') && (
           <Button onClick={() => (onClose(), openPlace(line))}>
-            Open it <ArrowUpRight size={19} aria-hidden />
+            {line.app === 'phone' ? 'Read the call' : 'Open it'} <ArrowUpRight size={19} aria-hidden />
           </Button>
         )}
         {line.status === 'done' && !back && (

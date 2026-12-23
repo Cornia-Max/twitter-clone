@@ -57,6 +57,8 @@ class Interpreter {
   private unlisten: (() => void)[] = [];
   private failure = '';
   private waiting?: Waiting;
+  /** Signals the program takes itself: not every one ends it. */
+  private caught = new Map<number, () => void>();
   /** IPython labels what a statement returns. */
   label = '';
   constructor(private readonly p: Proc) {
@@ -91,9 +93,20 @@ class Interpreter {
       env: p.env,
       tty: p.stdout.isTty ? { cols: p.cols, rows: p.rows } : undefined,
       onOutput: this.output,
+      pid: p.pid,
+      ppid: p.shell.parentOf(p.pid),
       readLine: (prompt, o) => {
         this.waiting?.over();
         return input.line(prompt, o);
+      },
+      onCatch: (signal, on) => {
+        this.caught.get(signal)?.();
+        this.caught.delete(signal);
+        if (on)
+          this.caught.set(
+            signal,
+            p.job.trap(signal, () => this.session.interrupt(signal))
+          );
       },
       ...extra
     };
@@ -112,6 +125,8 @@ class Interpreter {
     }
     if (/^KeyboardInterrupt/m.test(error)) {
       if (!this.failure) p.stderr.write('KeyboardInterrupt\n');
+      // It ends itself with the signal, so the shell drops the rest of the line.
+      p.job.killedBy = 2;
       return 130;
     }
     if (!this.failure && error) p.stderr.write(`${error}\n`);
@@ -129,6 +144,7 @@ class Interpreter {
   }
   close(): void {
     this.unlisten.forEach((off) => off());
+    this.caught.forEach((off) => off());
     this.session.dispose();
   }
 }

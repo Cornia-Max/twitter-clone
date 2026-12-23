@@ -353,6 +353,7 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
     },
     { args, status: 129 }
   );
+  if (opts.q) p = silent(p);
   const [url, into] = rest;
   if (!url)
     fail(
@@ -371,15 +372,18 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
     const repo = await Repo.create(p.fs, root);
     const remote = typeof opts.o === 'string' ? opts.o : 'origin';
     const clean = url.replace(/^(https?:\/\/)[^@/]*@/, '$1');
-    const got = await fetchRemote(p, repo, remote, url, Number(opts.depth) || undefined);
+    const wanted = typeof opts.b === 'string' ? opts.b : undefined;
+    const got = await fetchRemote(p, repo, remote, url, {
+      depth: Number(opts.depth) || undefined,
+      branch: wanted
+    });
     await repo.configure(
       (c) => void (c[`remote.${remote}`] = { url, fetch: `+refs/heads/*:refs/remotes/${remote}/*` })
     );
-    if (!got.length) {
+    if (!got.length && !wanted) {
       p.err('warning: You appear to have cloned an empty repository.\n');
       return;
     }
-    const wanted = typeof opts.b === 'string' ? opts.b : undefined;
     if (wanted && !got.some((g) => g.branch === wanted))
       fail(
         `warning: Could not find remote branch ${wanted} to clone.\nfatal: Remote branch ${wanted} not found in upstream ${remote}`
@@ -1152,6 +1156,14 @@ function blockedText(result: { blocked: string[]; untracked: string[] }, verb: '
     );
   return `${parts.join('\n')}\nAborting`;
 }
+/** A clone of a real repository has its default branch only; another one comes the first time it is named. */
+async function seek(p: Proc, repo: Repo, branch: string): Promise<void> {
+  const url = (await repo.config())['remote.origin']?.url;
+  const address = url ? parseUrl(url) : null;
+  if (!address || !/(^|\.)github\.com$/.test(address.host) || !validBranch(branch)) return;
+  if ((await repo.ref(`refs/remotes/origin/${branch}`)) || (await repo.fs.exists(repo.full(branch)))) return;
+  await fetchRemote(silent(p), repo, 'origin', url as string, { branch }).catch(() => undefined);
+}
 async function switchBranch(
   p: Proc,
   repo: Repo,
@@ -1309,6 +1321,7 @@ const checkout: Command = async (p, args, repo) => {
       if (here) await repo.switchTo(here, true);
       return;
     }
+    if (rest.length === 1 && !(await repo.resolve(name))) await seek(p, repo, name);
     if (rest.length === 1 && ((await repo.resolve(name)) || (await repo.ref(`refs/remotes/origin/${name}`))))
       return switchBranch(p, repo, name, { force: !!opts.f, detach: !!opts.detach });
     const sha = rest.length > 1 ? await repo.resolve(name) : null;
@@ -1338,6 +1351,7 @@ const switchCommand: Command = async (p, args, repo) => {
   const name = (opts.c ?? opts.C) as string | undefined;
   if (name) return switchBranch(p, repo, name, { create: true, reset: !!opts.C, start: rest[0] });
   if (!rest.length) fail('fatal: missing branch or commit argument');
+  if (!opts.d && !(await repo.resolve(rest[0]))) await seek(p, repo, rest[0]);
   if (
     !opts.d &&
     !(await repo.ref(`refs/heads/${rest[0]}`)) &&
@@ -1752,9 +1766,9 @@ async function remoteUrl(repo: Repo, name: string): Promise<string> {
     `fatal: '${name}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.`
   );
 }
-async function fetchAll(p: Proc, repo: Repo, name: string): Promise<void> {
+async function fetchAll(p: Proc, repo: Repo, name: string, branch?: string): Promise<void> {
   const url = await remoteUrl(repo, name);
-  const moved = await fetchRemote(p, repo, name, url);
+  const moved = await fetchRemote(p, repo, name, url, { branch });
   if (!moved.length) return;
   const width = Math.max(10, ...moved.map((m) => m.branch.length));
   p.err(
@@ -1781,7 +1795,10 @@ const defaultRemote = async (repo: Repo): Promise<string> => {
 };
 const fetchCommand: Command = async (p, args, repo) => {
   const [name = await defaultRemote(repo), ...specs] = args.filter((a) => !a.startsWith('-'));
-  await fetchAll(p, repo, name);
+  const named = specs
+    .map((spec) => spec.replace(/^\+|:.*$/g, ''))
+    .filter((spec) => !spec.startsWith('refs/pr/'));
+  for (const branch of named.length ? named : [undefined]) await fetchAll(p, repo, name, branch);
   for (const spec of specs) {
     const [, from, into] = /^\+?(refs\/pr\/\d+)(?::(?:refs\/heads\/)?(.+))?$/.exec(spec) ?? [];
     if (!from) continue;
@@ -1806,8 +1823,8 @@ const pull: Command = async (p, args, repo) => {
   const head = await repo.head();
   const name = rest[0] ?? (await defaultRemote(repo));
   const up = (await repo.config())[`branch.${head.branch}`];
-  await fetchAll(p, repo, name);
   const wanted = rest[1] ?? up?.merge?.replace('refs/heads/', '');
+  await fetchAll(p, repo, name, wanted);
   if (!wanted)
     fail(
       `There is no tracking information for the current branch.\nPlease specify which branch you want to merge with.\nSee git-pull(1) for details.\n\n    git pull <remote> <branch>\n\nIf you wish to set tracking information for this branch you can do so with:\n\n    git branch --set-upstream-to=${name}/<branch> ${head.branch}\n`,

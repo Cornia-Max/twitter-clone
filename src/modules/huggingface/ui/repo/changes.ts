@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getHubText } from '../../data/client';
-import { countChanges, diffLines, hunksOf } from '../../engine/diff';
+import { countChanges, diffLines, hunksOf } from '@/ui/diff';
 import { parsePatch } from '../../engine/patch';
 import { oldText } from '../../engine/repos';
 import type { ShownDiff } from './diff';

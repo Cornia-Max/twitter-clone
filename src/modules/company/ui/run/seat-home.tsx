@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { ChevronsUpDown, EllipsisVertical } from 'lucide-react';
+import { Building2, ChevronsUpDown, EllipsisVertical } from 'lucide-react';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { brainAvailable } from '@/brain';
@@ -14,10 +14,13 @@ import { Spinner } from '@/ui/spinner';
 import { accountsOf, switchAccount } from '@/world/accounts';
 import { getActor, useActor } from '@/world/actors';
 import { agreements } from '@/world/agreements';
+import { companyAddress } from '@/world/inname';
 import { usd } from '@/world/money';
+import { organisationOf } from '@/world/papers';
 import { FOCUS, LookContext, QUIET, SURFACE, useLook } from '../look';
 import { Primary, Quiet, Row, Sheet } from '../parts';
 import { AutopilotPart } from '../autopilot';
+import { LegalPart } from '../legal/part';
 import { Badge } from './badge';
 import { useCompanyColour } from './colour';
 import { Switcher } from './switcher';
@@ -54,6 +57,8 @@ export function SeatHome({ seat, go }: { seat: Seat; go: Go }): React.JSX.Elemen
   const now = useNow(MINUTE / 2);
   const [open, setOpen] = useState<'switch' | 'leave' | null>(null);
   const [trouble, setTrouble] = useState('');
+  const papers = organisationOf(seat.companyId);
+  const workAddress = companyAddress(seat.companyId)?.email;
   const actor = useActor(seat.companyId);
   const look = useLook(seat.name, useCompanyColour(seat.companyId));
   const agreement = agreements.use((s) => ({
@@ -211,11 +216,22 @@ export function SeatHome({ seat, go }: { seat: Seat; go: Go }): React.JSX.Elemen
                 />
                 <Row
                   icon={<Icon brand='gmail' />}
-                  title='Mail'
-                  detail='The board and the staff write here'
-                  onClick={() => openApp('gmail')}
+                  title='Open the company mailbox'
+                  detail={workAddress ?? 'The board and the staff write here'}
+                  onClick={() => openApp('gmail', `/company/${encodeURIComponent(seat.companyId)}`)}
+                />
+                <Row
+                  icon={<Building2 size={22} strokeWidth={1.8} aria-hidden />}
+                  title='Buy a company'
+                  detail={`With the money of ${seat.name}, and in its name`}
+                  onClick={() =>
+                    openUrl(`https://fairbairnvale.com/new?for=${encodeURIComponent(seat.companyId)}`)
+                  }
                 />
               </Part>
+            )}
+            {papers && (
+              <LegalPart company={papers} open={() => go(`/org/${encodeURIComponent(papers.id)}/legal`)} />
             )}
             {agreement && (
               <Part title='Contract'>

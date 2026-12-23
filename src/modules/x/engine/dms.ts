@@ -13,7 +13,7 @@ import { officeOf } from '@/world/governments';
 import { attentionOf } from '@/world/governments/voice';
 import { warnOfKeys } from '@/world/hands';
 import { lookUp } from '@/world/lookup';
-import { inTalks } from '@/world/partners';
+import { inTalks, TOGETHER } from '@/world/partners';
 import { noticeWallets, openPayRoom } from '@/world/pay';
 import { look, shown } from '@/world/pictures';
 import { accountById, accountOfActor, actorOfAccount, meet, playerLine } from './accounts';
@@ -85,6 +85,8 @@ export function canMessage(accountId: Id, toId: Id): ActResult {
     return { ok: true };
   // Here one may write to whoever governs, whatever the box on their real profile says.
   if (officeOf(actor)) return { ok: true };
+  // And to a company: somebody there has the job of reading it.
+  if (actor?.real && actor.kind === 'org') return { ok: true };
   if (to.dms === 'closed') return { ok: false, message: `@${to.handle} can’t be messaged.` };
   if (to.dms === 'verified' && from.verified === 'none')
     return {
@@ -291,7 +293,9 @@ async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Prom
   const office = officeOf(actor);
   // It stays an unopened request, the way most messages to famous accounts do.
   // A proposal lies on the desk of whoever decides about such things, and they say themselves whether it is worth a word.
-  if (!happened && !unsent.length && !office && !inTalks(actor.id) && !chaos.chance(chance)) return;
+  const offered = actor.real && actor.kind === 'org' && TOGETHER.test(last.text);
+  if (!happened && !unsent.length && !office && !offered && !inTalks(actor.id) && !chaos.chance(chance))
+    return;
 
   const recent = postsBy(author.id).slice(0, 3);
   const draft = unsent.length
@@ -493,9 +497,11 @@ export function unreadIn(conversation: XConversation): number {
 function announce(conversation: XConversation, fromId: Id, body: string, at: Ms): void {
   if (conversation.muted || !xSettings.get().push.messages) return;
   const from = accountById(fromId);
+  // On the lock screen too: a real name over words it never wrote.
+  const name = from && (from.provenance === 'mirrored' ? `${from.name} (simulated)` : from.name);
   notify({
     appId: 'x',
-    title: conversation.name ? `${from?.name} in ${conversation.name}` : (from?.name ?? 'X'),
+    title: conversation.name ? `${name} in ${conversation.name}` : (name ?? 'X'),
     body: conversation.request ? 'sent you a message request' : body,
     path: `/messages/${conversation.id}`,
     avatarUrl: from?.avatarUrl || undefined,

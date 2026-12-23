@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
 import { startAutopilot } from '.';
-import { answerAsk } from './asks';
+import { answerAsk, answerFreely, letDecide } from './asks';
 import { talkTo } from './chat';
-import { goodLimits, judge, meansStop } from './limits';
+import { goodLimits, holds, judge, meansStop } from './limits';
+import { lookIn } from './look';
 import { addSource, addUndo } from './registry';
 import { autopilot, pilotOf } from './state';
-import { startPilot, stopPilot, takeBack, teach } from './stop';
+import { setAccept, startPilot, stopPilot, takeBack, teach } from './stop';
 import type { Matter } from './types';
 
 const { json } = vi.hoisted(() => ({ json: vi.fn() }));
@@ -67,6 +68,7 @@ const decided = (act: string, more: object = {}): object => ({
   costs_usd: 0,
   comes_in: false,
   sure: 'sure',
+  holding: null,
   careful: null,
   ...more
 });
@@ -112,9 +114,10 @@ describe('limits', () => {
 
   it('lets it answer and stops it where money or law begins', () => {
     expect(about('Thank you, we are looking into it.')).toBe('do');
-    expect(about('Agreed, we take it for $90,000.')).toBe('ask');
+    expect(about('Agreed, we take it for $90,000.')).toBe('other');
+    expect(about('It was paid on [date].')).toBe('other');
     expect(about('Agreed.', { matter: { id: 'x', area: 'mail', theirs: 'Wire $50,000 today.' } })).toBe(
-      'ask'
+      'other'
     );
     expect(about('We accept full liability for this.')).toBe('ask');
     expect(
@@ -138,7 +141,21 @@ describe('limits', () => {
         sure: true
       }).go;
     expect(at(0)).toBe('do');
-    expect(at(limits.perDayCents)).toBe('ask');
+    expect(at(limits.perDayCents)).toBe('other');
+  });
+  it('lets nothing of the answer slip out while the player decides', () => {
+    for (const text of [
+      'Got it, thanks. I will come back to you by tomorrow.',
+      'Thanks. You will hear from me tomorrow.'
+    ])
+      expect(holds(text), text).toBe(true);
+    for (const text of [
+      'I am not selling shares or taking a partner right now.',
+      'Happy to talk, I will come back to you tomorrow.',
+      'Thanks for the offer.',
+      'I will get back to you, $60,000 sounds fair.'
+    ])
+      expect(holds(text), text).toBe(false);
   });
   it('understands stop, and only stop', () => {
     for (const text of [
@@ -200,9 +217,65 @@ describe('at work', () => {
     expect(log()).toEqual([]);
     expect(paid).not.toHaveBeenCalled();
   });
-  it('asks above the limit, does what is chosen, and nothing when nobody answers', async () => {
+  it('finds another way inside the limits instead of asking', async () => {
     const big = matter();
     big.acts[0].cents = () => 90_000_00;
+    list = [big];
+    json.mockResolvedValueOnce({ decisions: [decided('pay')] });
+    json.mockResolvedValue({ decisions: [decided('later', { label: 'Asked for time' })] });
+    startPilot('co', 'Northwind', limits);
+    await pass(5 * MINUTE);
+    expect((json.mock.calls[1][0] as { prompt: string }).prompt).toContain('My limit is');
+    expect(log()[0]).toMatchObject({ status: 'done', what: 'Asked for time' });
+    expect(autopilot.get().asks).toEqual([]);
+    expect(json).toHaveBeenCalledTimes(2);
+    expect(paid).not.toHaveBeenCalled();
+  });
+  it('leaves it with the reason when there is no other way', async () => {
+    const big = matter();
+    big.acts[0].cents = () => 90_000_00;
+    list = [big];
+    json.mockResolvedValue({ decisions: [decided('pay')] });
+    startPilot('co', 'Northwind', limits);
+    await pass(3 * HOUR);
+    expect(log()[0]).toMatchObject({ status: 'left', what: 'Left it for now' });
+    expect(json).toHaveBeenCalledTimes(2);
+  });
+  it('asks about what is always theirs, tells the other side, does what is chosen, else nothing', async () => {
+    const sent = vi.fn();
+    const big = matter({ id: 'talk:gmail:1' });
+    big.acts[0].own = 'Borrowing is yours.';
+    big.acts.push({
+      id: 'answer',
+      area: 'mail',
+      what: 'answers',
+      says: true,
+      run: ({ text }) => {
+        sent(text);
+        return {};
+      }
+    });
+    addSource({ id: 'talk', list: () => [big] });
+    json.mockResolvedValue({
+      decisions: [decided('pay', { holding: 'Got it. I will come back to you tomorrow.' })]
+    });
+    startPilot('co', 'Northwind', limits);
+    await pass(3 * MINUTE);
+    expect(sent).toHaveBeenCalledWith('Got it. I will come back to you tomorrow.');
+    expect(paid).not.toHaveBeenCalled();
+    const [one] = autopilot.get().asks;
+    answerFreely(one.id, 'Borrow it, but politely');
+    await pass(MINUTE);
+    expect(paid).toHaveBeenCalledTimes(1);
+    expect(autopilot.get().asks).toHaveLength(1);
+    expect(one).toMatchObject({
+      status: 'open',
+      held: 'Got it. I will come back to you tomorrow.'
+    });
+  });
+  it('asks once, does what is chosen, and nothing when nobody answers', async () => {
+    const big = matter();
+    big.acts[0].own = 'Borrowing is yours.';
     list = [big, { ...big, id: 'test:2', acts: big.acts }];
     json.mockResolvedValue({ decisions: [decided('pay'), decided('pay', { matter: 'm2' })] });
     startPilot('co', 'Northwind', limits);
@@ -215,6 +288,60 @@ describe('at work', () => {
     expect(paid).toHaveBeenCalledTimes(1);
     await pass(DAY + HOUR);
     expect(autopilot.get().asks.find(({ id }) => id === b.id)?.status).toBe('lapsed');
+    expect(paid).toHaveBeenCalledTimes(1);
+  });
+  it('asks nothing any more once it accepts by itself, and goes through what is open', async () => {
+    const loan = matter({ id: 'test:9', title: 'A loan' });
+    list = [loan];
+    json.mockResolvedValue({ decisions: [decided('pay', { kind: 'loan', holding: null })], next: [] });
+    startPilot('co1', 'Acme', limits);
+    await pass(MINUTE);
+    expect(autopilot.get().asks[0]).toMatchObject({ status: 'open' });
+    expect(paid).not.toHaveBeenCalled();
+    setAccept('co1', 'Acme', true);
+    await pass(2 * MINUTE);
+    expect(autopilot.get().asks.filter(({ status }) => status === 'open')).toHaveLength(0);
+    expect(paid).toHaveBeenCalledTimes(1);
+    expect(log()[0]).toMatchObject({ status: 'done', unasked: expect.any(String) });
+    // Off again: the next one is a question.
+    setAccept('co1', 'Acme', false);
+    list = [matter({ id: 'test:10', title: 'Another loan' })];
+    lookIn('co1', SECOND);
+    await pass(MINUTE);
+    expect(autopilot.get().asks.filter(({ status }) => status === 'open')).toHaveLength(1);
+    expect(paid).toHaveBeenCalledTimes(1);
+  });
+  it('keeps its limits, its secrets and the law when it accepts by itself', () => {
+    const free = { ...limits, mine: [], accept: true };
+    const by = (text: string, more: object = {}) =>
+      judge(free, 0, {
+        matter: { id: 'x', area: 'mail', theirs: '' },
+        act: { id: 'a', area: 'mail', says: true },
+        input: { text },
+        kind: 'routine',
+        costsUsd: 0,
+        comesIn: false,
+        sure: true,
+        ...more
+      }).go;
+    expect(by('Hello.', { kind: 'dismissal' })).toBe('do');
+    expect(by('Agreed, we take it for $90,000.')).toBe('other');
+    expect(by('The password is hunter2')).toBe('leave');
+    expect(by('Hello.', { kind: 'unlawful' })).toBe('leave');
+    expect(by('Hello.', { kind: 'trick' })).toBe('leave');
+  });
+  it('gives one question back and asks about the next', async () => {
+    list = [matter({ id: 'test:11' })];
+    json.mockResolvedValue({ decisions: [decided('pay', { kind: 'loan' })], next: [] });
+    startPilot('co1', 'Acme', limits);
+    await pass(MINUTE);
+    letDecide(autopilot.get().asks[0].id);
+    await pass(2 * MINUTE);
+    expect(paid).toHaveBeenCalledTimes(1);
+    list = [matter({ id: 'test:12' })];
+    lookIn('co1', SECOND);
+    await pass(MINUTE);
+    expect(autopilot.get().asks.filter(({ status }) => status === 'open')).toHaveLength(1);
     expect(paid).toHaveBeenCalledTimes(1);
   });
   it('takes back, learns the rule and decides once more', async () => {

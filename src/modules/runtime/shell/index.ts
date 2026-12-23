@@ -23,6 +23,7 @@ class LineShell implements ShellSession {
     const { user } = options;
     const other = user !== this.machine.user && this.machine.accounts.user(user);
     this.shell = new Shell(this.machine, { cwd: this.machine.home, ...(other ? { user } : {}) });
+    if (options.parent) this.shell.parentPid = options.parent;
   }
   get user(): string {
     return this.machine.user;

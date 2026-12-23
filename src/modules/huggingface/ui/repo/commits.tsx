@@ -1,5 +1,7 @@
 import cn from 'clsx';
 import { SimMark } from '@/ui/sim-mark';
+import { historyOf, resolveRevision } from '../../engine/branches';
+import { asRecord, changeAt } from '../../engine/changes';
 import { commits } from '../../engine/state';
 import { A, btn, Copy, Empty, Face, Icon, line, link, mono, Offline, Time, Waiting, wrap } from '../kit';
 import { dateOf } from '../format';
@@ -7,6 +9,7 @@ import { NotFound } from '../frame';
 import { useChanges } from './changes';
 import { Diffs } from './diff';
 import { PathBar } from './files';
+import { linkTo } from './revision';
 import { useVersions } from './tree';
 import type { RepoView } from './view';
 import type { Version } from './tree';
@@ -96,20 +99,25 @@ export function CommitsPage({ repo, path }: { repo: RepoView; path?: string }): 
 }
 
 export function CommitPage({ repo, sha }: { repo: RepoView; sha: string }): React.JSX.Element {
-  const { versions, loading, failed, reload } = useVersions(repo);
-  const record = repo.record;
-  const own = commits.use((s) => ({
-    entry: record && s.byKey[record.key]?.find((entry) => entry.sha.startsWith(sha))
-  })).entry;
+  const change = changeAt(repo.key);
+  const record = repo.record ?? (change && asRecord(change));
+  commits.use();
+  const branch = repo.record && resolveRevision(repo.record, sha)?.branch;
+  const { versions, loading, failed, reload } = useVersions(branch ? { ...repo, rev: branch } : repo);
+  const own = record && historyOf(record.key, branch).find((entry) => entry.sha.startsWith(sha));
   const changes = useChanges(
-    record ? (own ? { record, commit: own } : null) : sha ? { url: `${repo.path}/commit/${sha}.diff` } : null
+    record && own
+      ? { record, commit: own }
+      : sha && !repo.record
+        ? { url: `${repo.path}/commit/${sha}.diff` }
+        : null
   );
   const at = versions.findIndex((version) => version.sha.startsWith(sha));
   const version = versions[at];
   const parent = versions[at + 1];
   if (loading) return <Waiting rows={6} className={cn(wrap, 'flex-1 pt-10')} />;
   if (failed) return <Offline reload={reload} what='this commit' />;
-  if (record && !version) return <NotFound text='404: no commit with this hash' />;
+  if (repo.record && !version) return <NotFound text='404: no commit with this hash' />;
   return (
     <section className={cn(wrap, 'flex-1 pt-6 pb-16')}>
       <div className={cn('mb-6 overflow-hidden rounded-lg border', line)}>
@@ -159,7 +167,7 @@ export function CommitPage({ repo, sha }: { repo: RepoView; sha: string }): Reac
               </A>
             )}
           </div>
-          <A to={`${repo.path}/tree/main`} className={cn(btn, 'text-sm')}>
+          <A to={linkTo({ ...repo, rev: version?.sha ?? sha }, 'tree')} className={cn(btn, 'text-sm')}>
             Browse files
           </A>
         </div>

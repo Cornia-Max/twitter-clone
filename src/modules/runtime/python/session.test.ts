@@ -57,7 +57,7 @@ class FakeWorker {
     });
   }
 
-  private async run(id: number, { code }: RunRequest): Promise<void> {
+  private async run(id: number, { code, fresh }: RunRequest): Promise<void> {
     const [verb, ...rest] = code.split(' ');
     const print = (text: string): void => this.post({ type: 'out', outputs: [{ kind: 'stdout', text }] });
     if (verb === 'forever') {
@@ -77,6 +77,7 @@ class FakeWorker {
       });
     if (verb === 'call') print(await this.call(rest[0], rest[1]));
     this.post({ type: 'done', id, result: { ok: true } });
+    if (fresh && verb !== 'quiet') this.post({ type: 'checked', used: false });
   }
 }
 
@@ -181,6 +182,16 @@ describe('Python session', () => {
     const second = open(volume).python;
     await run(second, 'read x', { fresh: true, filename: '/workspace/a.py' });
     expect(alive()).toBe(before);
+    second.dispose();
+  });
+
+  it('does not wait for ever for one that never says what its last program left behind', async () => {
+    const volume = 'py_quiet';
+    const first = open(volume).python;
+    await run(first, 'quiet', { fresh: true, filename: '/workspace/a.py' });
+    first.dispose();
+    const second = open(volume).python;
+    expect((await run(second, 'read x', { fresh: true, filename: '/workspace/a.py' })).ok).toBe(true);
     second.dispose();
   });
 

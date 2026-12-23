@@ -1,0 +1,841 @@
+import { brainAvailable, BrainError } from '@/brain';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
+import { onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
+import { getActor } from '@/world/actors';
+import { addSource, autopilot, pilotOf, running, shareLimit, shareSpent } from '@/world/autopilot';
+import {
+  botName,
+  callMatterId,
+  changeTalk,
+  decentHour,
+  firstWords,
+  forgetLine,
+  holdLine,
+  keepTalk,
+  liveCall,
+  nextWords,
+  noteCall,
+  phoneFacts,
+  phoneTalks,
+  readTime,
+  settleCall,
+  talkOf,
+  talkPath,
+  tellCall
+} from '@/world/autopilot/calls';
+import { sendEmail } from '@/world/comms';
+import { localTime, findOrg, orgActor, orgOf, zoneOf } from '@/world/orgs';
+import { getPlayer, playerName } from '@/world/player';
+import { homeZone, kindOfCall } from '@/world/ringing';
+import {
+  handOver,
+  hangUpFor,
+  keepCall,
+  listenTo,
+  menuChoice,
+  pickUpFor,
+  placeCall,
+  ponder,
+  pressKey,
+  quietFor,
+  sayFor,
+  seatDeputy,
+  sideOf,
+  takeWaiting
+} from './calls/calls';
+import { talkedSince } from './calls/callers';
+import { callNow, calls } from './calls/state';
+import { allContacts, findContacts, setBlocked } from './contacts';
+import { contactsState } from './contacts-state';
+import { isPerson, numberOf, shownAt } from './directory';
+import { isNumber, kindOfNumber, numberKey } from './numbers';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Act, Matter, Pilot } from '@/world/autopilot';
+import type { Line, LiveCall, NextWords, PhoneTalk, Said } from '@/world/autopilot/calls';
+import type { Call, CallLine, Seat } from './calls/machine';
+
+/*
+ * Autopilot on the phone. `calls.ts` runs the line and says when it is its turn; here it is decided which calls it takes,
+ * what it says next comes from `world/autopilot/calls`, and what the player taps on its screen is carried out.
+ */
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    /** A call is over and has to be thought about: what came of it, what follows. */
+    'basics.bot.after': { id: Id; tries: number; whole?: { call: Call; side: string[] } };
+    /** It rings somebody. */
+    'basics.bot.ring': { companyId: Id; run: Id; number: string; goal: string; matter?: Id; tries: number };
+  }
+}
+
+const ONE_RING = 2.8 * SECOND;
+const PATIENCE = 25 * SECOND;
+const CLOSE = 25;
+/** Nobody talks longer than that with a machine, and no caller keeps it on the line all day. */
+const MOST_TURNS = 16;
+const first = (): string => getPlayer()?.firstName ?? playerName();
+const line = (): Call | null => callNow.get().call;
+const mine = (id: Id): Call | undefined => {
+  const call = line();
+  return call?.id === id && call.bot && call.phase !== 'ended' ? call : undefined;
+};
+const later = (ms: Ms, run: () => void): void => void setTimeout(run, ms);
+
+/* ------------------------------------------------------ which ones ------------------------------------------------- */
+
+/** Why it cannot talk at the moment, in words for the player. */
+function unable(pilot: Pilot): string | undefined {
+  if (shareSpent() >= shareLimit(pilot))
+    return `${botName()} has used its part of today\u2019s Claude budget, so this one is for you`;
+  if (!brainAvailable('live')) return `${botName()} cannot talk without Claude, so this one is for you`;
+  return undefined;
+}
+
+/** With several companies the call goes to the one it is about. */
+const pilotFor = (words: string): Pilot | undefined => {
+  const all = running();
+  const text = words.toLowerCase();
+  return all.find(({ name }) => text.includes(name.toLowerCase())) ?? all[0];
+};
+
+/** Friends, family, everybody the player has saved or talks to privately. */
+function isPrivate(call: Pick<Call, 'actorId' | 'as'>): boolean {
+  const actor = getActor(call.actorId ?? '');
+  if (!actor) return false;
+  if (phoneTalks.get().letRing.includes(actor.id)) return true;
+  if (!isPerson(actor) || call.as) return false;
+  const { favourites, own } = contactsState.get();
+  // Whoever has written once about an order is no friend yet.
+  return (
+    actor.relation.familiarity >= CLOSE ||
+    favourites.includes(actor.id) ||
+    Object.values(own).some(({ actorId }) => actorId === actor.id)
+  );
+}
+
+/** Calls whose company was chosen when they began to ring. */
+const chosen = new Map<Id, Pick<PhoneTalk, 'companyId' | 'run' | 'goal' | 'matter' | 'message'>>();
+
+function seatFor(call: Call, how: 'takes' | 'steps'): { seat: Seat; wait: Ms } | undefined {
+  const { takes, letRing } = phoneTalks.get();
+  const pilot = pilotFor([call.subject, call.situation].join(' '));
+  if (!pilot?.on || takes === 'none') return undefined;
+  const actorId = call.actorId ?? '';
+  const priv = isPrivate(call) && (takes !== 'everyone' || letRing.includes(actorId));
+  if (priv !== (how === 'steps')) return undefined;
+  const why = kindOfCall(call.matter)?.recording ? undefined : unable(pilot);
+  liveCall.set((s) => void (s.why = why));
+  if (why) return undefined;
+  chosen.set(call.id, { companyId: pilot.companyId, run: pilot.run, ...(priv && { message: true }) });
+  return { seat: { name: botName(), audible: false }, wait: priv ? PATIENCE : ONE_RING };
+}
+
+/* -------------------------------------------------- what it is told ------------------------------------------------ */
+
+const BY: Partial<Record<CallLine['from'], Said['by']>> = { them: 'them', line: 'line' };
+const said = (lines: CallLine[]): Said[] =>
+  lines.flatMap(({ from, text, bot }) => {
+    const by = from === 'player' ? (bot ? 'bot' : 'me') : BY[from];
+    return by && text ? [{ by, text }] : [];
+  });
+
+type Known = Pick<Call, 'number'> & Partial<Pick<Call, 'as' | 'subject' | 'spam' | 'matter'>>;
+function lineOf(call: Known, talk: PhoneTalk, moment?: string): Line {
+  const shown = shownAt(call.number);
+  return {
+    talk,
+    as: call.as && `${call.as.name}, ${call.as.role}`,
+    about: call.subject,
+    verified: shown.known && shown.business && !call.spam,
+    spam: !!call.spam,
+    records: call.matter && kindOfCall(call.matter)?.records?.(call.matter.ref),
+    moment
+  };
+}
+
+function talkFor(call: Call): PhoneTalk | undefined {
+  const known = talkOf(call.id);
+  const from = chosen.get(call.id);
+  if (known || !from) return known;
+  const talk: PhoneTalk = {
+    ...from,
+    id: call.id,
+    at: call.startedAt,
+    direction: call.direction,
+    who: shownAt(call.number).name,
+    number: call.number,
+    actorId: call.actorId,
+    lines: [],
+    seconds: 0,
+    state: 'on'
+  };
+  keepTalk(talk);
+  return talk;
+}
+
+/* ------------------------------------------------------- talking --------------------------------------------------- */
+
+/** What the player has whispered and it has not said yet. */
+let whispers: string[] = [];
+/** The words it is thinking of, and how much had been said when it began. */
+let work: { id: Id; at: number; stop: AbortController; words: Promise<NextWords> } | null = null;
+/** They wait for it to speak. */
+let itsTurn: Id | null = null;
+
+const drop = (): void => {
+  work?.stop.abort();
+  work = null;
+};
+
+function begin(call: Call, moment?: string): typeof work {
+  const talk = talkFor(call);
+  const pilot = talk && pilotOf(talk.companyId);
+  if (!talk || !pilot) return null;
+  const lines = said(call.lines);
+  if (work?.id === call.id && work.at === lines.length) return work;
+  drop();
+  const stop = new AbortController();
+  const words = nextWords(pilot, lineOf(call, { ...talk, actorId: call.actorId }, moment), lines, {
+    whispers,
+    signal: stop.signal
+  });
+  // Whoever waits for it hears of the problem; nobody may be waiting yet.
+  words.catch(() => undefined);
+  return (work = { id: call.id, at: lines.length, stop, words });
+}
+
+const sentences = (text: string): string[] =>
+  text
+    .match(/[^.!?]+(?:[.!?]+(?=\s|$)|[.!?]+\S*|$)/g)
+    ?.map((s) => s.trim())
+    .filter(Boolean) ?? [text];
+
+/** What the call is about for them, now that a machine has spoken. */
+const REACTS =
+  'The assistant has just spoken. They answer it like any other person on the phone, and come to their point.';
+
+async function turn(call: Call): Promise<void> {
+  const { id } = call;
+  const talk = talkFor(call);
+  if (!talk) return hangUpFor(id);
+  if (call.stage === 'menu') return throughMenu(call, talk);
+  if (kindOfCall(call.matter)?.recording) return robot(call);
+  if (call.stage !== 'person' && call.stage !== 'voicemail') return;
+  itsTurn = id;
+  const spoken = call.lines.filter(({ bot }) => bot).length;
+  const own = begin(
+    call,
+    call.stage === 'voicemail'
+      ? 'You have reached their voicemail and the tone has just sounded. Leave a message in two or three sentences: who you are, for whom, what it is about, and that they can ring this number back.'
+      : call.direction === 'out' && !spoken
+        ? `Somebody has just picked up. Your first words: that you are ${botName()}, the assistant of ${playerName()} at ${pilotOf(talk.companyId)?.name}, and in the same breath why you ring.`
+        : undefined
+  );
+  if (!own) return hangUpFor(id);
+  ponder(true);
+  try {
+    const next = await own.words;
+    if (work !== own || itsTurn !== id || !mine(id)) return;
+    work = null;
+    itsTurn = null;
+    ponder(false);
+    const used = whispers;
+    whispers = [];
+    liveCall.set((s) => void s.whispers.forEach((w) => (w.used ||= used.includes(w.text))));
+    if (next.theirs) pend(id, next.theirs);
+    if (next.trick) markTrick(call);
+    const enough = spoken >= MOST_TURNS;
+    sayFor(id, sentences(enough && !next.over ? `${next.says} I have to go now. Goodbye.` : next.says), {
+      over: next.over || next.trick || enough,
+      moment: spoken ? undefined : REACTS
+    });
+  } catch (error) {
+    if (work !== own && work) return;
+    if (error instanceof BrainError && error.problem === 'aborted') return;
+    itsTurn = null;
+    work = null;
+    if (!mine(id)) return;
+    ponder(false);
+    if (!(error instanceof BrainError)) console.error('[autopilot] call', error);
+    sayFor(id, [`I am sorry, the line is bad. ${first()} will get back to you.`, 'Goodbye.'], { over: true });
+  }
+}
+
+const pend = (id: Id, why: string): void => {
+  const pending = talkOf(id)?.pending ?? [];
+  if (!pending.includes(why)) changeTalk(id, { pending: [...pending, why] });
+};
+
+/** Presses the key that fits, and a person where none does. */
+function throughMenu(call: Call, talk: PhoneTalk): void {
+  const menu = calls.get().menus[call.party];
+  const meant = menu && menuChoice(menu.options, `${talk.goal ?? ''}`);
+  later(900, () => {
+    if (mine(call.id)?.stage === 'menu') pressKey(typeof meant === 'number' ? String(meant + 1) : '0');
+  });
+}
+
+const tricks = new Set<Id>();
+function markTrick(call: Call): void {
+  tricks.add(call.id);
+  setBlocked(call.number, true);
+}
+/** A machine is on the line: that needs no Claude. It hears one recording and that was it. */
+function robot(call: Call): void {
+  markTrick(call);
+  hangUpFor(call.id);
+}
+
+/* ------------------------------------------------------ afterwards ------------------------------------------------- */
+
+const secondsOf = (call: Call): number =>
+  call.connectedAt ? Math.max(1, Math.round(((call.endedAt ?? clock.now()) - call.connectedAt) / SECOND)) : 0;
+
+function over(call: Call): void {
+  const talk = talkOf(call.id);
+  drop();
+  itsTurn = null;
+  whispers = [];
+  if (!talk || talk.state !== 'on') return;
+  const lines = said(call.lines);
+  const tookOver = !!call.tookOver;
+  changeTalk(call.id, {
+    lines,
+    actorId: call.actorId,
+    seconds: secondsOf(call),
+    state: 'over',
+    // Whoever takes over decides what was still open.
+    ...(tookOver && { tookOver, pending: undefined })
+  });
+  const pilot = pilotOf(talk.companyId);
+  const now = talkOf(call.id)!;
+  const finish = (what: string, why: string, note?: string): void => {
+    changeTalk(call.id, { state: 'done', result: what });
+    forgetLine(call.id);
+    if (pilot) noteCall(pilot, now, { title: talk.who, what, why, note });
+  };
+  if (!pilot || !pilot.on || pilot.run !== talk.run)
+    return finish(
+      tookOver ? 'Gave you the call' : 'Broke off the call',
+      'You stopped me while I was on the phone.'
+    );
+  const robotic = !!kindOfCall(call.matter)?.recording;
+  if (robotic) {
+    tricks.delete(call.id);
+    changeTalk(call.id, { title: 'A robot call' });
+    return finish(
+      'Hung up and blocked the number',
+      `A recording was on the line and wanted something from you. The number cannot ring here any more.`
+    );
+  }
+  // Nobody was reached, or they hung up at the first word.
+  if (!lines.some(({ by }) => by === 'them') && !lines.some(({ by }) => by === 'bot' || by === 'me'))
+    return finish(
+      call.direction === 'out' ? 'Reached nobody' : 'Missed the call',
+      call.direction === 'out'
+        ? (call.lines.findLast(({ from }) => from === 'note')?.text ?? 'Nobody picked up.')
+        : 'They hung up before I could pick up.'
+    );
+  schedule(
+    'basics.bot.after',
+    { id: call.id, tries: 0 },
+    { at: clock.now() + 500, key: `bot.after:${call.id}` }
+  );
+}
+
+/** What can be done about a call, and because of one. */
+function matterOf(talk: PhoneTalk): Matter {
+  const actor = getActor(talk.actorId ?? '');
+  const email = actor?.handles.email;
+  return {
+    id: callMatterId(talk.id),
+    area: 'mail',
+    title: talk.title ?? `Call with ${talk.who}`,
+    actorId: talk.actorId,
+    at: talk.at,
+    stamp: talk.id,
+    facts: [
+      talk.direction === 'in' ? `${talk.who} rang and you took the call.` : `You rang ${talk.who}.`,
+      talk.wanted,
+      talk.result && `How it ended: ${talk.result}.`,
+      talk.open?.length && `Open: ${talk.open.join('; ')}.`
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    theirs: talk.wanted,
+    story: [talk.wanted, talk.result && `${talk.result}.`].filter(Boolean).join(' '),
+    app: 'phone',
+    path: talkPath(talk),
+    acts: [
+      {
+        id: 'date',
+        area: 'mail',
+        what: 'puts a date that was agreed into the calendar: "pick" is the start as "YYYY-MM-DD HH:MM" on the clock at home, "text" is what it is, with whom.',
+        run: ({ pick, text }) => {
+          const at = readTime(pick, clock.now());
+          if (!at) throw new Error('No date could be read.');
+          tryService('calendar')?.add({
+            title: text?.slice(0, 120) || `${talk.who}`,
+            startsAt: at,
+            endsAt: at + HOUR / 2,
+            notes: `Agreed on the phone with ${talk.who}.`,
+            link: `phone:${talkPath(talk)}`,
+            remindBefore: 10,
+            source: 'invite'
+          });
+          return { app: 'calendar', path: '/' };
+        }
+      },
+      ...(email
+        ? [
+            {
+              id: 'mail_them',
+              area: 'mail' as const,
+              says: true,
+              what: `sends a mail to ${talk.who}: "pick" is the subject, "text" the whole mail. Only when a mail was promised, or an agreement about money should be confirmed in writing.`,
+              run: ({ pick, text }: { pick?: string; text?: string }) => {
+                if (!text) throw new Error('There was nothing to send.');
+                const sent = sendEmail({
+                  to: [{ name: actor.name, email }],
+                  subject: pick || `Our call: ${talk.title ?? talk.who}`,
+                  text
+                });
+                if (!sent) throw new Error('You have no mail account to write from.');
+                return { app: 'gmail', path: `/thread/${sent.threadId}` };
+              }
+            }
+          ]
+        : []),
+      {
+        id: 'block',
+        area: 'mail',
+        still: true,
+        what: 'blocks the number: only after a scam or somebody who does not stop.',
+        run: () => {
+          setBlocked(talk.number, true);
+          return { text: 'The number is blocked.' };
+        }
+      },
+      ringAct(talk.companyId, () => ({ number: talk.number }), callMatterId(talk.id))
+    ]
+  };
+}
+
+/* ------------------------------------------------------ ringing out ------------------------------------------------ */
+
+const zoneAt = (number: string): string => {
+  const { actorId, business } = shownAt(number);
+  const actor = getActor(actorId ?? '');
+  const org = business && actor ? orgOf(actor) : undefined;
+  return org ? zoneOf(org) : homeZone();
+};
+/** Never at night there, and never twice within an hour. */
+function whenToRing(number: string, now: Ms): Ms {
+  const last = phoneTalks.get().rang[numberKey(number)];
+  let at = Math.max(now, last ? last + HOUR : 0);
+  const zone = zoneAt(number);
+  for (let step = 0; step < 24 && !decentHour(zone, at); step++) at += HOUR - (at % HOUR);
+  return at;
+}
+
+/** Somebody by name, the way one looks them up in the phone. */
+function numberNamed(name: string): string | undefined {
+  const wanted = name.trim();
+  if (isNumber(wanted) && /\d{3}/.test(wanted)) return wanted;
+  const contact = findContacts(allContacts(), wanted).find(({ phones }) => phones.length);
+  if (contact) return contact.phones[0].value;
+  const org = findOrg(wanted);
+  const actor =
+    (contact ? undefined : org && orgActor(org)) ??
+    getActor(findContacts(allContacts(), wanted)[0]?.actorId ?? '');
+  return actor && numberOf(actor);
+}
+
+function ringAct(
+  companyId: Id,
+  whom: (input: { pick?: string }) => { number?: string },
+  matter?: Id,
+  what = 'rings them and talks for the person: "text" is what you want from the call and what you may agree to, in one or two sentences. Never only to chat; when a mail does it, a mail is better.'
+): Act {
+  return {
+    id: 'ring',
+    area: 'mail',
+    what,
+    run: (input, on) => {
+      const { number } = whom(input);
+      const pilot = pilotOf(companyId);
+      if (!number) throw new Error('I found no number for them.');
+      if (kindOfNumber(number) === 'emergency') throw new Error('Emergency numbers are for you to call.');
+      if (!input.text?.trim()) throw new Error('It was not clear what for.');
+      if (!pilot || !on()) throw new Error('Called off.');
+      const at = whenToRing(number, clock.now());
+      schedule(
+        'basics.bot.ring',
+        {
+          companyId,
+          run: pilot.run,
+          number,
+          goal: input.text.trim(),
+          matter: matter ?? ownDay(),
+          tries: 0
+        },
+        { at, key: `bot.ring:${companyId}:${numberKey(number)}` }
+      );
+      return at - clock.now() > MINUTE
+        ? { text: `Rings them ${localTime(homeZone(), at).text}, when it is a good time there.` }
+        : { text: 'On the phone with them.' };
+    }
+  };
+}
+/** The line of the log of its own day, when the player asked for the call in the chat. */
+const ownDay = (): Id | undefined =>
+  autopilot.get().log.find((l) => l.act === 'ring' && l.matter.startsWith('own:') && l.status === 'planned')
+    ?.matter;
+
+const WANTS_CALL =
+  /\b(?:call|ring|phone) (?:me|us|back)\b|\b(?:give (?:me|us) a (?:call|ring)|hop on a call|over the phone|by phone|quick call)\b/i;
+
+/** Who rang and reached nobody. What matters is rung back. */
+function missed(pilot: Pilot): Matter[] {
+  const { log, voicemails } = calls.get();
+  if (phoneTalks.get().takes === 'none') return [];
+  return log
+    .filter(
+      (e) =>
+        e.direction === 'in' &&
+        e.outcome === 'missed' &&
+        !e.spam &&
+        !e.rings &&
+        !!e.situation &&
+        clock.now() - e.at < DAY &&
+        kindOfNumber(e.number) !== 'emergency' &&
+        !talkOf(e.id) &&
+        !talkedSince(e.actorId ?? '', e.at) &&
+        !isPrivate(e) &&
+        pilotFor(e.subject ?? '')?.companyId === pilot.companyId
+    )
+    .slice(0, 4)
+    .map((e) => {
+      const { name } = shownAt(e.number);
+      const box = voicemails.find((v) => v.actorId === e.actorId && v.at >= e.at);
+      const id = `call:missed:${e.id}`;
+      return {
+        id,
+        area: 'mail',
+        title: `${name}: missed call`,
+        actorId: e.actorId,
+        at: e.at,
+        stamp: e.id,
+        facts: [
+          `${e.as ? `${e.as.name}, ${e.as.role} at ${name},` : name} rang and reached nobody.`,
+          e.subject && `The display said: ${e.subject}.`,
+          box ? `They left a message: "${box.text}"` : 'They left no message.'
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        theirs: box?.text ?? e.subject,
+        story: box?.text ?? `Rang and reached nobody${e.subject ? `: ${e.subject}` : ''}.`,
+        app: 'phone',
+        path: `/history/${encodeURIComponent(e.number)}`,
+        acts: [
+          ringAct(
+            pilot.companyId,
+            () => ({ number: e.number }),
+            id,
+            'rings them back and talks for the person: "text" is what you want to find out or settle, in one or two sentences. For whatever may matter to the company: customers, suppliers, money, deadlines. Not for people who want to sell something nobody needs.'
+          )
+        ]
+      };
+    });
+}
+
+/* ------------------------------------------------ the screen of the player ------------------------------------------ */
+
+const STEP: Partial<Record<NonNullable<Call['stage']>, LiveCall['step']>> = {
+  menu: 'menu',
+  queue: 'queue',
+  voicemail: 'voicemail',
+  announcement: 'menu'
+};
+function stepOf(call: Call): LiveCall['step'] {
+  if (call.phase === 'ended') return 'ended';
+  if (call.phase === 'incoming') return 'ringing';
+  if (call.phase !== 'connected') return 'dialing';
+  return STEP[call.stage ?? 'person'] ?? 'talking';
+}
+
+/** Keeps the picture of the call that the shell shows over every app. */
+function mirror(): void {
+  const { call, speaking, thinking, waiting } = callNow.get();
+  const before = liveCall.get().call;
+  if (!call || !(call.bot || (before?.id === call.id && call.phase === 'ended' && !call.tookOver))) {
+    if (before && before.step !== 'ended') liveCall.set((s) => void (s.call = null));
+    return;
+  }
+  const talk = talkFor(call);
+  if (!talk) return;
+  const lines = said(call.lines);
+  const kept = talk.lines;
+  if (talk.state === 'on' && (kept.length !== lines.length || kept.at(-1)?.text !== lines.at(-1)?.text))
+    changeTalk(call.id, { lines, actorId: call.actorId, seconds: secondsOf(call) });
+  const shown = shownAt(call.number);
+  const knock = waiting && shownAt(waiting.number);
+  const next: LiveCall = {
+    id: call.id,
+    companyId: talk.companyId,
+    bot: call.bot?.name ?? before?.bot ?? botName(),
+    who: shown.name,
+    ...(call.as && { as: `${call.as.name}, ${call.as.role}` }),
+    ...(call.subject && { about: call.subject }),
+    number: call.number,
+    avatarUrl: shown.avatarUrl,
+    business: shown.business,
+    simulated: shown.simulated,
+    known: shown.known,
+    spam: call.spam,
+    direction: call.direction,
+    goal: talk.goal,
+    message: talk.message,
+    step: stepOf(call),
+    connectedAt: call.connectedAt,
+    endedAt: call.endedAt,
+    lines: call.lines.flatMap((one): LiveCall['lines'] => {
+      const [by] = said([one]);
+      return by
+        ? [{ id: one.id, ...by }]
+        : one.from === 'note' && one.text
+          ? [{ id: one.id, by: 'note', text: one.text }]
+          : [];
+    }),
+    speaking,
+    thinking: itsTurn === call.id ? 'bot' : thinking ? 'them' : null,
+    audible: !!call.bot?.audible,
+    ...(waiting && knock && { waiting: { who: knock.name, about: waiting.input.subject } })
+  };
+  liveCall.set((s) => {
+    if (before?.id !== call.id) s.whispers = [];
+    s.call = next;
+  });
+  if (next.step === 'ended' && before?.step !== 'ended') later(4 * SECOND, () => putAway(call.id));
+}
+/** The strip goes away by itself; whoever is still reading keeps the screen. */
+const putAway = (id: Id): void => {
+  const { call, watched } = liveCall.get();
+  if (call?.id === id && call.step === 'ended' && !watched) liveCall.set((s) => void (s.call = null));
+};
+
+/** The player whispers: what it was about to say no longer counts. */
+function whisper(text: string): void {
+  const call = line();
+  const words = text.trim();
+  if (!words || !call || !mine(call.id)) return;
+  whispers.push(words);
+  liveCall.set((s) => void s.whispers.push({ text: words, used: false }));
+  drop();
+  if (itsTurn === call.id) void turn(call);
+}
+
+function takeOver(): void {
+  const call = line();
+  if (!call || !mine(call.id)) return;
+  drop();
+  itsTurn = null;
+  handOver(call.id, `One moment, here is ${first()}.`);
+}
+
+/** It was switched off in the middle of a call. Whoever is looking at it has it now, otherwise it says goodbye. */
+function stopped(): void {
+  const call = line();
+  const talk = call && mine(call.id) && talkOf(call.id);
+  if (!call || !talk) return;
+  const pilot = pilotOf(talk.companyId);
+  if (pilot?.on && pilot.run === talk.run) return;
+  drop();
+  itsTurn = null;
+  if (liveCall.get().watched) return takeOver();
+  if (call.phase !== 'connected' || (call.stage !== 'person' && call.stage !== 'voicemail'))
+    return hangUpFor(call.id);
+  quietFor(call.id);
+  sayFor(call.id, [`I have to stop here, ${first()} will get back to you.`, 'Goodbye.'], { over: true });
+}
+
+/* ------------------------------------------------------- the start ------------------------------------------------- */
+
+export function startAutopilotCalls(): Unsubscribe[] {
+  let runs = '';
+  const stops = [
+    seatDeputy({
+      takes: (call) => seatFor(call, 'takes'),
+      steps: (call) => seatFor(call, 'steps'),
+      pickUp: (call) => {
+        const talk = talkFor(call);
+        const pilot = talk && pilotOf(talk.companyId);
+        if (!talk || !pilot) return hangUpFor(call.id);
+        pickUpFor(
+          call.id,
+          firstWords(pilot.name, talk),
+          `The phone was picked up, by an assistant. ${call.as ? 'Their first words: who they are, from where, and what they ring about.' : 'They say who they are and what they ring about.'}`
+        );
+      },
+      heard: (call) => void (call.stage === 'person' && begin(call)),
+      turn: (call) => void turn(call),
+      over,
+      show: () => liveCall.set((s) => void (s.watched = true)),
+      passing: (call) => {
+        const seat = !kindOfCall(call.matter) && !isPrivate(call) && seatFor(call, 'takes');
+        const talk = seat && talkFor(call);
+        if (!talk) return false;
+        changeTalk(call.id, { state: 'over' });
+        schedule(
+          'basics.bot.after',
+          { id: call.id, tries: 0, whole: { call: { ...call, bot: seat.seat }, side: sideOf(call) } },
+          { at: clock.now(), key: `bot.after:${call.id}` }
+        );
+        return true;
+      }
+    }),
+    holdLine({
+      takeOver,
+      whisper,
+      listen: (on) => void (line() && listenTo(line()!.id, on)),
+      hangUp: () => {
+        const call = line();
+        if (!call || !mine(call.id)) return;
+        drop();
+        itsTurn = null;
+        if (call.phase !== 'connected' || call.stage !== 'person') return hangUpFor(call.id);
+        quietFor(call.id);
+        sayFor(call.id, ['I have to go now, thank you for the call.', 'Goodbye.'], { over: true });
+      },
+      answerOther: () => {
+        drop();
+        itsTurn = null;
+        takeWaiting('take');
+      }
+    }),
+    callNow.subscribe(mirror),
+    autopilot.subscribe(() => {
+      const now = running()
+        .map(({ run }) => run)
+        .join();
+      if (now === runs) return;
+      runs = now;
+      stopped();
+    }),
+    liveCall.subscribe(() => {
+      const { call, watched } = liveCall.get();
+      if (call?.step === 'ended' && !watched && call.endedAt && clock.now() - call.endedAt > 4 * SECOND)
+        liveCall.set((s) => void (s.call = null));
+    }),
+    onTask('basics.bot.after', async ({ id, tries, whole }) => {
+      const talk = talkOf(id);
+      const entry = calls.get().log.find((e) => e.id === id);
+      if (!talk || talk.state !== 'over') return;
+      try {
+        await settleCall(
+          id,
+          lineOf(entry ?? whole?.call ?? { number: talk.number }, talk),
+          matterOf(talk),
+          whole && {
+            side: whole.side,
+            held: (lines, seconds) =>
+              void keepCall(
+                whole.call,
+                lines.map(({ by, text }, i) => ({
+                  id: `${id}:${i}`,
+                  from: by === 'bot' ? 'player' : 'them',
+                  text,
+                  at: whole.call.startedAt,
+                  ...(by === 'bot' && { bot: true })
+                })),
+                seconds * SECOND
+              )
+          }
+        );
+      } catch (error) {
+        if (!(error instanceof BrainError)) throw error;
+        if (tries < 5) {
+          schedule(
+            'basics.bot.after',
+            { id, tries: tries + 1, ...(whole && { whole }) },
+            { at: clock.now() + 5 * MINUTE, key: `bot.after:${id}` }
+          );
+          return;
+        }
+        const pilot = pilotOf(talk.companyId);
+        changeTalk(id, { state: 'done' });
+        if (pilot)
+          noteCall(pilot, talk, {
+            title: talk.who,
+            what: 'Had a call',
+            why: 'I could not think about it afterwards. Have a look at what was said.'
+          });
+        tellCall(talk, `${botName()} was on the phone with ${talk.who}`, 'Read what was said.');
+      }
+    }),
+    onTask('basics.bot.ring', (task) => {
+      const { companyId, run, number, goal, matter, tries } = task;
+      const pilot = pilotOf(companyId);
+      if (!pilot?.on || pilot.run !== run) return;
+      const now = clock.now();
+      const at = whenToRing(number, now);
+      if (at - now > MINUTE) return { retryIn: at - now };
+      if (tryService('calls')?.busy?.() || unable(pilot)) return { retryIn: tries > 20 ? HOUR : MINUTE };
+      const id = nextId((call) => chosen.set(call.id, { companyId, run, goal, ...(matter && { matter }) }));
+      const problem = placeCall(number, { name: botName(), audible: false });
+      id();
+      if (problem) return { retryIn: 5 * MINUTE };
+      phoneTalks.set((s) => void (s.rang[numberKey(number)] = now));
+    }),
+    addSource({
+      id: 'call',
+      list: (pilot) => [
+        ...phoneTalks
+          .get()
+          .talks.filter((t) => t.companyId === pilot.companyId && t.state === 'done' && !!t.pending?.length)
+          .slice(0, 20)
+          .map(matterOf),
+        ...missed(pilot)
+      ],
+      facts: ({ companyId }) => phoneFacts(companyId),
+      starts: ({ companyId }) => [
+        ringAct(
+          companyId,
+          ({ pick }) => ({ number: pick && numberNamed(pick) }),
+          undefined,
+          'rings somebody and talks for the person: "pick" is who (a company or person by name, or a number), "text" is what you want from the call and what you may agree to, in one or two sentences. When they ask you to call somebody, this is it.'
+        )
+      ],
+      more: ({ actorId, theirs, id }, { companyId }) => {
+        const actor = getActor(actorId ?? '');
+        return actor?.simulatable && id.startsWith('talk:') && WANTS_CALL.test(theirs ?? '')
+          ? [ringAct(companyId, () => ({ number: numberOf(actor) }), id)]
+          : [];
+      }
+    })
+  ];
+  // The page was closed in the middle of a call: what was said till then still counts.
+  for (const { id, state } of phoneTalks.get().talks)
+    if (state !== 'done') {
+      changeTalk(id, { state: 'over' });
+      schedule(
+        'basics.bot.after',
+        { id, tries: 0 },
+        { at: clock.now() + 3 * SECOND, key: `bot.after:${id}` }
+      );
+    }
+  return stops;
+}
+
+/** The call that is about to be dialled gets its purpose before anybody asks for it. */
+function nextId(give: (call: Call) => void): () => void {
+  let done = false;
+  const before = line()?.id;
+  return callNow.subscribe(() => {
+    const call = line();
+    if (done || !call || call.id === before) return;
+    done = true;
+    give(call);
+  });
+}

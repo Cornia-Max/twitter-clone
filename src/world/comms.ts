@@ -2,6 +2,7 @@ import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
+import { companyIdOf } from './inname/mailbox';
 import { heldUp } from './levers/state';
 import { getPlayer, playerName } from './player';
 import { accountsState } from './accounts-state';
@@ -159,12 +160,16 @@ const addressOf = (google: SimAccount): EmailAddress => ({
 
 /**
  * The player's Gmail address, once they have signed up for a Google account: the one in use, or their first one while
- * they are signed out. A mailbox keeps receiving either way.
+ * they are signed out. A mailbox keeps receiving either way. The mailbox of a company they run is not theirs: whoever
+ * means that one asks `companyAddress` in src/world/inname.
  */
 export function playerEmail(): EmailAddress | null {
   const { accounts, current } = accountsState.get();
   const signedIn = accounts[current.google ?? ''];
-  const google = signedIn?.email && arrives(signedIn.email) ? signedIn : mailboxes()[0];
+  const google =
+    signedIn?.email && !companyIdOf(signedIn) && arrives(signedIn.email)
+      ? signedIn
+      : mailboxes().find((account) => !companyIdOf(account));
   return google ? addressOf(google) : null;
 }
 

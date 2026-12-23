@@ -1,4 +1,7 @@
+import { clock, DAY } from '@/kernel/clock';
+import { inHomeTime } from '@/world/brief';
 import { helper } from './state';
+import type { Ms } from '@/contracts/common';
 
 /*
  * A draft may only say what somebody said or what is so. Whatever number, date or weekday in it stands nowhere else turns
@@ -52,14 +55,118 @@ export const mostMoney = (text: string): number =>
   Math.max(0, ...numbersIn(text).flatMap(({ value, money }) => (money ? [value] : [])));
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= Math.max(0.011, Math.abs(b) * 0.006);
-const dayKey = (month: string, day: string): string => `${month.slice(0, 3).toLowerCase()}${Number(day)}`;
-const clockKey = (text: string): string => text.toLowerCase().replace(/[\s.]/g, '').replace(/:00/, '');
+const dayKey = (month: string, day: string | number): string =>
+  `${month.slice(0, 3).toLowerCase()}${Number(day)}`;
+
+/* ---------------------------------------------------- days and times ------------------------------------------------ */
+
+/** Numbers that can only be an hour: 'at 4', 'between 9 and 11', '2 o'clock'. What is counted comes after them. */
+const HOURS =
+  /\b(?:at|by|until|till|before|after|from|between|around|about|and|to|or)\s(\d{1,2})(?=\s*(?:$|[,.;!?)\n–-]|and\b|or\b|to\b|till\b|until\b|today\b|tomorrow\b|tonight\b|on\b|in the\b|sharp\b|works\b|is\b|if\b|for\b|(?:mon|tues?|wed|thu|fri|sat|sun)))|\b(\d{1,2})\s?o.?clock\b/gim;
+/** Minutes of the day. Without am or pm it can be both. */
+function minutesOf(text: string): number[] {
+  const m = /(\d{1,2})(?::(\d{2}))?\s?(a|p)?/i.exec(text);
+  if (!m || Number(m[1]) > 24 || Number(m[2] ?? 0) > 59) return [];
+  const hour = Number(m[1]);
+  const rest = Number(m[2] ?? 0);
+  if (m[3]) return [((hour % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0)) * 60 + rest];
+  if (hour > 12 || !hour) return [(hour % 24) * 60 + rest];
+  return [(hour % 12) * 60 + rest, ((hour % 12) + 12) * 60 + rest];
+}
+const timesIn = (text: string): number[] => [
+  ...[...text.matchAll(CLOCK)].flatMap(([time]) => minutesOf(time)),
+  ...[...text.matchAll(HOURS)].flatMap((m) => minutesOf(m[1] ?? m[2])),
+  ...(/\bnoon\b/i.test(text) ? [12 * 60] : []),
+  ...(/\bmidnight\b/i.test(text) ? [0] : [])
+];
+
+interface Days {
+  dates: Set<string>;
+  weekdays: Set<string>;
+}
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** Every date and weekday that is named, and what follows from them: the weekday of a date, the date of a weekday. */
+function daysIn(text: string, now: Ms): Days {
+  const dates = new Set<string>();
+  const weekdays = new Set<string>();
+  // Noon keeps a day the same day, whatever the clocks do.
+  const today = Date.parse(
+    `${inHomeTime(now, { year: 'numeric', month: 'short', day: 'numeric' })} 12:00 UTC`
+  );
+  const add = (at: Ms): void => {
+    const day = new Date(at);
+    dates.add(dayKey(MONTHS[day.getUTCMonth()], day.getUTCDate()));
+    weekdays.add(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][day.getUTCDay()]);
+  };
+  for (const m of text.matchAll(DATE)) {
+    const [month, day] = [m[1] ?? m[4], m[2] ?? m[3]];
+    dates.add(dayKey(month, day));
+    const year = Number(/\b20\d\d$/.exec(m[0])?.[0]) || new Date(today).getUTCFullYear();
+    const index = MONTHS.indexOf(month.slice(0, 3).toLowerCase());
+    // Without a year it is the one closest to now, rather ahead than behind.
+    const at = [year - 1, year, year + 1]
+      .map((y) => Date.UTC(y, index, Number(day), 12))
+      .toSorted((a, b) => Math.abs(a - today - 120 * DAY) - Math.abs(b - today - 120 * DAY))[0];
+    const exact = /\b20\d\d$/.test(m[0]) ? Date.UTC(year, index, Number(day), 12) : at;
+    add(exact);
+    // Something ends on a day, so the next thing begins on the day after it.
+    const next = new Date(exact + DAY);
+    dates.add(dayKey(MONTHS[next.getUTCMonth()], next.getUTCDate()));
+  }
+  for (const [name] of text.matchAll(SHORT_DAY)) {
+    const wanted = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(name.slice(0, 3).toLowerCase());
+    for (let i = 0; i < 7; i++) if (new Date(today + i * DAY).getUTCDay() === wanted) add(today + i * DAY);
+  }
+  if (/\b(?:today|tonight|this (?:morning|afternoon|evening))\b/i.test(text)) add(today);
+  if (/\btomorrow\b/i.test(text)) add(today + DAY);
+  return { dates, weekdays };
+}
+
+const TODAY = /\b(?:today|tonight|this (?:morning|afternoon|evening))\b/i;
+/** A time of today that a text still counts on although it is over: '4 today', said at half past seven. */
+export function pastIn(text: string, now: Ms = clock.now()): string | undefined {
+  const [hour, minute] = inHomeTime(now, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .split(':')
+    .map(Number);
+  for (const sentence of text.split(/(?<=[.!?])\s+|\n/)) {
+    if (!TODAY.test(sentence)) continue;
+    const said =
+      sentence.match(CLOCK)?.[0] ??
+      [...sentence.matchAll(HOURS)].find(([words]) => !/^(?:and|to|or|about|from)\b/i.test(words))?.[0];
+    const at = said ? minutesOf(said) : [];
+    if (at.length && Math.max(...at) + 10 < hour * 60 + minute) return said;
+  }
+  return undefined;
+}
+
+/** What asks the other side for something, right before a gap. */
+const ASKS =
+  /\b(?:(?:send|tell|give|share|let|know|need|confirm|show|forward|provide|text|mail|email|say|explain)(?:\s+(?:me|us|over|know|also|the|an?|your|both|exactly|please|first|now|with|to))*|(?:what|who|which|where|when|how (?:much|many|long))(?:\s+(?:is|are|was|were|would|will))?(?:\s+the)?)\s*:?\s*$/i;
+/** Gaps that hold a value of the player's own, whatever stands before them. */
+const VALUE =
+  /^(?:the |your |my |our )?(?:amount|sum|number|percent|price|date|day|time|name|address|phone(?: number)?|email(?: address)?|link)$/i;
+/** Whatever is asked of the other side is theirs to say: there the brackets go and the words stay. */
+export function withoutTheirs(draft: string): string {
+  let out = '';
+  let from = 0;
+  let open = false;
+  for (const gap of draft.matchAll(/\[([^\]\n]{2,60})\](?!\()/g)) {
+    const between = draft.slice(from, gap.index);
+    const theirs: boolean =
+      !VALUE.test(gap[1]) &&
+      (ASKS.test(out + between) || (open && /^\s*(?:,|;|and|or|plus|,\s*and)?\s*$/i.test(between)));
+    out += between + (theirs ? gap[1] : gap[0]);
+    from = gap.index + gap[0].length;
+    open = theirs;
+  }
+  return out + draft.slice(from);
+}
 
 /**
  * Puts gaps where a draft says a number nobody gave. `said` is the conversation and the player's own words: what can be
  * worked out from it (20% less, half, twelve months) is fine. `known` are facts, which have to stand there as they are.
  */
-export function withGaps(draft: string, said: string, known: string): string {
+export function withGaps(draft: string, said: string, known: string, now: Ms = clock.now()): string {
   const all = `${said}\n${known}`;
   const given = numbersIn(all).map(({ value }) => value);
   const spoken = numbersIn(said);
@@ -74,14 +181,15 @@ export function withGaps(draft: string, said: string, known: string): string {
   const fine = ({ value, money, percent }: Found): boolean =>
     given.some((v) => near(value, v)) ||
     [...worked].some((v) => near(value, v)) ||
-    (!money && !percent && value < 10);
-  const days = new Set([...all.matchAll(DATE)].map((m) => dayKey(m[1] ?? m[4], m[2] ?? m[3])));
-  const weekdays = new Set([...all.matchAll(SHORT_DAY)].map(([day]) => day.slice(0, 3).toLowerCase()));
-  const clocks = new Set([...all.matchAll(CLOCK)].map(([time]) => clockKey(time)));
+    (!money && !percent && value < 10) ||
+    // All of it or nothing of it is a way to speak.
+    (percent && (value === 100 || value === 0));
+  const { dates, weekdays } = daysIn(all, now);
+  const times = new Set(timesIn(all));
 
   const kept: string[] = [];
   const keep = (text: string): string => `\u0001${kept.push(text) - 1}\u0002`;
-  const done = draft
+  const done = withoutTheirs(draft)
     .replace(LINKS, (text) => {
       const [address] = /^.*[\w/]/.exec(text) ?? [text];
       const bare = address.replace(/^(?:https?:\/\/)?(?:www\.)?/i, '').toLowerCase();
@@ -97,9 +205,9 @@ export function withGaps(draft: string, said: string, known: string): string {
       if (digits(all).includes(bare)) return keep(text);
       return keep(/^\d{4}-\d\d?-\d\d?$/.test(text) ? '[date]' : '[phone number]');
     })
-    .replace(DATE, (text, m1, d1, d2, m2) => keep(days.has(dayKey(m1 ?? m2, d1 ?? d2)) ? text : '[date]'))
+    .replace(DATE, (text, m1, d1, d2, m2) => keep(dates.has(dayKey(m1 ?? m2, d1 ?? d2)) ? text : '[date]'))
     .replace(WEEKDAY, (text) => keep(weekdays.has(text.slice(0, 3).toLowerCase()) ? text : '[day]'))
-    .replace(CLOCK, (text) => keep(clocks.has(clockKey(text)) ? text : '[time]'))
+    .replace(CLOCK, (text) => keep(minutesOf(text).some((at) => times.has(at)) ? text : '[time]'))
     // The number of a list is no claim, and neither is this year or the next.
     .replace(/^\s*\d{1,2}[.)] /gm, keep)
     .replace(/\b20[2-4]\d\b/g, keep);
@@ -128,6 +236,29 @@ export function rememberGaps(...texts: string[]): void {
   const found = texts.flatMap(bracketsIn);
   if (!found.length) return;
   helper.set((s) => void (s.gaps = [...new Set([...s.gaps, ...found])].slice(-120)));
+}
+
+/** A piece of a draft that only the player can know becomes a gap, and the words that stood there are its first guess. */
+export function asGuess(draft: string, pieces: { words: string; gap: string }[]): string {
+  const guesses: Record<string, string> = {};
+  let text = draft;
+  for (const { words, gap } of pieces) {
+    const guess = words.trim().replace(/[.!?,;:]+$/, '');
+    const name = gap
+      .replace(/[[\]\n]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 58)
+      .trim();
+    if (guess.length < 2 || name.length < 2 || !text.includes(guess) || /^\[.*\]$/.test(guess)) continue;
+    text = text.replace(guess, () => `[${name}]`);
+    guesses[`[${name}]`] = guess;
+  }
+  if (Object.keys(guesses).length)
+    helper.set((s) => {
+      s.guesses = Object.fromEntries(Object.entries({ ...s.guesses, ...guesses }).slice(-120));
+    });
+  return text;
 }
 
 /** Gaps the helper left that are still open. Brackets the player typed are their own business. */

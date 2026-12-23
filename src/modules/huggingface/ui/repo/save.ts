@@ -21,11 +21,16 @@ export async function saveFile(repo: RepoView, path: string, size: number): Prom
     );
   const target = await freePath(PHONE, `/Download/${name}`);
   try {
-    if (repo.record) await vfs.copy(repo.record.volume, `/${path}`, PHONE, target);
+    const old = repo.past?.texts[path];
+    if (old !== undefined) await vfs.write(PHONE, target, old);
+    else if (repo.record) await vfs.copy(repo.record.volume, `/${path}`, PHONE, target);
     else {
-      const answer = await mirror.raw(absolute(`${repo.path}/resolve/main/${encodePath(path)}`), {
-        base64: true
-      });
+      const answer = await mirror.raw(
+        absolute(`${repo.path}/resolve/${encodeURIComponent(repo.rev)}/${encodePath(path)}`),
+        {
+          base64: true
+        }
+      );
       if (answer?.status !== 200 || answer.truncated) throw new Error('no file');
       const bytes =
         answer.encoding === 'base64'

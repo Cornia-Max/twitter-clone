@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { mirror } from '@/mirror';
 import { useNow } from '@/kernel/clock';
 import { ENOUGH_VOTES, placeOf } from '../../engine/race/board';
-import { race } from '../../engine/race/state';
-
+import { LICENSES } from '../../engine/inside/open';
+import { nameKey } from '../../engine/race/names';
+import { allModels, race } from '../../engine/race/state';
 import type { ArenaBoard, ArenaBoardId, DataCredit } from '@/contracts/mirror';
 import type { LabModel } from '@/contracts/race';
 
@@ -51,7 +52,7 @@ export function useBoard(
 } {
   const [loaded, setLoaded] = useState<{ key: string; data: ArenaBoard | null }>();
   const now = useNow(60_000);
-  const { sims } = race.use((s) => ({ sims: s.sims }));
+  const { sims } = race.use((s) => ({ sims: s.sims, changes: s.changes }));
   const key = `${board}/${category}`;
   useEffect(() => {
     let alive = true;
@@ -66,6 +67,12 @@ export function useBoard(
   if (loaded?.key !== key) return { rows: [], categories: [], state: 'loading' };
   const { data } = loaded;
   const mine = board === 'text' ? OWN[category as keyof typeof OWN] : undefined;
+  // The published list cannot know whose weights were given away in this world.
+  const termsOf = (name: string): string | undefined => {
+    const key = nameKey(name.replace(/-?20\d{6}.*$/, ''));
+    const opened = allModels().find((model) => model.license && nameKey(model.name) === key);
+    return opened?.license && LICENSES[opened.license].name;
+  };
   const own: Omit<Row, 'rank'>[] = mine
     ? sims
         .filter((model) => !model.retiredAt)
@@ -75,7 +82,7 @@ export function useBoard(
           key: model.id,
           name: model.name,
           lab: model.labId,
-          licence: model.openWeights ? 'Open weights' : 'Proprietary',
+          licence: termsOf(model.name) ?? (model.openWeights ? 'Open weights' : 'Proprietary'),
           rating: elo,
           low,
           high,
@@ -83,9 +90,14 @@ export function useBoard(
           sim: model
         }))
     : [];
-  const all = [...(data?.rows ?? []).map((row) => ({ ...row, key: `${row.name}${row.rank}` })), ...own].sort(
-    (a, b) => b.rating - a.rating
-  );
+  const all = [
+    ...(data?.rows ?? []).map((row) => ({
+      ...row,
+      licence: termsOf(row.name) ?? row.licence,
+      key: `${row.name}${row.rank}`
+    })),
+    ...own
+  ].sort((a, b) => b.rating - a.rating);
   return {
     // As Arena counts: one more than the number of models that are better beyond doubt.
     rows: all.map((row) => ({ ...row, rank: 1 + all.filter((other) => other.low > row.high).length })),

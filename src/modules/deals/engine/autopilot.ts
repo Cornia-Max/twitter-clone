@@ -126,6 +126,7 @@ function matterOf(a: Agreement): Matter {
       ),
       `<contract>\n${quoted(a.text.slice(0, 3000))}\n</contract>`
     ].join('\n'),
+    story: a.obligations.map((o) => `${o.by === 'player' ? 'You' : a.counterpartyName}: ${o.text}`).join(' '),
     theirs: '',
     app: 'docusign',
     path: `/agreements/${a.id}`,

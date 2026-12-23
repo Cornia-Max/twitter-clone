@@ -64,6 +64,8 @@ export interface StoredPost extends XPost {
   writtenAt?: Ms;
   /** Somebody paid the author for it, and the post says so: the brand's name. */
   paidBy?: string;
+  /** What a comment comes down to, in a few words, so that later ones say something else. */
+  point?: string;
   /** The judge has decided how the world reacts to this post of the player's. */
   judgedAt?: Ms;
   /** Real posts: when their numbers were last read. */

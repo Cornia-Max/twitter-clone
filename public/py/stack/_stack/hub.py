@@ -165,13 +165,17 @@ def answer(request):
         return {'status': status, 'headers': headers, 'body': body, 'encoding': 'base64'}
     if method == 'POST' and '/paths-info/' in url:
         return {'status': 200, 'headers': {'content-type': 'application/json'}, 'body': json.dumps(_paths_info(url, body))}
-    place = _place(url, reply.get('gated'))
+    place = _place(reply.get('url') or url, reply.get('gated'))
+    # Changed in this world: the repository has a commit of its own, also where the file is still the real one.
+    here = {'x-repo-commit': reply['commit']} if reply.get('commit') else {}
     if place and (method == 'HEAD' or place.closed):
         status, headers = place.head()
+        headers = headers | here
         return {'status': status, 'headers': headers, 'body': ''}
     status, headers, data = net.fetch(place.url if place else url, method, request.get('headers'))
     if place and status == 404:
         headers = place.head()[1]
+    headers = {**(headers or {}), **here}
     return {'status': status, 'headers': headers, 'body': base64.b64encode(data).decode(), 'encoding': 'base64'}
 
 
@@ -204,7 +208,7 @@ def _file_system(module):
         url = self.url()
         reply = _ask(url, 'GET', self.fs._api._build_hf_headers())
         if reply.get('direct'):
-            self._place = _place(url, reply.get('gated'))
+            self._place = _place(reply.get('url') or url, reply.get('gated'))
         elif reply['status'] == 200:
             self._bytes = base64.b64decode(reply.get('body', ''))
 
@@ -264,8 +268,8 @@ def _get(module, original):
             if size != len(data):
                 weights.SIZES[os.path.realpath(temp_file.name)] = size
             return None
-        if reply.get('gated'):
-            place = _place(url, True)
+        if reply.get('gated') or reply.get('url'):
+            place = _place(reply.get('url') or url, reply.get('gated'))
         size = expected_size
         entry = None
         if size is None or place.path.endswith('.safetensors'):
@@ -348,13 +352,11 @@ def _commit(module):
         secret = (self._build_hf_headers(token=token).get('authorization') or '').partition(' ')[2]
         repo_id = str(repo_id)
         self.repo_info(repo_id, repo_type=repo_type, token=token)
-        if create_pr or revision not in (None, 'main', 'refs/heads/main'):
-            raise ValueError('[mirrorworld] Commits go to the main branch here: branches and pull requests cannot be created '
-                             'from Python.')
+        branch = None if revision in (None, 'main', 'refs/heads/main') else str(revision).removeprefix('refs/heads/')
         additions = [op for op in operations if isinstance(op, kinds.CommitOperationAdd)]
-        for op in operations:
-            if isinstance(op, kinds.CommitOperationDelete):
-                print(f'[mirrorworld] {op.path_in_repo} stays in {repo_id}: files are deleted on its page.', file=sys.stderr)
+        removed = [op.path_in_repo.rstrip('/') for op in operations if isinstance(op, kinds.CommitOperationDelete)]
+        if len(additions) + len(removed) < len(operations):
+            raise ValueError('[mirrorworld] Files cannot be copied inside of a repository from Python here. Download and upload them.')
         _uploads[0] += 1
         home = os.environ.get('HF_HOME') or os.path.expanduser('~/.cache/huggingface')
         folder = f'{home}/.upload-{os.getpid()}-{_uploads[0]}'
@@ -377,15 +379,17 @@ def _commit(module):
             _show_upload(module, large, total)
         try:
             _mirror.push_files()
-            oid = _ask_page('hub.upload', {'repoId': repo_id, 'type': repo_type, 'dir': folder, 'message': commit_message,
-                                           'token': secret, 'sizes': sizes, 'files': [op.path_in_repo for op in additions]})
+            done = _ask_page('hub.upload', {'repoId': repo_id, 'type': repo_type, 'dir': folder, 'message': commit_message,
+                                           'token': secret, 'sizes': sizes, 'files': [op.path_in_repo for op in additions],
+                                           'body': commit_description, 'branch': branch, 'createPr': bool(create_pr),
+                                           'remove': removed})
         except _mirror.HostError as error:
             _refuse(str(error), repo_id, repo_type)
         finally:
             _remove(folder)
         prefix = '' if repo_type == 'model' else f'{repo_type}s/'
-        return module.CommitInfo(commit_url=f'{self.endpoint}/{prefix}{repo_id}/commit/{oid}', commit_message=commit_message,
-                                 commit_description=commit_description or '', oid=oid)
+        return module.CommitInfo(commit_url=f'{self.endpoint}/{prefix}{repo_id}/commit/{done["oid"]}', commit_message=commit_message,
+                                 commit_description=commit_description or '', oid=done['oid'], pr_url=done.get('pull'))
     return create_commit
 
 

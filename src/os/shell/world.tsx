@@ -3,6 +3,7 @@ import { MotionConfig } from 'framer-motion';
 import { startFromCopy } from '@/kernel/keep';
 import { spareInfo } from '@/kernel/spare';
 import { bootWorld, runtimeState } from '@/kernel/world';
+import { here } from '@/world/here';
 import { player } from '@/world/player';
 import { getApp, openApp, os, osUi, registerModules } from '../api';
 import { followSupply } from '../connection';
@@ -21,7 +22,14 @@ const loadOnboarding = () => import('@/onboarding');
 const Onboarding = lazy(loadOnboarding);
 
 // Before the first module looks at the time: the saved player is there earlier than any of them.
-followHome(() => player.get().me?.home.timezone, player.subscribe);
+// Away from home it shows the time of the place it is in.
+followHome(
+  () => here.get().timezone ?? player.get().me?.home.timezone,
+  (listener) => {
+    const stops = [player.subscribe(listener), here.subscribe(listener)];
+    return () => stops.forEach((stop) => stop());
+  }
+);
 
 const STEAL = 'mirrorworld:steal';
 /** The boot animation is worth seeing on a new phone, and not worth waiting for after that. */

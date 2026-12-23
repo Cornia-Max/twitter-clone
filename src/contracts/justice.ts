@@ -64,6 +64,10 @@ export interface JusticeService {
   book(taken: Taken): void;
   /** Where the player is locked up, and until when. */
   held(): { place: Place; why: string; until: Ms; next?: { at: Ms; label: string } } | null;
+  /** Why the police look for the player, or null. */
+  wanted?(): string | null;
+  /** Somebody who is wanted was recognised there and is kept until a car comes. */
+  seen?(place: Place): void;
   /** They did not come to court, or ran. */
   want(input: { why: string; caseId?: Id }): void;
   /** A lawyer comes to where the player is held or heard. */

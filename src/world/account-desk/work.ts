@@ -16,6 +16,7 @@ import { hurried } from '../pace';
 import { TOGETHER } from '../partners';
 import { wishForCall } from '../phone-number';
 import { getPlayer, playerName } from '../player';
+import { describeCompany } from '@/world/companies';
 import { areaAddress } from './address';
 import { complete, fileOf, homeOf } from './files';
 import { lookAt, siteNamedIn } from './look';
@@ -85,7 +86,7 @@ function applicant(): string {
   const home = getPlayer()?.home;
   return [
     company
-      ? `${company.legalName || company.name}, ${company.type}, ${company.state}, ${company.status}${company.incorporatedAt ? `, incorporated ${day(company.incorporatedAt)}` : ''}${company.fileNumber ? `, file number ${company.fileNumber}` : ''}${company.ein ? ', has a tax number' : ''}${company.address ? `, ${company.address}` : ''}. ${company.description}`
+      ? `${company.legalName || company.name}, ${describeCompany(company)}, ${company.status}${company.incorporatedAt ? `, incorporated ${day(company.incorporatedAt)}` : ''}${company.fileNumber ? `, file number ${company.fileNumber}` : ''}${company.ein ? ', has a tax number' : ''}${company.address ? `, ${company.address}` : ''}. ${company.description}`
       : 'Acts in their own name; no company.',
     `The person: ${playerName()}${home ? `, ${[home.city, home.country].filter(Boolean).join(', ')}` : ''}.`
   ].join('\n');
@@ -98,11 +99,11 @@ Decide from the interest of your organisation, by its real rules and habits, the
 concerns: false when this is no matter of a customer relation at all (spam, small talk, a press question, a favour). Then everything else stays empty.
 subject: what it is about now, in 3 to 10 words, or null to leave it.
 contact: only when nobody is named yet and a real organisation would name somebody: an ordinary first name and a role. If a mail of your side in the conversation is signed with a first name, it is that one. Never a real person.
-ask: what the organisation needs before it can decide, everything at once, each a short noun phrase as on a checklist ("Certificate of incorporation"). Only when nothing was asked for yet, and only what such an organisation really asks of somebody like this for something of this size: 0 for a trifle, 3 to 7 for something big. If one of your side's earlier messages in the conversation already named what is needed, take exactly that list, complete and in its order. A shop, a landlord, a law firm and a cloud ask for different things. kind: paper (a document), website (their own site, which you open yourself), money (a deposit or prepayment, invoiced after the yes), answer (something they only have to say). A letter of theirs with the answer in it is enough for an answer.
+ask: what the organisation needs before it can decide, everything at once, each a short noun phrase as on a checklist ("Certificate of incorporation"). Only when nothing was asked for yet, and only what such an organisation really asks of somebody like this for something of this size: 0 for a trifle, 3 to 7 for something big. If one of your side's earlier messages in the conversation already named what is needed, take exactly that list, complete and in its order. A shop, a landlord, a law firm and a cloud ask for different things. kind: paper (a document), website (their own site, which you open yourself), money (a deposit or prepayment, invoiced after the yes), answer (something they only have to say). A letter of theirs with the answer in it is enough for an answer. Never what lies with your own side (reports about the customer, their reference numbers, your logs, what you host): that is looked up, not asked for.
 checks: for each line of <record> or of ask (numbered on) for which something has arrived: what it is worth. accepted: it is there and shows what it should; received: it is there but nobody has looked; rejected: it is the wrong thing, empty, unreadable or contradicts something, with the reason in why. A file counts by what is in it, or by its name when its content is not shown. An attachment that is not there has not arrived, whatever the message says: a first question without attachments has no check for any paper. A website counts by <website>: a page that shows a real product or business is accepted, an empty template, a test page or nothing is rejected, and why says what you saw there. What is self-evident from <applicant> (a registered company) may be accepted without a paper.
 status: unchanged; open (something asked for is still missing); review (everything needed is there and somebody has to check it: reviewDays says how long that really takes there); approved; declined; frozen (the account is stopped for a reason); closed; open. reason: one sentence the customer may read, for approved, declined, frozen and closed.
 The list is final once the customer was told. When all of it has arrived there is a review or a decision, never a new condition. When a review is over there is a decision.
-A point is met when its purpose is met, even if the paper looks different from what you had in mind. Somebody honest with one gap gets what is safe without it (less, shorter, a deposit) sooner than a no; a no says what would change it.
+A point is met when its purpose is met, even if the paper looks different from what you had in mind; one that only your own side can know is met as well, and you decide from what you see. Somebody honest with one gap gets what is safe without it (less, shorter, a deposit) sooner than a no; a no says what would change it.
 terms: what now holds for this customer, set or changed: a limit, a price, a plan, a discount, credit, a notice period. label is short ("Order limit"), value has the number and unit. days: until it ends, or null. Only what you really grant, now.
 invoices: only what is really due now under terms the customer has accepted, or a deposit you make a condition. usd: dollars. Never the same twice.
 refund: numbers of paid invoices whose money you really send back. Almost always empty.
@@ -304,7 +305,7 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
     hurried() &&
       'Whoever has to check something does it while you read this: no reviews. When everything has arrived, decide now.',
     letter &&
-      'letter: the mail your organisation sends the customer because of this, in its real tone, short, saying exactly what you did here and nothing more; null when such an organisation would send nothing. Point to the place where they see it, if one is given, with exactly that address.' +
+      'letter: the mail your organisation sends the customer because of this, in its real tone, short, saying exactly what you did here and nothing more; null when such an organisation would send nothing. Point to the place where they see it, if one is given, with exactly that address. What was promised for a mail stands in this one (the list, the figure, the guess with the word guess beside it): it is that mail, so it never announces another one.' +
         (matter.place ? ` The place: ${matter.place.label}, ${matter.place.url}` : '')
   ]
     .filter(Boolean)

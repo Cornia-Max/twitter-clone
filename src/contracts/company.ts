@@ -8,6 +8,10 @@ export interface Company {
   legalName: string;
   type: 'C Corporation' | 'LLC' | 'Public Benefit Corporation' | 'Sole Proprietorship';
   state: string;
+  /** Where it is registered: ISO code of a country, or 'US-WY' for a state. Without it: Delaware. */
+  country?: string;
+  /** Form of that country, see src/world/companies. `type` says what it behaves like. */
+  form?: string;
   status: CompanyStatus;
   sector: string;
   description: string;

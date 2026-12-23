@@ -11,7 +11,7 @@ import { billDocument } from '../../bill';
 import { subjectOf } from '../../bill/words';
 import { cash, round } from '../../engine/money';
 import { clockTime, day } from '../../engine/notices';
-import { outage, todayC } from '../../engine/power';
+import { lineOutage, outage, todayC } from '../../engine/power';
 import { billsOf, isDue, local, owedOn, tariffFor } from '../../engine/state';
 import { homeEnergy } from '../../engine/usage';
 import { Button, Card, Notice } from './look';
@@ -54,7 +54,8 @@ const Status = ({ bill }: { bill: LocalBill }): React.JSX.Element => {
 /** What is wrong right now, in the order that matters. */
 function Alerts({ account, go }: PageProps): React.JSX.Element | null {
   useNow(MINUTE / 2);
-  const down = account.kind === 'electricity' ? outage() : undefined;
+  const down =
+    account.kind === 'electricity' ? outage() : account.kind === 'internet' ? lineOutage() : undefined;
   if (account.status === 'cut')
     return (
       <Notice tone='bad'>
@@ -72,8 +73,8 @@ function Alerts({ account, go }: PageProps): React.JSX.Element | null {
   if (down)
     return (
       <Notice tone='bad'>
-        There is a power outage in your area: {down.cause}. Estimated restoration {day(down.expectedAt)},{' '}
-        {clockTime(down.expectedAt)}.{' '}
+        {down.line ? 'Internet is down in your area' : 'There is a power outage in your area'}: {down.cause}.
+        Estimated restoration {day(down.expectedAt)}, {clockTime(down.expectedAt)}.{' '}
         <Button tone='link' onClick={() => go('/account/outage')}>
           Outage status
         </Button>

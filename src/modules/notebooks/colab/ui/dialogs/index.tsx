@@ -1,6 +1,8 @@
 import { useView } from '../context';
+import { GitHubDialog } from './github';
 import { OpenDialog } from './open';
 import { PaletteDialog } from './palette';
+import { RevisionsDialog } from './revisions';
 import { RuntimeTypeDialog } from './runtime-type';
 import { SettingsDialog } from './settings';
 import {
@@ -10,7 +12,6 @@ import {
   NotebookSettingsDialog,
   ProblemDialog,
   QuestionDialog,
-  RevisionsDialog,
   SessionsDialog,
   ShareDialog,
   ShortcutsDialog,
@@ -28,6 +29,7 @@ export function Dialogs(): React.JSX.Element {
       {dialog === 'info' && <InfoDialog />}
       {dialog === 'palette' && <PaletteDialog />}
       {dialog === 'share' && <ShareDialog />}
+      {dialog === 'github' && <GitHubDialog />}
       {dialog === 'revisions' && <RevisionsDialog />}
       {dialog === 'sessions' && <SessionsDialog />}
       {dialog === 'custom-vm' && <CustomVmDialog />}

@@ -4,6 +4,8 @@ import { clock } from '@/kernel/clock';
 import { share } from '@/os/api';
 import { compact, count, duration, timeAgo } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media';
+import { SimMark } from '@/ui/sim-mark';
+import { useMovedTo } from '@/world/offices';
 import {
   block,
   isSubscriber,
@@ -219,6 +221,8 @@ function Actions({ account, view }: { account: XAccount; view: ProfileView }): R
 function Facts({ account }: { account: XAccount }): React.JSX.Element {
   const open = useOpenLink();
   const website = account.website;
+  // Whoever moved in this world stands there with the new town.
+  const moved = useMovedTo(account.actorId);
   return (
     <div className='mt-3 flex flex-wrap empty:hidden gap-x-3 gap-y-0.5 text-(--x-dim)'>
       {account.category && (
@@ -226,9 +230,10 @@ function Facts({ account }: { account: XAccount }): React.JSX.Element {
           <Icon name='article' size={18.75} /> {account.category}
         </span>
       )}
-      {account.location && (
+      {(moved ?? account.location) && (
         <span className='flex items-center gap-1'>
-          <Icon name='place' size={18.75} /> {account.location}
+          <Icon name='place' size={18.75} /> {moved ?? account.location}
+          {moved && <SimMark provenance='simulated' />}
         </span>
       )}
       {website && (

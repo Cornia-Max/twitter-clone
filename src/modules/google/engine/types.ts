@@ -19,6 +19,8 @@ declare module '@/contracts/comms' {
     /** Folder before it went to the bin or to spam. */
     cameFrom?: 'inbox' | 'archive' | 'sent' | 'drafts' | 'spam' | 'trash' | 'scheduled';
     trashedAt?: Ms;
+    /** Whether it wants papers is only looked at when somebody opens it. */
+    unasked?: boolean;
   }
 }
 

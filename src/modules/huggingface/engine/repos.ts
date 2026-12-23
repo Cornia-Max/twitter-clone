@@ -1,7 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { basename, normalizePath, vfs } from '@/kernel/vfs';
+import { vfs } from '@/kernel/vfs';
 import { deliverEmail } from '@/world/comms';
 import { LICENSES } from '../data/facets';
 import { cardProblems, libraryOf, pipelineOf, readCard, setMeta, tagsOf } from './card';
@@ -19,8 +19,10 @@ import {
 import { findSecrets } from './secrets';
 import { fingerprint, findToken, revokeToken } from './tokens';
 import { inspect, isLfs, isText, pointerSize } from './inspect';
-import { asPerson, belongs, me, owns, isPro } from './me';
+import { commitReal, deleteReal, gateReal, hideReal, hushReal, isReal, moveReal } from './real';
+import { asPerson, belongs, isPro, LOCKED, lockOf, me, owns } from './me';
 import { filePathProblem, nounOf, repoIdProblem, repoNameProblem } from './names';
+import { historyKey, onBranch } from './branches';
 import { commits, findRepo, hub, keyOf, liveRepos, pathOf, repos, tell, threads } from './state';
 import type { HubRepo, RepoType } from '@/contracts/hub';
 import type { Id, Ms } from '@/contracts/common';
@@ -50,11 +52,15 @@ export const canSee = (repo: RepoRecord, account = me()): boolean =>
   !repo.private || owns(repo.owner, account) || belongs(repo.owner, account);
 
 export const usedBytes = (list: { size: number }[]): number => list.reduce((sum, { size }) => sum + size, 0);
+/** With what its branches keep. */
+export const storedBytes = (repo: RepoRecord): number =>
+  usedBytes(repo.files) +
+  Object.values(repo.branches ?? {}).reduce((sum, { files }) => sum + usedBytes(files), 0);
 export const privateLimit = (): number => (isPro() ? 1000 : 100) * GB + hub.get().storageGrantGb * GB;
 export const privateUsed = (): number =>
   liveRepos()
     .filter((repo) => repo.private && owns(repo.owner))
-    .reduce((sum, repo) => sum + usedBytes(repo.files), 0);
+    .reduce((sum, repo) => sum + storedBytes(repo), 0);
 
 /** Likes the player gave themselves count like everybody's. */
 export const likesOf = (repo: RepoRecord, now: Ms = clock.now()): number =>
@@ -74,6 +80,7 @@ export function toHubRepo(repo: RepoRecord): HubRepo {
     likes: likesOf(repo, now),
     downloads: lastMonth(repo.growth, now),
     trendingScore: trendingAt(repo.growth, now),
+    head: repo.head,
     tags: tagsOf(type, repo.meta, repo.files, repo.inspection),
     pipeline: type === 'model' ? pipelineOf(repo.meta, repo.inspection) : undefined,
     library: type === 'model' ? libraryOf(repo.meta, repo.files) : undefined,
@@ -202,6 +209,7 @@ export function createRepo(input: NewRepo): Outcome<{ repo: RepoRecord }> {
       return no(
         `403 Forbidden: You don't have the rights to create a ${nounOf(input.type).toLowerCase()} under the namespace "${owner}".`
       );
+    if (lockOf(account)) return no(LOCKED);
   }
   if (findRepo(input.type, input.id))
     return no(`You already created this ${nounOf(input.type).toLowerCase()} repo`);
@@ -294,9 +302,11 @@ export interface CommitInput {
   artifactId?: Id;
   /** Setting up, not news. */
   quiet?: boolean;
+  /** Left out: main. */
+  branch?: string;
 }
 
-const history = (repo: RepoRecord): string => `${repo.volume}_history`;
+const history = (repo: RepoRecord): string => `${repo.base ?? repo.volume}_history`;
 
 /** Keeps one version of a text file and returns its address. */
 async function keep(repo: RepoRecord, text: string): Promise<string> {
@@ -311,10 +321,14 @@ export const readFile = (repo: RepoRecord, path: string): Promise<string> =>
   vfs.readText(repo.volume, `/${path}`);
 
 export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha: string }>> {
+  if (isReal(key)) return commitReal(key, { author: asPerson(), ...input });
   return inOrder(key, async () => {
-    const repo = repos.get().byKey[key];
-    if (!repo || repo.deletedAt) return no('404 Client Error: Repository Not Found');
+    const main = repos.get().byKey[key];
+    if (!main || main.deletedAt) return no('404 Client Error: Repository Not Found');
+    const repo = onBranch(main, input.branch);
+    if (!repo) return no(`404 Client Error: Invalid rev id: ${input.branch}`);
     if (repo.disabled) return no('403 Forbidden: Access to this repository is disabled.');
+    if ((!input.author || input.author.provenance === 'player') && lockOf()) return no(LOCKED);
     const add = input.add ?? [];
     for (const { path } of add) {
       const problem = filePathProblem(path);
@@ -331,6 +345,8 @@ export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha:
     const files = new Map(repo.files.map((file) => [file.path, file]));
     const changes: CommitChange[] = [];
     const exposed: { file: string; text: string }[] = [];
+    /** The disk changes only once nothing can be refused any more. */
+    const work: (() => Promise<unknown>)[] = [];
 
     for (const upload of add) {
       const content = await contentOf(upload);
@@ -342,7 +358,7 @@ export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha:
       const before = wasText ? await readFile(repo, upload.path).catch(() => undefined) : undefined;
       const after = !nominal && isText(upload.path, size) ? asText(content) : undefined;
       if (old && before !== undefined && before === after) continue;
-      await vfs.write(repo.volume, `/${upload.path}`, content);
+      work.push(async () => vfs.write(repo.volume, `/${upload.path}`, await contentOf(upload)));
       if (after !== undefined) exposed.push({ file: upload.path, text: after });
       files.set(upload.path, {
         path: upload.path,
@@ -376,7 +392,7 @@ export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha:
           before: text === undefined ? undefined : await keep(repo, text)
         });
         files.delete(file.path);
-        await vfs.rm(repo.volume, `/${file.path}`).catch(() => undefined);
+        work.push(() => vfs.rm(repo.volume, `/${file.path}`).catch(() => undefined));
       }
     if (input.rename) {
       const { from, to } = input.rename;
@@ -385,7 +401,7 @@ export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha:
       if (!file) return no(`Entry not found: ${from}`);
       if (problem) return no(problem);
       if (files.has(to)) return no('A file with the same name already exists');
-      await vfs.move(repo.volume, `/${from}`, `/${to}`);
+      work.push(() => vfs.move(repo.volume, `/${from}`, `/${to}`));
       files.delete(from);
       files.set(to, { ...file, path: to, sha });
       changes.push({ path: to, from, kind: 'renamed', sizeBefore: file.size, sizeAfter: file.size });
@@ -402,8 +418,8 @@ export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha:
       return no(
         '403 Forbidden: Private repository storage limit reached, please upgrade your plan to increase your private storage limit.'
       );
+    for (const change of work) await change();
     const readme = files.has('README.md') ? (readmeText ?? repo.readme) : undefined;
-    const inspection = repo.type === 'model' ? await inspect(repo.volume, list) : {};
     const at = input.at ?? clock.now();
     const entry: Commit = {
       sha,
@@ -414,7 +430,17 @@ export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha:
       changes,
       pr: input.pr
     };
-    commits.set((s) => void (s.byKey[key] ??= []).unshift(entry));
+    commits.set((s) => void (s.byKey[historyKey(key, input.branch)] ??= []).unshift(entry));
+    const { branch } = input;
+    if (repo.base && branch) {
+      repos.set((s) => {
+        const target = s.byKey[key]?.branches?.[branch];
+        if (target) Object.assign(target, { files: list, readme, head: sha, updatedAt: at });
+      });
+      if (repo.by === 'player' && !repo.private) scan(repo, exposed, at);
+      return { ok: true, sha };
+    }
+    const inspection = repo.type === 'model' ? await inspect(repo.volume, list) : {};
     const first = !hasWork(repo.files) && hasWork(list);
     repos.set((s) => {
       const record = s.byKey[key];
@@ -514,9 +540,10 @@ const patchRepo = (key: RepoKey, recipe: (repo: RepoRecord) => void): void =>
   });
 
 export function setVisibility(key: RepoKey, makePrivate: boolean): Outcome {
+  if (isReal(key)) return hideReal(key, makePrivate);
   const repo = repos.get().byKey[key];
   if (!repo) return no('Repository not found');
-  if (makePrivate && !repo.private && privateUsed() + usedBytes(repo.files) > privateLimit())
+  if (makePrivate && !repo.private && privateUsed() + storedBytes(repo) > privateLimit())
     return no(
       'Private repository storage limit reached, please upgrade your plan to increase your private storage limit.'
     );
@@ -541,20 +568,26 @@ export function setVisibility(key: RepoKey, makePrivate: boolean): Outcome {
 }
 
 export const setGated = (key: RepoKey, gated: RepoRecord['gated']): void =>
-  patchRepo(key, (r) => void (r.gated = gated));
+  isReal(key) ? gateReal(key, gated) : patchRepo(key, (r) => void (r.gated = gated));
 export const setDiscussionsOff = (key: RepoKey, off: boolean): void =>
-  patchRepo(key, (r) => void (r.discussionsOff = off));
-export const setHardware = (key: RepoKey, hardware: string): void =>
-  patchRepo(key, (r) => void (r.hardware = hardware));
+  isReal(key) ? hushReal(key, off) : patchRepo(key, (r) => void (r.discussionsOff = off));
 
 /** Rename or transfer. The old address keeps leading here. */
-export function moveRepo(key: RepoKey, toId: string): Outcome<{ repo: RepoRecord }> {
+export function moveRepo(
+  key: RepoKey,
+  toId: string,
+  /** Whoever moves it, or the namespaces they may move it to. */
+  by: ReturnType<typeof me> | string[] = me()
+): Outcome<{ repo?: RepoRecord }> {
+  const mayUse = (space: string): boolean =>
+    Array.isArray(by) ? by.some((own) => own.toLowerCase() === space.toLowerCase()) : owns(space, by);
+  if (isReal(key)) return moveReal(key, toId, mayUse(toId.split('/')[0]) ? [toId.split('/')[0]] : []);
   const repo = repos.get().byKey[key];
   if (!repo) return no('Repository not found');
   const [owner, name = ''] = toId.split('/');
   const problem = repoNameProblem(name);
   if (problem) return no(problem);
-  if (repo.by === 'player' && !owns(owner))
+  if (repo.by === 'player' && !mayUse(owner))
     return no(`You don't have the rights to move a repo to "${owner}"`);
   const next = keyOf(repo.type, toId);
   if (next !== key && findRepo(repo.type, toId))
@@ -568,8 +601,10 @@ export function moveRepo(key: RepoKey, toId: string): Outcome<{ repo: RepoRecord
   });
   if (next !== key) {
     commits.set((s) => {
-      s.byKey[next] = s.byKey[key] ?? [];
-      delete s.byKey[key];
+      for (const from of [key, ...Object.keys(repo.branches ?? {}).map((name) => historyKey(key, name))]) {
+        s.byKey[next + from.slice(key.length)] = s.byKey[from] ?? [];
+        delete s.byKey[from];
+      }
     });
     threads.set((s) => {
       for (const thread of Object.values(s.byId)) if (thread.key === key) thread.key = next;
@@ -585,6 +620,7 @@ export function moveRepo(key: RepoKey, toId: string): Outcome<{ repo: RepoRecord
 
 /** The bytes go, the record stays for as long as Hugging Face could restore it. */
 export function deleteRepo(key: RepoKey): void {
+  if (isReal(key)) return deleteReal(key);
   const repo = repos.get().byKey[key];
   if (!repo) return;
   const now = clock.now();
@@ -606,57 +642,16 @@ export function restoreRepo(key: RepoKey): Outcome {
   return { ok: true };
 }
 
-export function disableRepo(key: RepoKey, reason: string): void {
+export function disableRepo(
+  key: RepoKey,
+  reason: string,
+  more: Pick<NonNullable<RepoRecord['disabled']>, 'cause' | 'noticeUrl'> = {}
+): void {
   const now = clock.now();
   patchRepo(key, (r) => {
-    r.disabled = { reason, at: now };
+    r.disabled = { reason: reason.charAt(0).toUpperCase() + reason.slice(1), at: now, ...more };
     r.growth = stop(r.growth, now);
   });
-}
-
-/* ----------------------------------------------------- uploads ------------------------------------------------------ */
-
-export async function uploadFolder(input: {
-  repoId: string;
-  type: RepoType;
-  volume: string;
-  dir: string;
-  message: string;
-  artifactId?: Id;
-  sizes?: Record<string, number>;
-  as?: ReturnType<typeof me>;
-}): Promise<{ ok: true; commit: string } | { ok: false; error: string }> {
-  const account = input.as === undefined ? me() : input.as;
-  const repo = findRepo(input.type, input.repoId);
-  if (!repo)
-    return no(
-      `404 Client Error: Not Found for url: https://huggingface.co/api/${input.type}s/${input.repoId}/preupload/main`
-    );
-  if (!owns(repo.owner, account))
-    return no(
-      `403 Forbidden: Forbidden: pass \`create_pr=1\` as a query parameter to create a Pull Request.\nCannot access content at: https://huggingface.co/api/${input.type}s/${repo.id}/commit/main.\nMake sure your token has the correct permissions.`
-    );
-  const dir = normalizePath(input.dir);
-  const stat = await vfs.stat(input.volume, dir);
-  if (!stat) return no(`Provided path: '${input.dir}' is not a directory`);
-  const found =
-    stat.type === 'file' ? [stat] : (await vfs.tree(input.volume, dir)).filter(({ type }) => type === 'file');
-  const add = found
-    .map((file) => {
-      const path =
-        stat.type === 'file' ? basename(file.path) : file.path.slice(dir === '/' ? 1 : dir.length + 1);
-      return { path, from: { volume: input.volume, path: file.path }, size: input.sizes?.[path] };
-    })
-    .filter(({ path }) => !/^(\.git|\.cache)\//.test(path));
-  const done = await commit(repo.key, {
-    title: input.message,
-    add,
-    author: asPerson(account),
-    artifactId: input.artifactId
-  });
-  return done.ok
-    ? { ok: true, commit: `https://huggingface.co${pathOf(repo.type, repo.id)}/commit/${done.sha}` }
-    : done;
 }
 
 /* ------------------------------------------------- leaked credentials ----------------------------------------------- */

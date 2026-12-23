@@ -2,33 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, ChevronDown, Plus, X } from 'lucide-react';
 import { companies } from '@/world/company';
+import { bareName, daysText, formOf, insideOf, local, refreshRates } from '@/world/companies';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { listPaymentSources, PayWith, sameSource } from '@/ui/pay-with';
 import { Spinner } from '@/ui/spinner';
-import {
-  chooseLogo,
-  drawLogo,
-  editDraft,
-  file,
-  homeAddress,
-  kindIn,
-  legalNameOf,
-  plainName,
-  register
-} from '../engine';
+import { chooseLogo, drawLogo, editDraft, file, homeAddress, kindIn, plainName, register } from '../engine';
+import { costsOf, daysOf, formIn, missingIn, placeOf, sheetOfDraft } from '../engine/abroad';
 import { groundFor } from '../engine/colour';
 import { desk, newDraft } from '../engine/state';
+import { Both, Forms, Wants } from './abroad/form';
+import { Where, WhereLine } from './abroad/where';
 import { Ideas } from './ideas';
 import { LogoButton } from './logo-button';
 import { FILL, FOCUS, LINE, LookContext, QUIET, SURFACE, useLook } from './look';
-import { useNameCheck, Verdict } from './name-check';
+import { fullName, useNameCheck, Verdict } from './name-check';
 import { Link, Primary } from './parts';
 import { Ways } from './run/ways';
 import { Sign } from './sign';
 import { Stage } from './stage';
 import type { PaySource } from '@/contracts/money';
 import type { Kind } from '../engine/state';
+import type { Sheet as Country } from '@/world/companies';
 
 const KINDS: { id: Kind; title: string; text: string }[] = [
   { id: 'LLC', title: 'LLC', text: 'You own it directly. Few rules, simple taxes.' },
@@ -48,7 +43,7 @@ export function Create({
   onBack,
   onRun
 }: {
-  onFiled: () => void;
+  onFiled: (companyId: string) => void;
   onBack?: () => void;
   onRun: () => void;
 }): React.JSX.Element {
@@ -60,25 +55,33 @@ export function Create({
   const [source, setSource] = useState<PaySource | null>(null);
   const [more, setMore] = useState(false);
   const [ideas, setIdeas] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [trouble, setTrouble] = useState('');
   const [unsigned, setUnsigned] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
   const signBox = useRef<HTMLDivElement>(null);
-  const check = useNameCheck(name, kind);
-  const look = useLook(plainName(name), logo?.colour);
+  const place = placeOf(draft);
+  const sheet = sheetOfDraft(draft);
+  const form = sheet && formOf(sheet, draft.form);
+  const abroad = sheet && { sheet, form: form!.id };
+  const check = useNameCheck(name, kind, undefined, abroad);
+  const typed = sheet ? bareName(sheet, name) : plainName(name);
+  const look = useLook(typed, logo?.colour);
   const mine = companies.use((s) => ({ count: Object.keys(s.items).length })).count;
 
   // What was typed is there again after a call or a reload; an id of its own keeps drawings apart.
   useEffect(() => {
     if (!desk.get().draft) editDraft({});
+    void refreshRates();
   }, []);
 
   const office = register();
-  const costs = office?.cost('formation', kind) ?? [];
+  const costs: { label: string; cents: number; note?: string }[] = sheet
+    ? costsOf(draft, sheet)
+    : (office?.cost('formation', kind) ?? []);
   const total = costs.reduce((sum, { cents }) => sum + cents, 0);
   const signed = strokes === null ? !!draft.signature.trim() : strokes.length > 40;
-  const typed = plainName(name);
 
   const edit = (patch: Parameters<typeof editDraft>[0]): void => {
     setTrouble('');
@@ -90,6 +93,8 @@ export function Create({
       if (!typed) setTrouble('Type a name first.');
       return nameField.current?.focus();
     }
+    const missing = sheet && missingIn(draft, sheet);
+    if (missing) return setTrouble(missing);
     if (!signed) {
       setUnsigned(true);
       setTrouble('It needs your signature.');
@@ -108,22 +113,26 @@ export function Create({
       strokes
     );
     setBusy(false);
-    if (result.ok) onFiled();
+    if (result.ok) onFiled(result.companyId);
     else setTrouble(result.message);
   };
 
   const face = {
     name: typed,
-    legalName: legalNameOf(name, kind),
+    legalName: fullName(name, kind, abroad),
     logo,
     colour: logo?.colour ?? (typed ? groundFor(typed) : '#4a5464'),
     what: draft.what.trim()
   };
   const second = draft.second;
   const summary = [
-    kind === 'LLC' ? 'LLC' : 'Inc.',
-    'Delaware',
-    second?.name.trim() ? `you and ${second.name.trim()}` : 'all yours'
+    form ? form.short : kind === 'LLC' ? 'LLC' : 'Inc.',
+    ...(sheet ? [] : ['Delaware']),
+    draft.parent
+      ? 'owned by your company'
+      : second?.name.trim()
+        ? `you and ${second.name.trim()}`
+        : 'all yours'
   ].join(', ');
   return (
     <LookContext value={look}>
@@ -151,6 +160,7 @@ export function Create({
             <Stage
               face={face}
               kind={kind}
+              country={sheet}
               signature={draft.signature}
               strokes={strokes}
               handle={typed.replace(/[^A-Za-z0-9_]+/g, '').slice(0, 15)}
@@ -189,11 +199,16 @@ export function Create({
                   enterKeyHint='next'
                   onChange={(event) => {
                     const { value } = event.target;
-                    edit({ name: value, ...(kindIn(value) && { kind: kindIn(value)! }) });
+                    edit({
+                      name: value,
+                      ...(sheet
+                        ? formIn(sheet, value) && { form: formIn(sheet, value)!.id }
+                        : kindIn(value) && { kind: kindIn(value)! })
+                    });
                   }}
                   className='w-full bg-transparent py-1 text-[27px] leading-9 font-semibold tracking-[-0.025em] outline-none placeholder:text-[#767e8c]'
                 />
-                <Verdict typed={name} kind={kind} check={check} />
+                <Verdict typed={name} kind={kind} check={check} abroad={abroad} />
                 {!typed && (
                   <Link className='-mt-4 self-start' onClick={() => setIdeas(true)}>
                     Suggest names
@@ -211,6 +226,17 @@ export function Create({
               onChange={(event) => edit({ what: event.target.value })}
               className={cn(FIELD, 'mt-5')}
             />
+
+            <div className='mt-3'>
+              <WhereLine place={place} onClick={() => setChoosing(true)} />
+            </div>
+            {sheet && (
+              <>
+                <p className={cn('mt-3 px-1 text-[14px] leading-5', QUIET)}>{sheet.who}</p>
+                <Forms sheet={sheet} draft={draft} edit={edit} />
+                <Wants sheet={sheet} draft={draft} edit={edit} />
+              </>
+            )}
 
             <div ref={signBox} className='mt-5'>
               <Sign
@@ -240,7 +266,7 @@ export function Create({
                   className={cn('shrink-0 transition-transform', QUIET, more && 'rotate-180')}
                 />
               </button>
-              {more && <More draft={draft} edit={edit} />}
+              {more && <More draft={draft} sheet={sheet} edit={edit} />}
             </div>
 
             <PayWith
@@ -269,12 +295,19 @@ export function Create({
                     {label}
                     {note && <span className={cn('block text-[13px] leading-[18px]', QUIET)}>{note}</span>}
                   </dt>
-                  <dd className='tabular-nums'>{usd(cents)}</dd>
+                  <dd className='text-right tabular-nums'>
+                    {sheet ? <Both cents={cents} currency={sheet.currency} /> : usd(cents)}
+                  </dd>
                 </div>
               ))}
             </dl>
             <p className={cn('mt-3 text-[13px] leading-[18px]', QUIET)}>
-              {office &&
+              {sheet &&
+                `It exists ${daysOf(draft, sheet) ? `in about ${daysText(daysOf(draft, sheet))}` : 'the same day'}. After that, every year: ${sheet.duties
+                  .map(({ title, fee }) => `${title}${fee ? `, ${local(fee, sheet.currency)}` : ''}`)
+                  .join('; ')}. ${sheet.profit.text} goes to the ${sheet.taxOffice}. `}
+              {!sheet &&
+                office &&
                 `Every year after that: ${office
                   .yearly(kind)
                   .map(({ label, cents }) => `${whole(cents)} ${label}`)
@@ -306,11 +339,23 @@ export function Create({
           </Primary>
         </div>
       </div>
+      {choosing && (
+        <Where
+          at={place}
+          onClose={() => setChoosing(false)}
+          onPick={(next) => {
+            setChoosing(false);
+            if (next !== place)
+              edit({ place: next, form: undefined, capital: undefined, wants: undefined, name: typed });
+          }}
+        />
+      )}
       {ideas && (
         <Ideas
           what={draft.what}
           tried={name}
           kind={kind}
+          country={sheet}
           onClose={() => setIdeas(false)}
           onPick={(picked) => {
             setIdeas(false);
@@ -324,15 +369,17 @@ export function Create({
 
 function More({
   draft,
+  sheet,
   edit
 }: {
   draft: ReturnType<typeof newDraft>;
+  sheet?: Country;
   edit: (patch: Parameters<typeof editDraft>[0]) => void;
 }): React.JSX.Element {
   const { kind, second } = draft;
   return (
     <div className='space-y-5 pt-1 pb-5'>
-      <fieldset>
+      <fieldset className={cn(sheet && 'hidden')}>
         <legend className='mb-1.5 text-[15px] font-semibold'>Kind</legend>
         <div className='grid grid-cols-2 gap-2'>
           {KINDS.map(({ id, title, text }) => (
@@ -367,10 +414,12 @@ function More({
           className={FIELD}
         />
         <span className={cn('mt-1.5 block text-[14px] leading-5', QUIET)}>
-          Where you work from. The company itself is registered in Delaware, from any country.
+          {sheet
+            ? `Where you work from. The company itself sits in ${insideOf(sheet)}.`
+            : 'Where you work from. The company itself is registered in Delaware, from any country.'}
         </span>
       </label>
-      {kind === 'C Corporation' && (
+      {!sheet && kind === 'C Corporation' && (
         <label className='block'>
           <span className='mb-1.5 block text-[15px] font-semibold'>Shares</span>
           <input
@@ -384,6 +433,7 @@ function More({
           />
         </label>
       )}
+      <Parent draft={draft} edit={edit} />
       {second ? (
         <fieldset>
           <div className='mb-1.5 flex items-center justify-between'>
@@ -429,5 +479,42 @@ function More({
         </Link>
       )}
     </div>
+  );
+}
+
+/** Whoever has a company already can put the new one under it. */
+function Parent({
+  draft,
+  edit
+}: {
+  draft: ReturnType<typeof newDraft>;
+  edit: (patch: Parameters<typeof editDraft>[0]) => void;
+}): React.JSX.Element | null {
+  const { items } = companies.use((s) => ({ items: s.items }));
+  const mine = Object.values(items).filter(({ status }) => status === 'active' || status === 'delinquent');
+  if (!mine.length) return null;
+  return (
+    <label className='block'>
+      <span className='mb-1.5 block text-[15px] font-semibold'>Owned by</span>
+      <span className='relative block'>
+        <select
+          value={draft.parent ?? ''}
+          onChange={(event) => edit({ parent: event.target.value || undefined })}
+          className={cn(FIELD, 'appearance-none pr-11')}
+        >
+          <option value=''>You</option>
+          {mine.map(({ id, legalName }) => (
+            <option key={id} value={id}>
+              {legalName}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          size={18}
+          aria-hidden
+          className={cn('pointer-events-none absolute top-1/2 right-4 -translate-y-1/2', QUIET)}
+        />
+      </span>
+    </label>
   );
 }

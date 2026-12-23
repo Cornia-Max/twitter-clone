@@ -33,6 +33,8 @@ export interface Trip extends TravelOption {
   turnedBack?: boolean;
   /** Somebody else drives and decides: 'Police car', 'Ambulance'. */
   takenBy?: string;
+  /** Part of a booked trip, see ./journey. */
+  journey?: { id: Id; way: 'out' | 'back' };
 }
 
 /** An appointment as this module keeps it. */

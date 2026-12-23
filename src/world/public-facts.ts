@@ -28,6 +28,18 @@ people lists real people known to work there or to have founded it, so that nobo
 export const NUMBERS = ['customers', 'revenue', 'costs', 'staff', 'cash', 'growthPercent'] as const;
 export type NumberKey = (typeof NUMBERS)[number];
 
+const Numbers = z
+  .array(
+    z.object({
+      of: z.enum(NUMBERS),
+      value: z.number(),
+      kind: z.enum(['public', 'estimate']),
+      basis: z.string().describe('under 25 words'),
+      source: z.number().nullable().describe('number of the source')
+    })
+  )
+  .describe('all six, each once; what no source says is an "estimate", never left out and never zero');
+
 const Facts = z.object({
   description: z.string().describe('two factual sentences'),
   tagline: z.string().describe('under 10 words, how it describes itself'),
@@ -37,17 +49,7 @@ const Facts = z.object({
   investors: z.array(z.string()),
   products: z.array(z.object({ name: z.string(), what: z.string() })).describe('2 to 7'),
   unit: z.string(),
-  numbers: z
-    .array(
-      z.object({
-        of: z.enum(NUMBERS),
-        value: z.number(),
-        kind: z.enum(['public', 'estimate']),
-        basis: z.string().describe('under 25 words'),
-        source: z.number().nullable().describe('number of the source')
-      })
-    )
-    .describe('each once'),
+  numbers: Numbers,
   servingPercent: z.number().describe('0 to 95, part of revenue that serving customers costs'),
   others: z
     .array(
@@ -166,6 +168,8 @@ export const knownFacts = (id: Id): Known | undefined => {
   return known && clock.now() - known.at < FRESH ? known : undefined;
 };
 
+const ESSENTIAL: NumberKey[] = ['revenue', 'costs', 'staff', 'cash'];
+
 const running = new Map<Id, Promise<Known>>();
 /** `books`: a company that exists only here has no public side, only what its seller showed. */
 export function factsAbout(actor: Subject, lane: 'live' | 'react', books?: string): Promise<Known> {
@@ -186,6 +190,23 @@ export function factsAbout(actor: Subject, lane: 'live' | 'react', books?: strin
       prompt: `${worldBrief({ only: ['market'], news: 3 })}\n<company>\n${actor.name}${actor.website ? `, ${hostOf(actor.website)}` : ''}${actor.real ? '' : ' (exists only in this world)'}\n</company>\n<sources>\n${found.text || 'Nothing was found.'}\n</sources>`,
       schema: Facts
     });
+    // The books of a company cannot run on nothing: what was left out is asked for once more, by itself.
+    const open = ESSENTIAL.filter((key) => !facts.numbers.some((n) => n.of === key && n.value > 0));
+    if (open.length && actor.real) {
+      const more = await brain
+        .json({
+          task: 'hq.facts.numbers',
+          lane,
+          system: `${FACTS}\nThis time only the numbers that are missing in the file: ${open.join(', ')}. The file belongs to a game and is shown as an estimate, so none may stay empty and none may be zero: work each one out from what the sources say, from the staff, the prices, the valuation or comparable organisations, and say how in basis.`,
+          prompt: `<company>\n${actor.name}: ${facts.description}\n${facts.numbers.map((n) => `${n.of}: ${n.value}`).join(', ')}\n${facts.others.map((o) => `${o.label}: ${o.value}`).join(', ')}\n</company>\n<sources>\n${found.text || 'Nothing was found.'}\n</sources>`,
+          schema: z.object({ numbers: Numbers })
+        })
+        .catch(() => null);
+      facts.numbers = [
+        ...facts.numbers.filter(({ of }) => !open.includes(of)),
+        ...(more?.numbers.filter(({ of, value }) => open.includes(of) && value > 0) ?? [])
+      ];
+    }
     const file: Known = { at: clock.now(), facts, sources: found.sources };
     if (books === undefined) publicFacts.set((s) => void (s.byId[actor.id] = file));
     return file;

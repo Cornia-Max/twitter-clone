@@ -7,6 +7,7 @@ import { failureCode, request } from '../host/network';
 import { Fatal, options } from '../host/proc';
 import { globToRegex } from '../lang/glob';
 import { bodyBytes } from './net';
+import { repoCommand } from './hub-repos';
 import { said, table, tqdm } from './util';
 import type { Proc, Program } from '../host/proc';
 import type { HubFile, HubService, RepoType } from '@/contracts/hub';
@@ -117,9 +118,13 @@ interface Listing {
 }
 async function listing(p: Proc, id: string, type: RepoType, token?: string | null): Promise<Listing | null> {
   const hub = await hubHere(p, token);
-  const commit = Array.from({ length: 5 }, (_, i) => hash(`${id}:${i}`).toString(16).padStart(8, '0'))
-    .join('')
-    .slice(0, 40);
+  // Another commit, another folder: what was changed since the last download is fetched again.
+  const change = hub?.changed?.(id, type);
+  const commit =
+    change?.sha ??
+    Array.from({ length: 5 }, (_, i) => hash(`${id}:${i}`).toString(16).padStart(8, '0'))
+      .join('')
+      .slice(0, 40);
   const repo = await p.race(hub?.repo(id, type).catch(() => null) ?? Promise.resolve(null));
   if (repo)
     return {
@@ -195,6 +200,21 @@ export async function download(p: Proc, input: Download): Promise<string> {
       1,
       false
     );
+  if (found.gated && user) {
+    const access = (await hubHere(p, token))?.access(repo, type);
+    if (access !== 'granted')
+      throw new Fatal(
+        `Access denied. This repository requires approval.\n403 Client Error.\n\nCannot access gated repo for url https://huggingface.co/${webPath(type, repo)}/resolve/main/config.json.\n${
+          access === 'pending'
+            ? `Your request to access ${type} ${repo} is awaiting a review from the repo authors.`
+            : access === 'rejected'
+              ? `Your request to access ${type} ${repo} has been rejected by the repo's authors.`
+              : `Access to ${type} ${repo} is restricted and you are not in the authorized list. Visit https://huggingface.co/${webPath(type, repo)} to ask for access.`
+        }`,
+        1,
+        false
+      );
+  }
   const revision = /^(?:main|refs\/heads\/main|HEAD|)$/.test(input.revision ?? '') ? 'main' : input.revision!;
   if (revision !== 'main' && found.volume) {
     const then = await p.race((await hubHere(p, token))?.at?.(repo, type, revision) ?? Promise.resolve(null));
@@ -204,7 +224,13 @@ export async function download(p: Proc, input: Download): Promise<string> {
         1,
         false
       );
-    found = { ...found, files: then.files, texts: then.texts, commit: then.sha };
+    found = {
+      ...found,
+      files: then.files,
+      texts: then.texts,
+      commit: then.sha,
+      volume: then.volume ?? found.volume
+    };
   }
   const match = (globs: string[], path: string): boolean =>
     globs.some((g) => globToRegex(g.replace(/\/$/, '/*')).test(path) || globToRegex(g).test(basename(path)));
@@ -270,7 +296,7 @@ export async function download(p: Proc, input: Download): Promise<string> {
         throw new Fatal('OSError: [Errno 28] No space left on device', 1, false);
       }
       if (await p.fs.exists(part)) await p.fs.rm(part);
-      await store(p, { repo, type, file, path, volume: found.volume, text, revision });
+      await store(p, { repo, type, file, path, volume: found.volume, text, revision, token });
     }
     done++;
     if (bars && files.length > 1) p.err(`\r\x1b[K${overall()}`);
@@ -289,7 +315,8 @@ async function store(
     path,
     volume,
     text,
-    revision
+    revision,
+    token
   }: {
     repo: string;
     type: RepoType;
@@ -298,6 +325,7 @@ async function store(
     volume?: string;
     text?: string;
     revision: string;
+    token?: string | null;
   }
 ): Promise<void> {
   if (text !== undefined) return p.fs.save(path, text);
@@ -310,6 +338,7 @@ async function store(
       try {
         const answer = await p.race(
           request(p.host, {
+            ...(token && { headers: { authorization: `Bearer ${token}` } }),
             url: `https://huggingface.co/${webPath(type, repo)}/resolve/${encodeURIComponent(revision)}/${file.path.split('/').map(encodeURIComponent).join('/')}`
           })
         );
@@ -326,6 +355,21 @@ async function store(
     );
   }
   if (file.size > ((await p.fs.stat(path))?.stored ?? 0)) await p.fs.setNominalSize(path, file.size);
+}
+
+/** For what only somebody with an account may do. */
+async function signIn(p: Proc, given?: string): Promise<{ hub: HubService; username: string }> {
+  const token = given ?? (await hubToken(p));
+  const hub = await hubHere(p, token);
+  if (!hub) throw offline();
+  const user = token ? hub.verifyToken(token) : null;
+  if (!user)
+    throw new Fatal(
+      '401 Client Error: Unauthorized for url: https://huggingface.co/api/whoami-v2\nInvalid username or password.',
+      1,
+      false
+    );
+  return { hub, username: user.username };
 }
 
 async function upload(p: Proc, args: string[]): Promise<number> {
@@ -377,9 +421,24 @@ async function upload(p: Proc, args: string[]): Promise<number> {
       false
     );
   const stat = await p.statOf(local);
+  const branch = typeof opts.revision === 'string' ? opts.revision.replace(/^refs\/heads\//, '') : 'main';
   if (!(await hub.repo(repoId, type))) {
+    if (opts.pr)
+      throw new Fatal(
+        `404 Client Error: Not Found for url: https://huggingface.co/api/${type}s/${repoId}/preupload/main`,
+        1,
+        false
+      );
     const made = hub.createRepo({ id: repoId, type, private: !!opts.private });
     if (!made.ok) throw new Fatal(made.error, 1, false);
+  }
+  if (
+    branch !== 'main' &&
+    !opts.pr &&
+    !hub.refs?.(repoId, type)?.branches.some(({ name }) => name === branch)
+  ) {
+    const made = await hub.createBranch?.({ repoId, type, name: branch });
+    if (made && !made.ok) throw new Fatal(made.error, 1, false);
   }
   const files: { path: string; name: string; size: number; stored: number }[] = [];
   const include = all.include ?? [];
@@ -435,6 +494,10 @@ async function upload(p: Proc, args: string[]): Promise<number> {
     !(await p.fs.exists(`${stat.path}/.git`));
   if (!direct)
     for (const f of files) await vfs.write(spot.volume, `${staging}/${f.name}`, await p.fs.read(f.path));
+  // What `--delete` takes away: old files that this upload does not bring again.
+  const gone = opts.delete
+    ? ((await hub.repo(repoId, type))?.files ?? []).filter(({ path }) => !files.some((f) => f.name === path))
+    : [];
   try {
     const artifact = tryService('ml')
       ?.artifacts()
@@ -450,15 +513,25 @@ async function upload(p: Proc, args: string[]): Promise<number> {
             ? opts.message
             : `Upload ${stat.type === 'dir' ? 'folder' : files[0].name} using huggingface_hub`,
         artifactId: artifact?.id,
+        body: typeof opts.description === 'string' ? opts.description : undefined,
+        branch,
+        createPr: !!opts.pr,
+        remove: (all.delete ?? []).flatMap((glob) =>
+          gone.filter(({ path }) => globToRegex(glob.replace(/\/$/, '/*')).test(path)).map(({ path }) => path)
+        ),
         sizes: Object.fromEntries(files.filter((f) => f.size !== f.stored).map((f) => [f.name, f.size]))
       })
     );
     if (!result.ok) throw new Fatal(result.error, 1, false);
+    if (result.pull) {
+      p.line(result.pull);
+      return 0;
+    }
   } finally {
     if (!direct) await vfs.rm(spot.volume, staging).catch(() => undefined);
   }
   p.line(
-    `https://huggingface.co/${webPath(type, repoId)}/${stat.type === 'dir' ? `tree/main/${inRepo ?? '.'}` : `blob/main/${files[0].name}`}`
+    `https://huggingface.co/${webPath(type, repoId)}/${stat.type === 'dir' ? `tree/${branch}/${inRepo ?? '.'}` : `blob/${branch}/${files[0].name}`}`
   );
   return 0;
 }
@@ -564,7 +637,11 @@ export const hf: Program = async (p) => {
     case 'repo':
     case 'repos': {
       const [action, ...more] = args;
-      if (action !== 'create') break;
+      if (action !== 'create') {
+        const done = await repoCommand(p, args, (token) => signIn(p, token), kindOf);
+        if (done === null) break;
+        return done;
+      }
       const { opts, rest } = options(
         p,
         'y',
@@ -599,6 +676,44 @@ export const hf: Program = async (p) => {
       return p.line(
         `Successfully created ${id} on the Hub.\nYour repo is now available at https://huggingface.co/${webPath(type, id)}`
       );
+    }
+    case 'repo-files': {
+      if (args[0] !== 'delete') break;
+      const { opts, rest } = options(
+        p,
+        '',
+        {
+          'repo-type:': 'type',
+          'revision:': 'revision',
+          'commit-message:': 'message',
+          'create-pr': 'pr',
+          'token:': 'token'
+        },
+        { args: args.slice(1), status: 2 }
+      );
+      const [repoId, ...globs] = rest;
+      if (!globs.length)
+        throw new Fatal(`Error: Missing argument '${repoId ? 'PATTERNS...' : 'REPO_ID'}'.`, 2, false);
+      const type = kindOf(opts.type);
+      const { hub } = await signIn(p, typeof opts.token === 'string' ? opts.token : undefined);
+      const branch = typeof opts.revision === 'string' ? opts.revision : 'main';
+      const there = (branch === 'main' ? await hub.repo(repoId, type) : await hub.at?.(repoId, type, branch))
+        ?.files;
+      const remove = (there ?? [])
+        .map(({ path }) => path)
+        .filter((path) => globs.some((glob) => globToRegex(glob.replace(/\/$/, '/*')).test(path)));
+      if (there && !remove.length) throw new Fatal('Error: No files matched the given patterns.', 1, false);
+      const done = await hub.commit?.({
+        repoId,
+        type,
+        title: typeof opts.message === 'string' ? opts.message : 'Delete files with huggingface_hub',
+        add: [],
+        remove,
+        branch,
+        createPr: !!opts.pr
+      });
+      if (!done?.ok) throw new Fatal(done?.error ?? 'Not possible here.', 1, false);
+      return p.line(`Files correctly deleted from repo. Commit: ${done.commit}.`);
     }
     case 'cache': {
       const root = `${p.env.HF_HOME ?? `${p.host.home}/.cache/huggingface`}/hub`;
@@ -635,6 +750,10 @@ export const hf: Program = async (p) => {
       }
       return p.out(table(rows, [1, 2], 2));
     }
+    case 'endpoints': {
+      const { endpoints } = await import('./hub-endpoints');
+      return endpoints(p, args, await hubToken(p), (await identity(p))?.username);
+    }
     case 'env':
       return p.line(
         `\nCopy-and-paste the text below in your GitHub issue.\n\n- huggingface_hub version: ${version}\n- Platform: Linux-${p.host.kernel}-x86_64-with-glibc2.39\n- Python version: 3.14.2\n- Running in iPython ?: No\n- Running in notebook ?: No\n- Token path ?: ${tokenPath(p)}\n- Has saved token ?: ${(await hubToken(p)) ? 'True' : 'False'}\n- Who am I ?: ${(await identity(p))?.username ?? 'None'}`
@@ -645,7 +764,7 @@ export const hf: Program = async (p) => {
     case undefined:
     case '--help':
       return p.line(
-        'Usage: hf [OPTIONS] COMMAND [ARGS]...\n\n  Hugging Face Hub CLI\n\nCommands:\n  auth      Manage authentication (login, logout, whoami).\n  cache     Manage local cache directory.\n  download  Download files from the Hub.\n  repo      Manage repos on the Hub.\n  upload    Upload a file or a folder to the Hub.\n  env       Print information about the environment.\n  version   Print information about the hf version.'
+        'Usage: hf [OPTIONS] COMMAND [ARGS]...\n\n  Hugging Face Hub CLI\n\nCommands:\n  auth        Manage authentication (login, logout, whoami).\n  cache       Manage local cache directory.\n  download    Download files from the Hub.\n  endpoints   Manage Hugging Face Inference Endpoints.\n  repo        Manage repos on the Hub (create, delete, move, settings, list, branch, tag).\n  repo-files  Manage files in a repo on the Hub (delete).\n  upload      Upload a file or a folder to the Hub.\n  env         Print information about the environment.\n  version     Print information about the hf version.'
       );
   }
   throw new Fatal(
@@ -689,15 +808,18 @@ export const wandb: Program = async (p) => {
         key = ((await p.ask('', { secret: true })) ?? '').trim();
       }
       if (!key) throw new Fatal('Aborted!', 1, false);
-      if (!/^([0-9a-f]{40}|wandb_v1_\w{20,})$/.test(key.replace(/^local-/, '')))
-        throw new Fatal(`Error: API key must be 40 characters long, yours was ${key.length}`, 1, false);
-      // Only a fingerprint stays on disk: whatever was typed might open a real account.
-      const digest = Array.from({ length: 5 }, (_, i) =>
-        hash(`${key}:${i}`).toString(16).padStart(8, '0')
-      ).join('');
+      if (key.length < 40)
+        throw new Fatal(`Error: API key must have 40+ characters, has ${key.length}.`, 1, false);
+      // Nothing is kept of a key that this world did not make: it might open a real account.
+      if (!tryService('wandb')?.viewer(key))
+        throw new Fatal(
+          'wandb: ERROR API key verification failed for host https://api.wandb.ai: invalid API key\n[mirrorworld] Only keys made at https://wandb.ai/authorize in this world open an account here.',
+          1,
+          false
+        );
       await p.fs.save(
         netrc,
-        `${known.replace(/machine api\.wandb\.ai\n(?:\s+.*\n?)*/, '')}machine api.wandb.ai\n  login user\n  password ${digest}\n`
+        `${known.replace(/machine api\.wandb\.ai\n(?:\s+.*\n?)*/, '')}machine api.wandb.ai\n  login user\n  password ${key}\n`
       );
       await p.fs.chmod(netrc, 0o600);
       return say(`Appending key for api.wandb.ai to your netrc file: ${netrc}`);
@@ -721,12 +843,49 @@ export const wandb: Program = async (p) => {
         `Current Settings\n${JSON.stringify({ base_url: 'https://api.wandb.ai', mode: /mode = (\w+)/.exec(await p.fs.readText(settings).catch(() => ''))?.[1] ?? 'online' }, null, 2)}`
       );
     case 'sync': {
-      const runs = tryService('ml')?.runs() ?? [];
-      if (!args.length)
-        return p.line(
-          `Number of runs to be synced: 0\n${runs.length ? `Synced runs: ${runs.length}` : ''}`.trim()
-        );
-      throw new Fatal(`Error: Path '${args[0]}' does not contain a .wandb file`, 1, false);
+      const { opts, rest } = options(
+        p,
+        '',
+        { 'sync-all': 'all', 'include-synced': 'again' },
+        { args, status: 2 }
+      );
+      const folders = async (): Promise<string[]> =>
+        (await p.fs.list(p.path('wandb')).catch(() => []))
+          .map(({ path }) => path)
+          .filter((path) => /\/offline-run-[^/]+$/.test(path));
+      const done = (dir: string): Promise<boolean> => p.fs.exists(`${dir}/.synced`);
+      let dirs = rest.map((path) => p.path(path));
+      if (!dirs.length) {
+        const waiting: string[] = [];
+        for (const dir of await folders()) if (opts.again || !(await done(dir))) waiting.push(dir);
+        if (!opts.all)
+          return p.line(
+            [
+              `wandb: Number of runs to be synced: ${waiting.length}`,
+              ...waiting.map((dir) => `wandb:   wandb/${basename(dir)}`),
+              ...(waiting.length ? ['wandb: Sync all of them with: wandb sync --sync-all'] : [])
+            ].join('\n')
+          );
+        dirs = waiting;
+      }
+      const key =
+        p.env.WANDB_API_KEY ??
+        /machine api\.wandb\.ai\n(?:.*\n)*?\s+password (\S+)/.exec(
+          await p.fs.readText(`${p.host.home}/.netrc`).catch(() => '')
+        )?.[1];
+      const site = tryService('wandb');
+      if (!key || !site) throw new Fatal('Error: api_key not configured. Run wandb login first.', 1, false);
+      for (const dir of dirs) {
+        const { volume, path } = p.host.fs.locate(p.host.fs.real(dir));
+        try {
+          const run = await site.sync(key, { volume, dir: path, machineId: p.host.machineId });
+          p.line(`Syncing: https://wandb.ai/${run.entity}/${run.project}/runs/${run.id} ... done.`);
+          await p.fs.save(`${dir}/.synced`, '');
+        } catch (error) {
+          throw new Fatal(`Error: ${(error as Error).message}`, 1, false);
+        }
+      }
+      return;
     }
     case undefined:
       return p.line(

@@ -134,7 +134,7 @@ export function start(): Unsubscribe[] {
     bus.on('agreement.changed', ({ agreement }) => {
       if (/^(terminated|expired|completed|breached)$/.test(agreement.status)) undoForAgreement(agreement.id);
     }),
-    bus.on('headline', ({ actorId, kind, about, title, facts, importance }) => {
+    bus.on('headline', ({ id, actorId, kind, about, title, facts, importance }) => {
       const actor = actorId ? getActor(actorId) : undefined;
       const host = actor && siteOf(actor.id);
       if (!actor?.simulatable || !host || about === 'player' || importance < 0.2) return;
@@ -142,7 +142,8 @@ export function start(): Unsubscribe[] {
       tryService('agency')?.stir({
         actorIds: [actor.id],
         about: `${facts.includes(title) ? facts : `${title}. ${facts}`} Your own website ${host} says nothing about it yet.`,
-        within: 6 * HOUR
+        within: 6 * HOUR,
+        because: id
       });
     })
   ];

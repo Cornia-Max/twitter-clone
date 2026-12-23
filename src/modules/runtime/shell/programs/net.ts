@@ -351,10 +351,14 @@ export const curl: Program = async (p) => {
       const address = opts.v ? ((await p.race(resolveHost(p.host, target.hostname))) ?? null) : null;
       if (opts.v && address)
         p.err(
-          `* Host ${target.hostname}:${port} was resolved.\n* IPv4: ${address}\n*   Trying ${address}:${port}...\n* Connected to ${target.hostname} (${address}) port ${port}\n${target.protocol === 'https:' ? `* ALPN: curl offers h2,http/1.1\n* TLSv1.3 (OUT), TLS handshake, Client hello (1):\n* TLSv1.3 (IN), TLS handshake, Server hello (2):\n* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384\n* Server certificate:\n*  subject: CN=${target.hostname}\n*  SSL certificate verify ok.\n* using HTTP/2\n` : ''}`
+          `* Host ${target.hostname}:${port} was resolved.\n* IPv4: ${address}\n*   Trying ${address}:${port}...\n`
         );
       const version = target.protocol === 'https:' && !opts.h1 ? 'HTTP/2' : 'HTTP/1.1';
-      if (opts.v)
+      const connected = (): void => {
+        if (!opts.v) return;
+        p.err(
+          `* Connected to ${target.hostname} (${address}) port ${port}\n${target.protocol === 'https:' ? `* ALPN: curl offers h2,http/1.1\n* TLSv1.3 (OUT), TLS handshake, Client hello (1):\n* TLSv1.3 (IN), TLS handshake, Server hello (2):\n* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384\n* Server certificate:\n*  subject: CN=${target.hostname}\n*  SSL certificate verify ok.\n* using HTTP/2\n` : ''}`
+        );
         p.err(
           `> ${verb} ${target.pathname}${target.search} ${version}\n> Host: ${target.host}\n${Object.entries(
             headers
@@ -364,6 +368,7 @@ export const curl: Program = async (p) => {
               ''
             )}${sent !== null ? `> Content-Length: ${encoding === 'base64' ? fromBase64(sent).length : toBytes(sent).length}\n` : ''}>\n`
         );
+      };
       let answer: SimResponse | 'timeout';
       try {
         answer = await within(
@@ -375,6 +380,11 @@ export const curl: Program = async (p) => {
         p.job.check();
         const spent = Math.max(1, Math.round(performance.now() - started));
         const { hostname } = target;
+        const failed = failureCode(error);
+        if (opts.v && address && (failed === 'ECONNREFUSED' || failed === 'ETIMEDOUT'))
+          p.err(
+            `* connect to ${address} port ${port} from ${isLocal(address) ? '127.0.0.1' : '172.17.0.2'} port 48218 failed: Connection ${failed === 'ECONNREFUSED' ? 'refused' : 'timed out'}\n* Failed to connect to ${hostname} port ${port} after ${spent} ms: Couldn't connect to server\n* Closing connection\n`
+          );
         const text: Record<string, [number, string]> = {
           ENOTFOUND: [6, `Could not resolve host: ${hostname}`],
           ERR_INTERNET_DISCONNECTED: [6, `Could not resolve host: ${hostname}`],
@@ -386,6 +396,7 @@ export const curl: Program = async (p) => {
             28,
             `Failed to connect to ${hostname} port ${port} after ${spent} ms: Couldn't connect to server`
           ],
+          EFBIG: [63, `Exceeded the maximum allowed file size: ${reason(error)}`],
           EPROTO: [35, `OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ${hostname}:${port}`],
           CERT_HAS_EXPIRED: [
             60,
@@ -405,6 +416,7 @@ export const curl: Program = async (p) => {
         );
         break;
       }
+      connected();
       const shown = `${version} ${answer.status}${version === 'HTTP/2' ? ' ' : ` ${REASONS[answer.status] ?? ''}`}\n${Object.entries(
         answer.headers
       )
@@ -613,6 +625,10 @@ export const wget: Program = async (p) => {
             `ERROR: cannot verify ${target.hostname}'s certificate:\n  Issued certificate has expired.\nTo connect to ${target.hostname} insecurely, use \`--no-check-certificate'.\n`
           );
           status = 5;
+        } else if (code === 'EFBIG') {
+          say('connected.\nHTTP request sent, awaiting response... 200 OK\n');
+          p.err(`${reason(error)}.\n`);
+          status = 4;
         } else {
           say(`failed: ${code === 'ETIMEDOUT' ? 'Connection timed out' : 'Connection refused'}.\n`);
           status = 4;

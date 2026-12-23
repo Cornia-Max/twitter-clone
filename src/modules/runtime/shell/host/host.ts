@@ -4,6 +4,7 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { containerVolume, PERSONAL } from '@/contracts/runtime';
 import { getPlayer } from '@/world/player';
+import { SIGNALS } from './errors';
 import { Fs } from './fs';
 import { Accounts } from './accounts';
 import { Journal } from './journal';
@@ -594,8 +595,12 @@ export class Host {
       tryService('compute')?.detach(this.machineId as Id, entry.workId);
     }
     if (entry?.daemon) this.stopDaemon(entry.daemon.pid);
-    entry?.job?.kill(signal, true);
-    if (group !== entry?.job) group?.kill(signal, true);
+    const own = entry?.job ?? group;
+    let whole = own;
+    while (whole?.parent && !this.jobs.has(whole)) whole = whole.parent;
+    // What was typed stops, goes on and ends as one.
+    const together = whole?.state === 'stopped' || signal === SIGNALS.STOP || signal === SIGNALS.TSTP;
+    (together ? whole : own)?.kill(signal, true);
     return null;
   }
 

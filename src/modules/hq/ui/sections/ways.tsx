@@ -1,12 +1,14 @@
 import cn from 'clsx';
-import { ChevronRight, MessagesSquare, Swords, WandSparkles } from 'lucide-react';
+import { Building2, ChevronRight, FileCheck2, Mail, MessagesSquare, Swords, WandSparkles } from 'lucide-react';
 import { MoveCard } from '@/ui/run-company/move';
 import { useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
-import { openApp } from '@/os/api';
+import { openApp, openUrl } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { useActor } from '@/world/actors';
 import { doorsOf } from '@/world/console-sections';
+import { companyAddress } from '@/world/inname';
+import { legalPath } from '@/world/papers';
 import { usePeople } from '../../engine/state';
 import { INK, LINE, QUIET, useConsole } from '../kit';
 import type { ConsoleDoor } from '@/world/console-sections';
@@ -56,6 +58,31 @@ export function Ways(): React.JSX.Element | null {
             open: () => go('/people')
           }
         ]),
+    ...(companyAddress(firm.id)
+      ? [
+          {
+            id: 'mailbox',
+            label: 'Open the company mailbox',
+            icon: Mail,
+            first: companyAddress(firm.id)!.email,
+            open: () => openApp('gmail', `/company/${encodeURIComponent(firm.id)}`)
+          },
+          {
+            id: 'papers',
+            label: 'Papers of the company',
+            icon: FileCheck2,
+            first: 'Formation, who may sign, insurance and any other',
+            open: () => openApp('company', legalPath(firm.id))
+          }
+        ]
+      : []),
+    {
+      id: 'buy',
+      label: 'Buy a company',
+      icon: Building2,
+      first: 'With the money of this one, and in its name',
+      open: () => openUrl(`https://fairbairnvale.com/new?for=${encodeURIComponent(firm.id)}`)
+    },
     {
       id: 'front',
       label: 'Change the website',

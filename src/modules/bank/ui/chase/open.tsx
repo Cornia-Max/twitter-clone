@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Check, FileUp } from 'lucide-react';
 import { vfs } from '@/kernel/vfs';
+import { insideOf, isAmerican, sheetFor } from '@/world/companies';
 import { useCompany } from '@/world/company';
-import { currentAccount } from '@/world/accounts';
+import { playerEmail } from '@/world/comms';
 import { money, transfer, usd } from '@/world/money';
 import { getPlayer, playerName } from '@/world/player';
 import { pickFile } from '@/ui/file-picker';
@@ -206,9 +207,11 @@ function OpenDeposit({ product }: { product: DepositProduct }): React.JSX.Elemen
         ? 'You need a registered company for this account. Incorporate first, then come back with the EIN.'
         : business && company!.status !== 'active'
           ? `${company!.legalName} is not active in the state register${company!.status === 'filing' ? ' yet' : ''}.`
-          : business && !company!.ein
-            ? 'Your company needs an EIN from the IRS before we can open this account.'
-            : null;
+          : business && !isAmerican(company!)
+            ? `We open business accounts only for companies formed in the United States. ${company!.legalName} is registered in ${insideOf(sheetFor(company!)!)}. Banks there take it: the Company app lists them.`
+            : business && !company!.ein
+              ? 'Your company needs an EIN from the IRS before we can open this account.'
+              : null;
   if (blocked)
     return (
       <Screen title={product.name}>
@@ -290,7 +293,7 @@ function OpenDeposit({ product }: { product: DepositProduct }): React.JSX.Elemen
             : [
                 ['Name', playerName()],
                 ['Phone', me?.phone],
-                ['Email', currentAccount('google')?.email ?? 'None yet'],
+                ['Email', playerEmail()?.email ?? 'None yet'],
                 ['Address', me ? [...new Set([me.home.city, me.home.region])].join(', ') : '']
               ]
         }

@@ -69,6 +69,7 @@ import {
   tried
 } from './callers';
 import { step } from './machine';
+import { sayNoMore, sayQuietly, soundOn } from './quiet';
 import type {} from '@/contracts/emergency';
 import type { Ability, Actor, ConverseResult, PlannedAction, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -76,7 +77,7 @@ import type { IncomingCall } from '@/contracts/system';
 import type { DeskAction } from '@/world/desks';
 import type { EarHandlers, Speaker } from '@/world/voice';
 import type { Party } from '../directory';
-import type { Call, CallEvent, CallLine, EndReason, Stage } from './machine';
+import type { Call, CallEvent, CallLine, EndReason, Seat, Stage } from './machine';
 import type { PhoneMenu } from './state';
 
 declare module '@/kernel/scheduler' {
@@ -97,6 +98,34 @@ declare module '@/kernel/scheduler' {
     'basics.call.cut': { callId: Id; rang: boolean };
   }
 }
+
+/* ------------------------------------------------ somebody else speaks --------------------------------------------- */
+
+/** Whoever takes calls in the player's place: `engine/autopilot.ts`. It is told when it is its turn, and says the rest. */
+export interface Deputy {
+  /** The phone is about to ring. Undefined: it rings for the player as ever. */
+  takes: (call: Call, input: IncomingCall) => { seat: Seat; wait: Ms } | undefined;
+  /** It rings for the player. After a while somebody else may still take it. */
+  steps: (call: Call, input: IncomingCall) => { seat: Seat; wait: Ms } | undefined;
+  /** It has rung long enough. */
+  pickUp: (call: Call) => void;
+  /** What they say now is written. It can already think. */
+  heard: (call: Call) => void;
+  /** They have finished speaking, or a menu or a voicemail box waits. */
+  turn: (call: Call) => void;
+  over: (call: Call) => void;
+  /** The player wants to see the call. */
+  show: () => void;
+  /** Days pass in seconds: nobody picks up, but it can be thought through. True when it does. */
+  passing: (call: Call, input: IncomingCall) => boolean;
+}
+let deputy: Deputy | undefined;
+export function seatDeputy(one: Deputy): Unsubscribe {
+  deputy = one;
+  return () => void (deputy = undefined);
+}
+/** The deputy has the call, and nobody in the room hears it. */
+const unheard = (call = current()): boolean => !!call?.bot && !call.bot.audible;
 
 /* ----------------------------------------------------- the line --------------------------------------------------- */
 
@@ -130,13 +159,23 @@ function send(id: Id, event: CallEvent): boolean {
   if (next === call) return false;
   callNow.set((s) => void (s.call = next));
   if (event.type !== 'mute') logCall(next, clock.now());
+  atmosphere(next);
+  return true;
+}
+
+/** The sounds that belong to where the call is. */
+function atmosphere(next: Call): void {
+  if (unheard(next)) {
+    // A call that Autopilot takes rings once, the rest of it disturbs nobody.
+    if (next.phase !== 'incoming') sounds(null);
+    return lineOpen(false);
+  }
   if (next.phase === 'ringing') sounds('ringback');
   else if (next.phase === 'incoming') sounds(next.stage === 'screening' ? null : 'ringtone');
   // The announcement comes first, then the music.
   else if (next.stage === 'queue' && !next.heldAt) sounds(calls.get().holdMusic && !speech ? 'hold' : null);
   else sounds(null);
   lineOpen(next.phase === 'connected' && !next.heldAt);
-  return true;
 }
 
 const line = (from: CallLine['from'], text: string): CallLine => ({
@@ -154,6 +193,8 @@ export const onShowCall = (show: () => void): void => void (showCall = show);
 
 export function openCallScreen(): void {
   if (!current()) return;
+  // What Autopilot is doing on the phone has a screen of its own.
+  if (current()?.bot) return deputy?.show();
   callNow.set((s) => void (s.minimized = false));
   showCall();
 }
@@ -168,13 +209,13 @@ function begin(call: Call): void {
   callNow.set(({ waiting }) => ({
     waiting,
     call,
-    minimized: false,
+    minimized: !!call.bot,
     thinking: false,
     speaking: null,
     typing: !canListen() || !voiceSettings.get().microphone
   }));
   logCall(call, clock.now());
-  openCallScreen();
+  if (!call.bot) openCallScreen();
   // People talk in real time, however fast the clock was running.
   followSpeed();
 }
@@ -187,6 +228,7 @@ function end(id: Id, reason: EndReason): void {
   buzz(false);
   const call = current();
   if (call) settle(call);
+  if (call && (call.bot || call.tookOver)) deputy?.over(call);
   // Whoever was knocking during the call gets through now.
   setTimeout(() => {
     const { waiting } = callNow.get();
@@ -215,7 +257,9 @@ function settle(call: Call): void {
     const minutes = Math.max(1, Math.round(((call.endedAt ?? 0) - call.connectedAt) / MINUTE));
     const quote = said.join(' ').slice(0, 220);
     record({
-      text: `${call.direction === 'out' ? `${me} called ${name}` : `${name} called ${me}`} and they talked for ${minutes} min.${quote ? ` ${me} said: "${quote}"` : ''}`,
+      text: call.bot
+        ? `${call.direction === 'out' ? `${me}'s assistant ${call.bot.name}, a bot, called ${name}` : `${name} called ${me}, and the assistant ${call.bot.name}, a bot, took the call`}. They talked for ${minutes} min.${quote ? ` The assistant said: "${quote}"` : ''}`
+        : `${call.direction === 'out' ? `${me} called ${name}` : `${name} called ${me}`} and they talked for ${minutes} min.${quote ? ` ${me} said: "${quote}"` : ''}`,
       who: actor ? [actor.id] : [],
       weight: 0.18,
       key: `call:${call.id}`,
@@ -258,7 +302,7 @@ function settle(call: Call): void {
 /** What somebody at the other end is saying, sentence by sentence, while the rest may still be on its way. */
 interface Speech {
   call: Id;
-  from: 'them' | 'line';
+  from: 'them' | 'line' | 'bot';
   /** The line on the screen it is written to. Recordings start a new one for every sentence. */
   line?: Id;
   text: string;
@@ -288,6 +332,7 @@ function stopTalking(): void {
   thought?.stop.abort();
   thought = null;
   speech = null;
+  sayNoMore();
   // While it only rings, whoever else is being listened to goes on.
   if (inRoom('phone')) hush();
   for (const timer of [voiceTimer, quietTimer, thinkTimer, holdTimer, keyTimer]) clearTimeout(timer);
@@ -314,7 +359,7 @@ function speakerFor(call: Call, sentence: string): Speaker {
 function startSpeech(call: Id, from: Speech['from'], then?: () => void): Speech {
   cutShort();
   clearTimeout(quietTimer);
-  holdFloor(true);
+  if (!unheard()) holdFloor(true);
   return (speech = { call, from, text: '', open: 0, complete: false, then });
 }
 
@@ -323,9 +368,10 @@ function utter(mine: Speech, sentence: string): void {
   if (speech !== mine || !call || !isLive(mine.call)) return;
   const fresh = mine.from === 'line' || !mine.line;
   if (fresh) {
-    const spoken = line(mine.from, sentence);
+    const spoken: CallLine =
+      mine.from === 'bot' ? { ...line('player', sentence), bot: true } : line(mine.from, sentence);
     // Recordings are played one after the other, and shown when they begin.
-    if (mine.from === 'them') send(mine.call, { type: 'say', line: spoken });
+    if (mine.from !== 'line') send(mine.call, { type: 'say', line: spoken });
     mine.line = spoken.id;
     mine.text = sentence;
     aloud(mine, spoken, 0, sentence);
@@ -344,9 +390,14 @@ function aloud(mine: Speech, spoken: CallLine, from: number, sentence: string): 
   const show = (heard: number): void => {
     if (speech === mine) callNow.set((s) => void (s.speaking = { id: spoken.id, heard: from + heard }));
   };
-  sayAloud({
+  (call.bot ? sayQuietly : sayAloud)({
     text: sentence,
-    who: mine.from === 'line' ? machineSpeaker(call.party) : speakerFor(call, sentence),
+    who:
+      mine.from === 'line'
+        ? machineSpeaker(call.party)
+        : mine.from === 'bot'
+          ? agentSpeaker('autopilot')
+          : speakerFor(call, sentence),
     volume: lineVolume(calls.get().speaker),
     onStart: () => {
       if (speech !== mine) return;
@@ -388,6 +439,7 @@ function cutShort(): void {
   const { speaking } = callNow.get();
   const mine = speech;
   speech = null;
+  sayNoMore();
   if (inRoom('phone')) hush();
   if (!mine) return;
   callNow.set((s) => void (s.speaking = null));
@@ -432,6 +484,8 @@ const MUTE_PATIENCE = [38, 45, 45];
 const VOICE_PATIENCE = [7.5, 9, 10];
 function listenForSilence(id: Id): void {
   clearTimeout(quietTimer);
+  const now = current();
+  if (now?.bot) return deputy?.turn(now);
   if (current()?.stage !== 'person') return;
   // Whoever has to type needs longer than somebody who only has to open their mouth. On a phone the microphone is still
   // closed at this moment, because somebody has just been speaking.
@@ -457,9 +511,10 @@ function listenForSilence(id: Id): void {
 /* ---------------------------------------------------- outgoing ---------------------------------------------------- */
 
 /** Dials. Returns why not, when the phone refuses. */
-export function placeCall(input: string): string | null {
+export function placeCall(input: string, bot?: Seat): string | null {
   const running = current();
   if (running && running.phase !== 'ended') {
+    if (bot) return 'Somebody is on the phone right now.';
     openCallScreen();
     return null;
   }
@@ -469,6 +524,8 @@ export function placeCall(input: string): string | null {
   if (kind === 'emergency' && !sos) return rescue?.refusal(input) ?? EMERGENCY_NUMBER;
   if (kind === 'short') return 'This is a short code. It takes text messages, not calls.';
   if (kind !== 'line' && !sos) return kind === 'partial' ? 'Enter a complete phone number.' : REAL_NUMBER;
+  // Help is called by the player alone.
+  if (bot && sos) return EMERGENCY_NUMBER;
   if (os.get().quick.airplane) {
     if (!sos) return 'Turn off airplane mode to make a call.';
     // An emergency call switches the radio on by itself.
@@ -492,8 +549,14 @@ export function placeCall(input: string): string | null {
     startedAt: clock.now(),
     muted: false,
     lines: [],
-    digits: ''
+    digits: '',
+    ...(bot && { bot })
   };
+  if (bot) {
+    begin(call);
+    void connect(call.id, party);
+    return null;
+  }
   // All of it needs the tap that started this call.
   joinRoom({ id: 'phone' });
   wakeSound();
@@ -680,6 +743,7 @@ async function voicemailBox(id: Id): Promise<void> {
       'At the tone, please record your message. When you have finished recording, you may hang up.'
     ],
     () => {
+      if (current()?.bot) return deputy?.turn(current()!);
       sounds('beep');
       setTimeout(() => {
         if (!isLive(id)) return;
@@ -793,6 +857,8 @@ const choices = (menu: PhoneMenu): string =>
   `${menu.options.map(({ label }, i) => `For ${label}, press ${i + 1}.`).join(' ')} To speak with a representative, press 0. To hear these options again, press star.`;
 
 function repeatMenu(id: Id, menu: PhoneMenu, times: number): void {
+  const now = current();
+  if (now?.bot && now.id === id) return deputy?.turn(now);
   quietTimer = setTimeout(() => {
     if (!isLive(id) || current()?.stage !== 'menu') return;
     if (earState.get().words) return repeatMenu(id, menu, times);
@@ -803,7 +869,7 @@ function repeatMenu(id: Id, menu: PhoneMenu, times: number): void {
 }
 
 export function pressKey(key: string): void {
-  if (calls.get().keypadTones) dtmf(key);
+  if (calls.get().keypadTones && !unheard()) dtmf(key);
   const call = current();
   if (!call || !send(call.id, { type: 'digit', digit: key })) return;
   if (call.stage === 'menu') choose(call, key);
@@ -924,7 +990,7 @@ async function queueUp(call: Call, option: PhoneMenu['options'][number] | null):
   const { id } = call;
   interrupt();
   // From here on nobody listens until somebody picks up.
-  pauseEar();
+  if (!call.bot) pauseEar();
   const { hour, weekday } = localTime(getPlayer()?.home.timezone ?? 'UTC', clock.now());
   const busy = weekday > 0 && weekday < 6 && hour >= 9 && hour < 17 ? 1 : 0.45;
   // The same for everybody who calls within ten minutes.
@@ -942,7 +1008,7 @@ async function queueUp(call: Call, option: PhoneMenu['options'][number] | null):
       `Please hold for the next available representative. Your estimated wait time is ${seconds < 60 ? 'less than one minute' : 'less than two minutes'}. This call may be recorded for quality and training purposes.`
     ],
     () => {
-      if (calls.get().holdMusic) sounds('hold');
+      if (calls.get().holdMusic && !unheard()) sounds('hold');
       setTimeout(
         () => {
           if (!isLive(id) || current()?.stage !== 'queue') return;
@@ -998,7 +1064,7 @@ const sameWords = (a: string, b: string): boolean => {
 /** Opens the microphone for the rest of the call. */
 function listenToPlayer(): void {
   const call = current();
-  if (!call || call.muted) return;
+  if (!call || call.muted || call.bot) return;
   const hear: EarHandlers = {
     onSpeech: () => {
       interrupt();
@@ -1029,13 +1095,13 @@ const HANG_UP: Ability = {
   run: () => 'They hung up.'
 };
 
-function transcript(call: { lines: Pick<CallLine, 'from' | 'text' | 'at'>[] }): TranscriptLine[] {
-  return call.lines.flatMap(({ from, text, at }): TranscriptLine[] =>
+function transcript(call: { lines: Pick<CallLine, 'from' | 'text' | 'at' | 'bot'>[] }): TranscriptLine[] {
+  return call.lines.flatMap(({ from, text, at, bot }): TranscriptLine[] =>
     from === 'note'
       ? []
       : [
           from === 'player'
-            ? { from: 'player', text, at }
+            ? { from: 'player', text, at, ...(bot && { name: `${playerName()}'s assistant (a bot)` }) }
             : from === 'them'
               ? { from: 'actor', text, at }
               : {
@@ -1071,6 +1137,10 @@ function seatOf(call: Call, party: Party): string {
   if (!desk || desk.place) return desk?.place ?? '';
   return desk.real === false ? '' : AT_LARGE[hash(`seat:${call.id}`) % AT_LARGE.length];
 }
+
+/** For whoever is called or rings and gets a machine that can really decide things. */
+const withTheBot = (name: string): string =>
+  `it is the assistant, an AI called ${name}, which says so. It really acts for ${playerName()} and has the company's daily business in its hands: what it agrees to counts, and it can also say no. How somebody takes that is up to who they are: most just get on with it, some try to get past it, some would rather have a human and say so, a few hang up or try to talk it into something.`;
 
 function think(
   call: Call,
@@ -1111,9 +1181,17 @@ function think(
   const rang = call.situation !== undefined;
   const before = !rang && actor && !party.desk ? writtenBefore(actor, 2000) : '';
   const situation = [
+    rang && call.bot && `It is not ${playerName()} who is on the line: ${withTheBot(call.bot.name)}`,
+    call.tookOver &&
+      `First ${playerName()}'s assistant, a bot, was on the line. ${playerName()} has taken over now and is speaking in person, and knows what was said till then.`,
     ...(rang
       ? callersSide(call, actor)
-      : [`${playerName()} called them.`, before && `<written_before>\n${before}\n</written_before>`]),
+      : [
+          call.bot
+            ? `Somebody called them for ${playerName()}: ${withTheBot(call.bot.name)}`
+            : `${playerName()} called them.`,
+          before && `<written_before>\n${before}\n</written_before>`
+        ]),
     actor && lastTalk(actor.id).trim(),
     !rang &&
       party.desk &&
@@ -1189,7 +1267,7 @@ function tellFound(mine: Thought, id: Id, said: number, patience = 40): void {
   if (!isLive(id) || call?.stage !== 'person' || call.heldAt || !patience || saidSoFar(id) !== said) return;
   // Whoever has said goodbye does not come back for it.
   if (mine.actions.some(({ abilityId }) => abilityId === 'hang_up')) return;
-  if (speech || thought || earState.get().words)
+  if (speech || thought || (!call.bot && earState.get().words))
     return void setTimeout(() => tellFound(mine, id, said, patience - 1), 400);
   void answer(
     id,
@@ -1231,6 +1309,7 @@ function wrapUp(mine: Thought, out: Speech): void {
   }
   mine.settle?.();
   const over = mine.actions.some(({ abilityId }) => abilityId === 'hang_up');
+  if (!over && current()?.bot) deputy?.heard(current()!);
   const work = mine.actions.filter(({ abilityId, deskId }) => deskId && abilityId !== 'hang_up');
   if (work.length) void carryOut(work).then((done) => void deeds.push(...done.filter(Boolean)));
   const call = current();
@@ -1404,7 +1483,7 @@ function ring(input: IncomingCall): void {
     !callNow.get().waiting
   ) {
     callNow.set((s) => void (s.waiting = { input, number, at: now }));
-    if (running.phase === 'connected') {
+    if (running.phase === 'connected' && !unheard(running)) {
       sounds('knock');
       setTimeout(() => {
         if (sound?.name === 'knock') sounds(null);
@@ -1419,6 +1498,18 @@ function ring(input: IncomingCall): void {
     );
     return;
   }
+  if (picksUp && input.at === undefined && !sos && (!running || running.phase === 'ended')) {
+    const seat = deputy?.takes(call, input);
+    if (seat) {
+      begin({ ...call, bot: seat.seat });
+      if (!os.get().quick.dnd && !osUi.get().asleep) sounds('ringtone');
+      return void setTimeout(() => {
+        const later = current();
+        if (later?.id === call.id && later.phase === 'incoming' && later.bot) deputy?.pickUp(later);
+      }, seat.wait);
+    }
+  } else if (skipping() && !sos && inReach() && input.at === undefined && deputy?.passing(call, input))
+    return;
   const reachable =
     inReach() &&
     (!os.get().quick.dnd || contactsState.get().favourites.includes(actorId) || sos) &&
@@ -1437,12 +1528,141 @@ function ring(input: IncomingCall): void {
   buzz(true);
   // A page that has just been opened may not make a sound before it is touched. Then the next touch, anywhere, is enough.
   document.addEventListener('pointerdown', wakeSound, { capture: true, once: true });
+  const second = sos ? undefined : deputy?.steps(call, input);
   setTimeout(() => {
     const later = current();
-    if (later?.id === call.id && later.phase === 'incoming' && later.stage !== 'screening')
-      end(call.id, 'missed');
-  }, RING_FOR);
+    if (later?.id !== call.id || later.phase !== 'incoming' || later.stage === 'screening') return;
+    // Nobody picked up in time: Autopilot takes a message, unless it was switched off meanwhile.
+    if (second && deputy?.steps(later, input)) {
+      send(call.id, { type: 'bot', seat: second.seat });
+      buzz(false);
+      callNow.set((s) => void (s.minimized = true));
+      return deputy.pickUp({ ...later, bot: second.seat });
+    }
+    end(call.id, 'missed');
+  }, second?.wait ?? RING_FOR);
 }
+
+/* ----------------------------------------------- what the deputy does ---------------------------------------------- */
+
+/** Takes the call that rings, with these words. `moment` is what the other side makes of it. */
+export function pickUpFor(id: Id, words: string[], moment: string): void {
+  const call = current();
+  if (call?.id !== id || !call.bot) return;
+  if (!send(id, { type: 'connect', at: clock.now(), stage: 'person' })) return;
+  buzz(false);
+  talkedTo = call.actorId;
+  sayFor(id, words, { moment });
+}
+
+/** Autopilot says something, and they answer. `over`: it hangs up after these words. */
+export function sayFor(
+  id: Id,
+  words: string[],
+  { moment, over }: { moment?: string; over?: boolean } = {}
+): void {
+  if (!isLive(id) || !current()?.bot || current()?.phase !== 'connected') return;
+  const box = current()?.stage === 'voicemail';
+  const machine = !!kindOfCall(current()?.matter)?.recording;
+  let ahead: Thought | undefined;
+  speakOut(id, 'bot', words, () => {
+    if (over || box) return void (voiceTimer = setTimeout(() => end(id, 'hung_up'), 650));
+    if (ahead && thought === ahead && !ahead.stop.signal.aborted) return voice(ahead);
+    void answer(id, moment);
+  });
+  const now = current();
+  // Two offices talk to each other: without this they are mixed up.
+  moment ??= `The assistant has just spoken, not they. Now it is ${now?.as?.name ?? 'the one on the other end'}${now?.as ? ` (${now.as.role})` : ''} who speaks: from their own side, with what they themselves know, want and have to offer, and never in the words of the assistant.`;
+  // They know what they will say before it has said its last word, as people do.
+  if (!over && !box && !machine && now) thought = ahead = think(now, { moment });
+}
+
+/** Autopilot falls silent in the middle of a word: it knows something new, or it was stopped. */
+export function quietFor(id: Id): void {
+  if (current()?.id === id && current()?.bot) interrupt();
+}
+/** It is thinking about what to say. */
+export const ponder = (on: boolean): void => {
+  if (callNow.get().thinking !== on) callNow.set((s) => void (s.thinking = on));
+};
+/** Hangs up for Autopilot, also while it still rings. */
+export function hangUpFor(id: Id): void {
+  const call = current();
+  if (call?.id !== id) return;
+  end(id, call.phase === 'connected' ? 'hung_up' : call.phase === 'incoming' ? 'missed' : 'cancelled');
+}
+
+/** Both voices can be heard, or neither. Call it from a tap. */
+export function listenTo(id: Id, on: boolean): void {
+  const call = current();
+  if (call?.id !== id || !call.bot || call.bot.audible === on) return;
+  if (on) {
+    joinRoom({ id: 'phone' });
+    wakeSound();
+    unlockVoices();
+  }
+  send(id, { type: 'bot', seat: { ...call.bot, audible: on } });
+  soundOn(on);
+  if (!on) leaveRoom('phone');
+}
+
+/** The player takes the call from Autopilot. Call it from a tap: the microphone opens with it. */
+export function handOver(id: Id, words: string): void {
+  const call = current();
+  if (call?.id !== id || !call.bot || call.phase === 'ended') return;
+  sayNoMore();
+  soundOn(false);
+  if (call.phase === 'incoming') {
+    send(id, { type: 'bot' });
+    callNow.set((s) => void (s.call && delete s.call.tookOver));
+    openCallScreen();
+    return pickUp();
+  }
+  joinRoom({ id: 'phone' });
+  wakeSound();
+  unlockVoices();
+  askForMicrophone();
+  callNow.set((s) => void (s.typing = !canListen() || !voiceSettings.get().microphone));
+  silences = 0;
+  if (call.phase === 'connected' && call.stage === 'person') {
+    interrupt();
+    send(id, { type: 'bot' });
+    openCallScreen();
+    listenToPlayer();
+    // The last words it says. After them it is the player's turn, and everybody waits for that.
+    return speakOut(id, 'bot', [words]);
+  }
+  send(id, { type: 'bot' });
+  openCallScreen();
+  const menu = calls.get().menus[call.party];
+  if (call.stage === 'menu' && menu) {
+    listenToPlayer();
+    if (!speech) repeatMenu(id, menu, 1);
+  }
+}
+
+/** A call that was thought through while days passed. It stands in the list like any other. */
+export function keepCall(call: Call, lines: CallLine[], lasted: Ms): Call {
+  const over: Call = {
+    ...call,
+    phase: 'ended',
+    stage: 'person',
+    connectedAt: call.startedAt,
+    endedAt: call.startedAt + lasted,
+    end: 'remote',
+    lines
+  };
+  logCall(over, over.endedAt!);
+  const before = deeds;
+  deeds = [];
+  settle(over);
+  deeds = before;
+  return over;
+}
+export { unanswered };
+/** What the caller knows and wants, for a call that is written in one go. */
+export const sideOf = (call: Call): string[] => callersSide(call, getActor(call.actorId ?? ''));
+export const transcriptOf = transcript;
 
 /** The second caller: taken instead of the one on the line, turned away, or put through once the line is free. */
 export function takeWaiting(how: 'take' | 'decline' | 'miss' | 'ring'): void {
@@ -1882,6 +2102,7 @@ export function startCalls(): Unsubscribe[] {
     holdTime('call', () => {
       const call = current();
       if (!call || call.phase === 'ended') return null;
+      if (call.bot) return { why: `${call.bot.name} is on the phone with ${shownAt(call.number).name}` };
       return {
         why:
           call.phase === 'incoming'

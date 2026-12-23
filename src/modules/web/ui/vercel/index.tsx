@@ -212,6 +212,8 @@ export default function Vercel({ path, surface, navigate }: SurfaceProps): React
       />
     );
 
+  if (scope && first && first === account?.username && first !== scope.slug)
+    return <Redirect to={path.replace(`/${first}`, `/${scope.slug}`)} go={go} />;
   const ours =
     !first || OWN.test(`/${first}/`) || first === 'project' || first === scope?.slug || surface === 'app';
   if (!ours)

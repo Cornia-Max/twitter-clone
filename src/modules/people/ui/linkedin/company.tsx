@@ -8,6 +8,7 @@ import { plural } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media';
 import { SimMark } from '@/ui/sim-mark';
 import { actors, useActor } from '@/world/actors';
+import { useMovedTo } from '@/world/offices';
 import { useCompany, useEmployees } from '@/world/company';
 import { useHoldings } from '@/world/holdings';
 import { orgOf } from '@/world/orgs';
@@ -182,6 +183,7 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
   const [tab, setTab] = useState<Tab>(start);
   const who = useWho(id);
   const actor = useActor(id);
+  const moved = useMovedTo(id);
   const org = actor && orgOf(actor);
   const following = linkedin.use((s) => !!s.following[id]);
   const changed = pages.use((s) => s.byId[id]);
@@ -229,6 +231,7 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
         rows={[
           ['Website', site && <Site key='s' url={site} />],
           ['Industry', org && fieldOf(org)],
+          ['Headquarters', moved],
           ['Stock', org?.ticker]
         ]}
       />
@@ -459,6 +462,7 @@ function OwnPage({ page, start }: { page: CompanyPage; start: Tab }): React.JSX.
   const [writing, setWriting] = useState(false);
   const { navigate } = useNav();
   const company = useCompany();
+  const moved = useMovedTo(company?.id);
   const staff = useEmployees().filter(isEmployed);
   const changed = pages.use((s) => s.byId[PAGE]);
   const list = pinnedFirst(
@@ -489,7 +493,7 @@ function OwnPage({ page, start }: { page: CompanyPage; start: Tab }): React.JSX.
           ],
           ['Industry', page.industry],
           ['Company size', page.size],
-          ['Headquarters', page.location],
+          ['Headquarters', moved ?? page.location],
           ['Founded', company?.incorporatedAt && String(new Date(company.incorporatedAt).getFullYear())]
         ]}
       />
@@ -508,7 +512,9 @@ function OwnPage({ page, start }: { page: CompanyPage; start: Tab }): React.JSX.
           <>
             <p className='text-[16px] leading-6'>{page.tagline}</p>
             <p className='text-[14px] leading-5 text-(--li-soft)'>
-              {[page.industry, page.location, plural(followers, 'follower')].filter(Boolean).join(' · ')}
+              {[page.industry, moved ?? page.location, plural(followers, 'follower')]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
           </>
         }

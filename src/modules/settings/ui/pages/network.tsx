@@ -1,7 +1,9 @@
 import { Bluetooth, Laptop, Phone, Plane, Signal, Smartphone, Wifi, WifiOff } from 'lucide-react';
+import { tryService } from '@/kernel/services';
 import { hasMobile, isOnline, os, wifiState } from '@/os/api';
 import { usePlayer } from '@/world/player';
 import { Empty, Group, Line, MainSwitch, Page, Row, SwitchRow } from '../kit';
+import type {} from '@/contracts/crime';
 
 const setQuick = (patch: Record<string, boolean>): void => os.set((s) => void Object.assign(s.quick, patch));
 
@@ -50,7 +52,9 @@ export function NetworkPage(): React.JSX.Element {
             quick.airplane
               ? 'Off in airplane mode'
               : cut.includes('mobile')
-                ? 'No service: suspended for an unpaid bill. Emergency calls only'
+                ? tryService('crime')?.crowded()
+                  ? 'Network busy: everybody around is using it. Emergency calls only'
+                  : 'No service: suspended for an unpaid bill. Emergency calls only'
                 : 'eSIM, active for calls, texts and data'
           }
         />

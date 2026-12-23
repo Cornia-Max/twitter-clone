@@ -8,7 +8,8 @@ import { arrears, close, coming, followLeases, pay, payByItself, published } fro
 import { followCompany } from './civic';
 import { openDesks } from './desk';
 import { moveOut, settleIn } from './dwelling';
-import { catchUpPower, cutOff, followSupply, lookAround, outage } from './power';
+import { insurer } from './insurance';
+import { catchUpPower, cutOff, followSupply, lookAround, lineOutage, outage } from './power';
 import { followContracts } from './property';
 import { homeAccount, local, providerOf } from './state';
 import { castTown, followNeighbourhood, townPowers } from './town';
@@ -21,9 +22,11 @@ function brief(): string | undefined {
   if (!dwelling) return undefined;
   const now = clock.now();
   const down = outage();
+  const line = lineOutage();
   const going = petitions.findLast(({ answeredAt, at }) => !answeredAt && now - at < 20 * DAY);
   return [
     down && `There is a power outage in the player's neighbourhood (${down.cause}).`,
+    line && `The internet line of the player's neighbourhood is dead (${line.cause}).`,
     going && `A petition is going round in the player's neighbourhood: ${going.demand}`,
     premises.length > 0 &&
       `The player rents: ${premises.map(({ kind, address }) => `${kind} at ${address}`).join('; ')}.`
@@ -47,8 +50,19 @@ export function startLocal(): Unsubscribe[] {
     payByItself,
     cutOff,
     outage,
+    lineOutage,
     moveOut,
     premises: () => local.get().premises,
+    insurer: () => {
+      const company = insurer();
+      return (
+        company && {
+          name: company.name,
+          website: `https://${company.portal}`,
+          insured: Boolean(local.get().policy)
+        }
+      );
+    },
     provider: (kind) => {
       const account = homeAccount(kind);
       const company = account && providerOf(account);

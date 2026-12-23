@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { Check, Landmark, Lock } from 'lucide-react';
-import { useCompany } from '@/world/company';
+import { insideOf, isAmerican, recordOf, sheetFor } from '@/world/companies';
+import { currentCompany, useCompany } from '@/world/company';
 import { player } from '@/world/player';
 import { openApp } from '@/os/api';
 import { missingSteps, saveActivation, submitApplication } from '../../engine/account';
@@ -15,6 +16,7 @@ import { useDashboard } from './live';
 import { INDUSTRIES } from './states';
 import type { Activation } from '../../engine/types';
 import type { Company } from '@/contracts/company';
+import type { Sheet } from '@/world/companies';
 
 const STEPS = [
   'Business type',
@@ -42,6 +44,11 @@ const TYPES: { id: Activation['businessType']; label: string; text: string }[] =
   { id: 'company', label: 'Corporation', text: 'A C corporation or public benefit corporation.' },
   { id: 'non_profit', label: 'Non-profit organization', text: 'Recognized by the IRS as tax exempt.' }
 ];
+/** Stripe asks a company abroad for the number of its own tax office, and takes it only where it has an office itself. */
+const abroadOf = (type: Draft['businessType']): Sheet | undefined => {
+  const company = currentCompany();
+  return company && type !== 'individual' && !isAmerican(company) ? sheetFor(company) : undefined;
+};
 const descriptorOf = (name: string): string =>
   name
     .replace(/[^A-Za-z0-9 .-]/g, '')
@@ -56,7 +63,7 @@ function prefill(saved: Draft, company: Company | null, email: string): Draft {
   return {
     businessType: individual ? 'individual' : company.type === 'LLC' ? 'llc' : 'company',
     legalName: company?.legalName ?? (me ? `${me.firstName} ${me.lastName}` : ''),
-    ein: company?.ein ?? '',
+    ein: company?.ein ?? (company && recordOf(company.id)?.taxNumber) ?? '',
     phone: me?.phone ?? '',
     website: company?.domain ? `https://${company.domain}` : '',
     productDescription: company?.description ?? '',
@@ -75,11 +82,16 @@ function prefill(saved: Draft, company: Company | null, email: string): Draft {
 function problemOf(step: Step, d: Draft): string | null {
   const text = (key: keyof Activation): string => String(d[key] ?? '').trim();
   switch (step) {
-    case 'Business type':
+    case 'Business type': {
+      const abroad = abroadOf(d.businessType);
+      if (abroad && abroad.cards.stripe !== 'yes') return abroad.cards.text;
       return d.businessType ? null : 'Choose the type of your business.';
+    }
     case 'Business details':
       if (!text('legalName')) return 'Enter the legal name of your business.';
-      if (d.businessType !== 'individual' && !/^\d{2}-?\d{7}$/.test(text('ein')))
+      if (abroadOf(d.businessType)) {
+        if (text('ein').length < 5) return `Enter the ${abroadOf(d.businessType)!.numbers.taxLong}.`;
+      } else if (d.businessType !== 'individual' && !/^\d{2}-?\d{7}$/.test(text('ein')))
         return 'Enter the nine digits of your Employer Identification Number (EIN).';
       if (addressProblem(d.address)) return addressProblem(d.address);
       if (text('phone').replace(/\D/g, '').length < 10) return 'Enter a phone number with area code.';
@@ -149,7 +161,7 @@ function Review({ draft, edit }: { draft: Draft; edit: (step: Step) => void }): 
       'Business details',
       [
         draft.legalName ?? '',
-        draft.ein ? `EIN ${draft.ein}` : '',
+        draft.ein ? `${abroadOf(draft.businessType)?.numbers.tax ?? 'EIN'} ${draft.ein}` : '',
         draft.address ? addressLine(draft.address) : '',
         draft.industry ?? '',
         draft.website ?? ''
@@ -247,6 +259,7 @@ export default function Onboarding(): React.JSX.Element {
   };
   const locked = merchant.status !== 'new' && merchant.status !== 'rejected';
 
+  const abroad = abroadOf(draft.businessType);
   const body: Record<Step, React.ReactNode> = {
     'Business type': (
       <div className='space-y-2.5'>
@@ -261,6 +274,9 @@ export default function Onboarding(): React.JSX.Element {
             description={t.text}
           />
         ))}
+        {abroad && abroad.cards.stripe !== 'yes' && (
+          <Banner title={`Not available in ${insideOf(abroad)}`}>{abroad.cards.text}</Banner>
+        )}
         {(draft.businessType === 'company' || draft.businessType === 'llc') && !company && (
           <Banner
             title='Not registered yet?'
@@ -278,11 +294,13 @@ export default function Onboarding(): React.JSX.Element {
             draft.businessType === 'individual' ? undefined : 'Exactly as on your certificate and IRS letter.'
         })}
         {draft.businessType !== 'individual' &&
-          text('ein', 'Employer Identification Number (EIN)', {
-            placeholder: '12-3456789',
-            inputMode: 'numeric',
-            maxLength: 10
-          })}
+          (abroad
+            ? text('ein', `${abroad.numbers.tax} (${abroad.numbers.taxLong})`)
+            : text('ein', 'Employer Identification Number (EIN)', {
+                placeholder: '12-3456789',
+                inputMode: 'numeric',
+                maxLength: 10
+              }))}
         <AddressFields
           label='Business address'
           value={draft.address ?? homeAddress()}

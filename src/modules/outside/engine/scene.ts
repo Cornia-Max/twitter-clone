@@ -21,10 +21,12 @@ import { dateTime, timeOf } from './localtime';
 import { block, offersText, openingSchema, STAGE_MANAGER, turnSchema } from './scene-prompt';
 import { line, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
 import { banOf, currentSpot, outside, pastAt } from './state';
+import { atTheDesk } from './journey/hosts';
 import { currentTrip, ride } from './trips';
 import { begin, conclude, outcomesOf, readiness, visitAt, visitOf } from './visits';
 import { skyFrom, skyWord, weatherAt } from './weather';
 import type { AbilityArgs, TranscriptLine } from '@/contracts/actors';
+import type {} from '@/contracts/crime';
 import type {} from '@/contracts/emergency';
 import type { PaySource } from '@/contracts/money';
 import type { Place, PlaceKind } from '@/contracts/outside';
@@ -150,7 +152,7 @@ export function enterPlace(place: Place): string | null {
   if (!door.open) return door.why;
   if (door.visitId) return enterVisit(door.visitId);
   goInside(place);
-  setScene(blank(place, '', { passing: place.kind === 'street' }));
+  setScene(blank(place, atTheDesk(place), { passing: place.kind === 'street' }));
   void openScene();
   return null;
 }
@@ -196,6 +198,7 @@ async function placeText(scene: Scene): Promise<string> {
     `Local time: ${dateTime(now, place.timezone)}. Outside: ${skyWord(sky.code)}${sky.tempC !== undefined ? `, ${Math.round(sky.tempC)} °C` : ''}, ${sky.altitude > 0 ? 'daylight' : sky.altitude > -6 ? 'dusk' : 'dark'}.`,
     !scene.visitId && hours.detail && `${hours.label}. ${hours.detail}.`,
     !scene.byVideo && `The room: ${room.description}`,
+    ...(tryService('crime')?.look(place) ?? []),
     ...before.map((past) => `The player was here on ${dateTime(past.at, place.timezone)}: ${past.summary}`)
   ]
     .filter(Boolean)

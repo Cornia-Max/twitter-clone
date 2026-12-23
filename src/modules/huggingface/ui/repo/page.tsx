@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
 import cn from 'clsx';
+import { openUrl } from '@/os/api';
 import { SimMark } from '@/ui/sim-mark';
 import { useHub } from '../../data/client';
 import { apiOf } from '../../data/api';
 import { LICENSES, taskOf } from '../../data/facets';
 import { useMe } from '../../engine/me';
 import { toggleLike } from '../../engine/repos';
-import { hub, threads } from '../../engine/state';
+import { MAIN } from '../../engine/branches';
+import { hub, pathOf, threads } from '../../engine/state';
 import { A, Copy, Face, Icon, Offline, Tag, useNav, Waiting, wrap } from '../kit';
 import { short } from '../format';
 import { NotFound } from '../frame';
@@ -17,6 +19,7 @@ import { CommitPage, CommitsPage } from './commits';
 import { CommunityPage, ThreadPage } from './community';
 import { EditFile, UploadFiles } from './edit';
 import { BlobPage, FilesPage, RawPage } from './files';
+import { useRevision } from './revision';
 import { RepoSettings } from './settings';
 import { SpacePage } from './space';
 import { ViewerPage } from './viewer';
@@ -54,15 +57,49 @@ export function RepoPage({
         <Icon name='support' className='mx-auto mb-4 text-5xl text-gray-300 dark:text-gray-700' />
         <h1 className='text-2xl font-semibold'>Access to this repository has been disabled</h1>
         <p className='mx-auto mt-2 max-w-lg text-gray-500'>{repo.record.disabled.reason}</p>
+        {repo.record.disabled.noticeUrl && (
+          <button
+            type='button'
+            onClick={() => openUrl(repo.record?.disabled?.noticeUrl ?? '')}
+            className='mt-2 text-gray-700 underline dark:text-gray-300'
+          >
+            {repo.record.disabled.cause === 'court' ? 'Read the order' : 'Read the notice'}
+          </button>
+        )}
         {repo.mine && (
           <p className='mx-auto mt-4 max-w-lg text-gray-500'>
-            Write to website@huggingface.co if you think this is a mistake or once you have fixed it.
+            {repo.record.disabled.cause === 'copyright' ? (
+              <>
+                If you believe this is a mistake, you can send a{' '}
+                <button
+                  type='button'
+                  onClick={() => openUrl('https://huggingface.co/private-report?form=counter')}
+                  className='underline'
+                >
+                  counter-notice
+                </button>
+                .
+              </>
+            ) : (
+              'Write to website@huggingface.co if you think this is a mistake or once you have fixed it.'
+            )}
           </p>
         )}
       </main>
     );
+  return <Contents view={repo} rest={rest} />;
+}
+
+function Contents({ view, rest }: { view: RepoView; rest: string[] }): React.JSX.Element {
   const [what, ...more] = rest;
-  const file = more.slice(1).join('/');
+  const { type } = view;
+  const files = /^(tree|blob|resolve|raw|commits|edit|new|upload)$/.test(what ?? '');
+  // 'refs/pr/3' is also written with its slashes.
+  const words = files && more[0] === 'refs' ? 3 : 1;
+  const rev = (files && more.slice(0, words).join('/')) || MAIN;
+  const file = more.slice(words).join('/');
+  const { repo: found, loading } = useRevision(view, rev);
+  const repo = found ?? view;
   if (what === 'raw') return <RawPage repo={repo} path={file} />;
   const tab =
     what === undefined
@@ -70,6 +107,13 @@ export function RepoPage({
       : ({ discussions: 'community', settings: 'settings', viewer: 'viewer' }[what] ?? 'files');
   let content: ReactNode;
   switch (what) {
+    case files && !found ? what : null:
+      content = loading ? (
+        <Waiting rows={8} className={cn(wrap, 'flex-1 pt-10')} />
+      ) : (
+        <NotFound text={`404: Invalid rev id: ${rev}`} />
+      );
+      break;
     case undefined:
       content = type === 'space' ? <SpacePage repo={repo} /> : <CardPage repo={repo} />;
       break;
@@ -78,7 +122,7 @@ export function RepoPage({
       break;
     case 'blob':
     case 'resolve':
-      content = <BlobPage key={file} repo={repo} path={file} />;
+      content = <BlobPage key={`${rev}/${file}`} repo={repo} path={file} />;
       break;
     case 'commits':
       content = <CommitsPage repo={repo} path={file || undefined} />;
@@ -94,7 +138,7 @@ export function RepoPage({
       );
       break;
     case 'edit':
-      content = <EditFile key={file} repo={repo} path={file} />;
+      content = <EditFile key={`${rev}/${file}`} repo={repo} path={file} />;
       break;
     case 'new':
       content = <EditFile key='new' repo={repo} path={null} dir={file} />;
@@ -155,7 +199,7 @@ function Tabs({ repo, tab }: { repo: RepoView; tab: string }): React.JSX.Element
         </span>
       )
     },
-    ...(repo.record?.discussionsOff
+    ...(repo.discussionsOff
       ? []
       : [
           {
@@ -260,6 +304,28 @@ const Badge = ({ children, title }: { children: ReactNode; title?: string }): Re
   </span>
 );
 
+/** Says that it is not the real one any more, and shows the way to it. */
+function Original({ repo }: { repo: RepoView }): React.JSX.Element {
+  return (
+    <span className='mr-2 text-xs font-normal text-gray-500'>
+      A real {repo.type === 'space' ? 'Space' : repo.type} that was changed in this world ·{' '}
+      <button
+        type='button'
+        className='cursor-pointer underline'
+        onClick={() =>
+          window.open(
+            `https://huggingface.co${pathOf(repo.type, repo.original!)}`,
+            '_blank',
+            'noopener,noreferrer'
+          )
+        }
+      >
+        View original on Hugging Face
+      </button>
+    </span>
+  );
+}
+
 function Title({ repo, small }: { repo: RepoView; small?: boolean }): React.JSX.Element {
   return (
     <>
@@ -278,6 +344,7 @@ function Title({ repo, small }: { repo: RepoView; small?: boolean }): React.JSX.
       {repo.private && <Badge>private</Badge>}
       {repo.gated && <Badge title='Conditions must be accepted before the files can be used'>gated</Badge>}
       <SimMark provenance={repo.provenance} className='mr-2' />
+      {repo.original && <Original repo={repo} />}
     </>
   );
 }

@@ -3,8 +3,9 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { getActor } from '@/world/actors';
 import { deliverEmail, handleMailTo, mail } from '@/world/comms';
-import { enter, isAuthority, meet, openDeadlines } from './docket';
+import { enter, isAuthority, meet, openDeadlines, opponentOf } from './docket';
 import { nudge, objection, senderOf, submit } from './filing';
 import { readPaper } from './minds';
 import { allCases, courtOf, law } from './state';
@@ -37,7 +38,7 @@ export function caseIn(
   return number ?? (open.length === 1 ? open[0] : undefined);
 }
 
-const withoutQuote = (text: string): string =>
+export const withoutQuote = (text: string): string =>
   text
     .split('\n')
     .filter((line) => !/^\s*>/.test(line))
@@ -126,7 +127,14 @@ function correspondence(email: Email): void {
   for (const file of allCases()) {
     if (file.stage === 'closed') continue;
     const sender = senderOf(file);
-    if (!sender || !to.includes(sender.from.email.toLowerCase())) continue;
+    const theirs = getActor(opponentOf(file).actorId ?? '')?.handles.email?.toLowerCase();
+    const toCompany =
+      !!theirs &&
+      !isAuthority(file) &&
+      to.some((address) => address === theirs || address.endsWith(`@${theirs.split('@').at(-1)}`)) &&
+      [file.docket, file.title].some((name) => !!name && `${email.subject}\n${email.text}`.includes(name));
+    const direct = !!sender && to.includes(sender.from.email.toLowerCase());
+    if (!direct && !toCompany) continue;
     enter(
       file.id,
       {
@@ -143,6 +151,14 @@ function correspondence(email: Email): void {
     // Their answer comes in the conversation; whether they go on is decided when the date they set has come.
     if (file.stage === 'demand' && file.playerIs === 'defendant')
       nudge(file.id, email.at, 'The player has answered your letter. The deadline you set is over.', 9);
+    // The desk of a company cannot settle anything; it gives the letter to whoever has the file.
+    else if (toCompany && !direct && file.stage !== 'demand')
+      nudge(
+        file.id,
+        email.at,
+        'The player has written to your company about the case; the letter is in the file.',
+        3
+      );
     return;
   }
 }

@@ -2,13 +2,14 @@ import { BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { onTask, waitedFor } from '@/kernel/scheduler';
+import { fullDate } from '@/ui/format';
 import { gripOf } from './grips';
 import { comesOut, describe, lift } from './hold';
-import { around, rule, turn } from './mind';
+import { around, rule, tell, turn } from './mind';
 import { startLooks } from './open';
 import { startLeverPowers } from './powers';
 import { startRules } from './rules';
-import { domainOf } from './reach';
+import { domainOf, isMine } from './reach';
 import { productsOf } from './ties';
 import { holdById, levers } from './state';
 import type { ProductOutage } from '@/contracts/status';
@@ -79,6 +80,16 @@ export function startLevers(): Unsubscribe[] {
     startLeverPowers(),
     ...startRules(),
     startLooks(),
+    // Whoever runs a company hears of it from their own people, whether the other side has written or not.
+    bus.on('levers.changed', ({ hold, on, at }) => {
+      if (!on || hold.rule || !isMine(hold.on) || isMine(hold.by)) return;
+      tell(
+        hold.on,
+        `${hold.byName} holds up ${hold.thing}`,
+        `${describe(hold)}.\n\n${hold.byName} says: "${hold.said}"\n\nIt lasts until ${fullDate(hold.until)} unless they let go earlier. In the console under Leverage you can write to them, take an offer, use something of ours, let our engineers look for a way round it, or take it to a court or an authority.`,
+        at
+      );
+    }),
     onTask('levers.begin', ({ holdId }, { at }) => {
       const hold = holdById(holdId);
       if (hold && !hold.endedAt) bus.emit('levers.changed', { hold, on: true, at });

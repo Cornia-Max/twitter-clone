@@ -171,7 +171,7 @@ beforeEach(() => {
       demandUsd: 0,
       emailSubject: '',
       email: '',
-      wasWrong: false
+      ownNoticeWasWrong: false
     }),
     'takedowns.uploader': () => ({
       decision: 'accept',
@@ -369,7 +369,7 @@ describe('a notice against the player', () => {
       demandUsd: 5000,
       emailSubject: '',
       email: '',
-      wasWrong: false
+      ownNoticeWasWrong: false
     });
     put({ ref: '1002' });
     const { id } = file('1002');
@@ -502,6 +502,21 @@ describe('a letter to the player', () => {
     expect(now(id).stage).toBe('closed');
     expect(allCases().some((c) => c.id !== id && c.notice && c.stage === 'removed')).toBe(true);
     expect(online('1006')).toBe(false);
+  });
+
+  it('is taken up again within days after a clear answer', async () => {
+    brain.answers['takedowns.follow'] = () => ({
+      decision: 'notice',
+      subject: 'We told X',
+      email: '',
+      claim: 'All.'
+    });
+    const { id, claimant } = await letter('1008');
+    sendEmail({ to: [{ name: '', email: claimant.email! }], subject: 'Re: My poem', text: 'no. sue me' });
+    expect(now(id).entries.at(-1)).toMatchObject({ by: 'uploader', title: 'Wrote back', text: 'no. sue me' });
+    await pass(4 * DAY);
+    expect(now(id).stage).toBe('closed');
+    expect(online('1008')).toBe(false);
   });
 
   it('ends when the player changed it', async () => {

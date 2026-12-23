@@ -26,6 +26,7 @@ import { acceptProposal, postJob } from './jobs';
 import { outstanding } from './money';
 import { acceptOffer, makeOffer } from './settle';
 import { caseOf, law } from './state';
+import { stepKey } from './steps';
 import type { Ability, Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
 import type { LegalCase } from '@/contracts/law';
@@ -131,7 +132,8 @@ beforeEach(() => {
     calls: [],
     answers: {
       'law.paper': () => ({
-        text: 'The invoice of November was never paid, although the work was accepted.'
+        text: 'The invoice of November was never paid, although the work was accepted.',
+        isThePaper: true
       }),
       'law.turn': () => quiet,
       'law.judgment': () => verdict(),
@@ -514,7 +516,7 @@ describe('hearings', () => {
       facts: 'Alex Rivera did not pay the invoice of $3,000 of Ann Lee.'
     };
     const one = suit(small);
-    await live(12);
+    await live(16);
     const visit = visits.find((v) => v.ref === one.id && v.kind === 'law.hearing');
     expect(visit).toMatchObject({ title: expect.stringContaining('Small claims') });
     expect(visit?.withIds.map((id) => getActor(id)?.name).some((name) => name?.startsWith('Judge'))).toBe(
@@ -527,12 +529,18 @@ describe('hearings', () => {
     expect(file(one.id).judgment).toMatchObject({ byDefault: true, amountCents: 300_000 });
 
     const two = suit({ ...small, facts: 'Alex Rivera did not pay another invoice of $3,000.' });
-    await live(12);
+    await live(16);
     const there = visits.find((v) => v.ref === two.id && v.kind === 'law.hearing');
     if (!there || !abilities) throw new Error('no hearing');
     there.status = 'here';
     const rule = abilities(there).find((a) => a.id === 'rule_from_the_bench');
     expect(rule?.allow?.({ amount: 99_999, text: 'x' })).not.toBe(true);
+    await abilities(there)
+      .find((a) => a.id === 'reserve_judgment')
+      ?.run({});
+    expect(rule?.allow?.({ amount: 1200, text: 'x' })).toMatch(/over/);
+    cancelTask(stepKey(two.id, 'decide'));
+    expect(rule?.allow?.({ amount: 1200, text: 'x' })).toBe(true);
     await rule?.run({ amount: 1200, text: 'Half of the work was delivered.' });
     expect(file(two.id).judgment).toMatchObject({
       winner: 'plaintiff',

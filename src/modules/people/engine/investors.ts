@@ -21,7 +21,7 @@ import { publishHeadline } from '@/world/headlines';
 import { record } from '@/world/journal';
 import { credit } from '@/world/money';
 import { playerName } from '@/world/player';
-import { fullyDiluted, priceRound } from './captable';
+import { authorized, fullyDiluted, priceRound } from './captable';
 import { publicFacts } from './facts';
 import { introduce, nudge, tidy } from './folk';
 import { funding, investors, memberOf, members } from './state';
@@ -420,7 +420,7 @@ export function closeDeal(deal: Deal, at: Ms): boolean {
     saveCompany({
       ...company,
       valuationCents: round.postMoneyCents,
-      sharesAuthorized: Math.max(company.sharesAuthorized, fullyDiluted(round.holders)),
+      sharesAuthorized: authorized({ ...company, holders: round.holders }),
       holders: round.holders
     });
     if (round.downRound) {

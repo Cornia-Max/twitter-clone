@@ -3,7 +3,8 @@ import { schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
-import { startJob } from '@/world/hands';
+import { jobsOf, startJob } from '@/world/hands';
+import { overlap } from '@/world/journal';
 import { employeeOf } from './people';
 import { lineText } from './prompt';
 import { channelOf, messagesIn, myId, serverOf } from './state';
@@ -60,23 +61,36 @@ export function dmAbilities(actorId: UserId, channelId: Id): Ability[] {
 export async function runPlannedAct(channelId: Id, item: Extract<Planned, { type: 'act' }>): Promise<void> {
   const { actorId, act, args } = item;
   const text = typeof args.text === 'string' ? args.text : undefined;
+  const employee = employeeOf(actorId);
   if (act === 'work') {
-    const employee = employeeOf(actorId);
-    if (employee)
+    const wish = `${args.title} ${args.detail}`;
+    const atIt = jobsOf(actorId).some(({ doneAt, goal }) => !doneAt && overlap(goal, wish) > 0.5);
+    if (employee && !atIt)
       tryService('workforce')?.assign(employee.id, {
         title: String(args.title),
         detail: String(args.detail),
         skill: args.skill ? String(args.skill) : undefined,
         place: { app: 'discord', ref: channelId }
       });
-  } else if (act === 'hands')
+  } else if (act === 'hands') {
+    const agreed = tryService('workforce')
+      ?.work()
+      .some(
+        (item) =>
+          item.employeeId === employee?.id &&
+          item.status === 'doing' &&
+          !item.jobId &&
+          overlap(String(args.goal), `${item.title} ${item.detail}`) > 0.5
+      );
+    if (agreed) return;
     startJob({
       actorId,
       goal: String(args.goal),
       place: { app: 'discord', ref: channelId },
       at: clock.now() + 3 * SECOND + (Number(args.minutes) || 0) * MINUTE
     });
-  else if (act === 'deed') schedule('actor.act', { actorId, powerId: 'own_idea', args: { text } }, { in: 0 });
+  } else if (act === 'deed')
+    schedule('actor.act', { actorId, powerId: 'own_idea', args: { text } }, { in: 0 });
   else {
     const ability = dmAbilities(actorId, channelId).find(({ id }) => id === act);
     const amount = typeof args.amount === 'number' ? args.amount : undefined;

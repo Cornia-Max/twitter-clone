@@ -20,6 +20,7 @@ import {
 } from '@/world/pay';
 import { usd } from '@/world/money';
 import { atComputer, didLately, jobNow, WHAT_HANDS_DO } from '@/world/hands';
+import { overlap } from '@/world/journal';
 import { knownBy, lookUp } from '@/world/lookup';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
@@ -37,7 +38,7 @@ import {
   toggleReaction
 } from './messages';
 import { workingIn } from './hands';
-import { employeeOf, isAround, keepActor, nameIn, userOf } from './people';
+import { employeeOf, isAround, keepActor, localTime, nameIn, userOf, zoneOf } from './people';
 import { permissionsIn } from './permissions';
 import {
   CHAT_SYSTEM,
@@ -214,7 +215,7 @@ const workPart = (handles: string[]) => ({
       })
     )
     .describe(
-      'One entry for each person who says in their message above that they will write, make or change something the player wants: this is what makes them really do it, without it nothing ever comes. Work of the coming hours or days that ends in a document, a changed version of one they handed over before included; what is done at a computer in one sitting goes into computer. Empty for small talk, for what they answer on the spot and for work <work> lists as doing.'
+      'One entry for each person who says in their message above that they will write, make or change something the player wants: this is what makes them really do it, without it nothing ever comes. Work of the coming hours or days that ends in a document, a changed version of one they handed over before included; what is done at a computer in one sitting goes into computer. Empty for small talk, for what they answer on the spot and for work <work> lists as in the works. Whoever got what their stuck work was waiting for goes on with it: an entry with the same title, and the answer in detail.'
     )
 });
 const moderationPart = (moderators: string[]) => ({
@@ -473,7 +474,9 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
   const plan = planBurst({
     lines: drafts,
     reactions,
-    start: clock.now(),
+    // Time that was skipped while they were thinking does not make a "morning" arrive at midnight.
+    start:
+      clock.now() - now > 10 * MINUTE && (messagesIn(channelId).at(-1)?.at ?? 0) <= now ? now : clock.now(),
     sentAt: (id) => messageOf(channelId, id)?.at
   });
 
@@ -532,6 +535,9 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
     });
   }
   for (const { by, title, detail, skill } of answer.work?.slice(0, 3) ?? []) {
+    // What they sit down to right away is not a second piece of work for later.
+    if (answer.computer?.some((job) => job.by === by && overlap(job.what, `${title} ${detail}`) > 0.5))
+      continue;
     const employee = byHandle.get(by) && employeeOf(byHandle.get(by)!.id);
     if (employee)
       plan.push({
@@ -847,6 +853,15 @@ export function talkSoon(
   );
 }
 
+/** They have spoken since then, or are about to. */
+const answeredSince = (channelId: Id, id: UserId, since: Ms): boolean =>
+  messagesIn(channelId).some(({ at, authorId }) => at > since && authorId === id) ||
+  !!talk
+    .get()
+    .pending[channelId]?.some(
+      (item) => item.type === 'say' && item.message.authorId === id && item.at > since
+    );
+
 /** Whoever the player addressed but is asleep answers when they are back. */
 function answerLater(channelId: Id, message: Message, people: UserId[]): void {
   const now = clock.now();
@@ -859,6 +874,7 @@ function answerLater(channelId: Id, message: Message, people: UserId[]): void {
       {
         channelId,
         about: [id],
+        since: message.at,
         cause: `${userOf(id).username} just came online and sees what the player wrote earlier: "${message.text.slice(0, 200)}"`
       },
       { at: at + chaos.float(1, 18) * MINUTE, key: `${LATER}${channelId}:${id}` }
@@ -979,7 +995,12 @@ export function chatter(now: Ms): void {
   if (!nextAt[pick]) return;
   const people = speakersFor(channel, server, { limit: 6, now });
   if (people.length < (server ? 2 : 1)) return;
-  if (server?.kind === 'company' && people.filter((actor) => employeeOf(actor.id)).length < 2) return;
+  // Among colleagues nothing starts in the middle of the night, even if two of them happen to be awake.
+  const up = (actor: Actor): boolean => {
+    const { hour } = localTime(zoneOf(actor), now);
+    return !!employeeOf(actor.id) && hour >= 7 && hour < 23;
+  };
+  if (server?.kind === 'company' && people.filter(up).length < 2) return;
   countBurst();
   void (async () => {
     const quiet = now - (messagesIn(pick).at(-1)?.at ?? 0) > 30 * MINUTE;
@@ -994,7 +1015,7 @@ export function chatter(now: Ms): void {
         : fact
           ? `the channel was quiet. Someone may bring up this news: "${fact.title}" (${fact.source}, ${fact.url}), or something of their own.`
           : quiet
-            ? 'the channel was quiet for a while. Someone may start on something new: their day, their work, a question, or an open point from before.'
+            ? 'the channel was quiet for a while. Someone may start on something of their own: what they are in the middle of, their day, something they saw, a question to a colleague. What already stands here and waits for the player is known, and saying it once more would only sound whiny; if there is nothing else, nobody writes.'
             : 'the conversation goes on, without the player having said anything new.'
     });
   })().catch(() => undefined);
@@ -1044,9 +1065,9 @@ export function startTalk(): Unsubscribe[] {
     }),
     keepPace(hasten),
     onTask('discord.deliver', ({ channelId }) => deliver(channelId)),
-    onTask('discord.talk', async ({ channelId, cause, about, ambient }) => {
+    onTask('discord.talk', async ({ channelId, cause, about, ambient, since }) => {
       const channel = channelOf(channelId);
-      if (!channel) return;
+      if (!channel || (since && about?.every((id) => answeredSince(channelId, id, since)))) return;
       if (busy.has(channelId)) return { retryIn: 4 * SECOND };
       // Small talk was only wanted because nobody said anything.
       if (ambient && talk.get().pending[channelId]?.length) return;

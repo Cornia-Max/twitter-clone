@@ -50,7 +50,7 @@ import {
 import { cleanHtml, escapeHtml, forwardHtml, quoteHtml } from '../engine/quote';
 import { prefsOf } from '../engine/state';
 import { Ask, TimeDialog } from './dialogs';
-import { FileBadge, Html } from './mail-body';
+import { FileBadge, Html, Viewer } from './mail-body';
 import { Recipients } from './recipients';
 import {
   spokenDate,
@@ -69,6 +69,7 @@ import {
 import { WritingHelp } from './writing-help';
 import type { SharedFile } from '../engine/compose';
 import type { Ref } from 'react';
+import type { EmailAttachment } from '@/contracts/comms';
 import type { Id, Ms } from '@/contracts/common';
 
 export interface ComposerHandle {
@@ -150,6 +151,7 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
   const [bcc, setBcc] = useState(!!draft?.bcc?.length);
   const [alert, setAlert] = useState<Alert>(null);
   const [scheduling, setScheduling] = useState(false);
+  const [looking, setLooking] = useState<EmailAttachment | null>(null);
   const [linking, setLinking] = useState<string | null>(null);
   const [attaching, setAttaching] = useState(false);
   const [quoted, setQuoted] = useState(false);
@@ -586,9 +588,16 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
                 key={file.id}
                 className='flex h-11 items-center gap-3 rounded-lg bg-[#f0f4f9] pr-1 pl-3 text-[14px] dark:bg-[#282a2c]'
               >
-                <FileBadge name={file.name} />
-                <span className='min-w-0 flex-1 truncate'>{file.name}</span>
-                <span className={cn('shrink-0 text-[12px]', QUIET)}>{bytes(file.sizeBytes)}</span>
+                <button
+                  type='button'
+                  aria-label={`Preview ${file.name}`}
+                  onClick={() => setLooking(file)}
+                  className='flex h-full min-w-0 flex-1 items-center gap-3 text-left'
+                >
+                  <FileBadge name={file.name} />
+                  <span className='min-w-0 flex-1 truncate'>{file.name}</span>
+                  <span className={cn('shrink-0 text-[12px]', QUIET)}>{bytes(file.sizeBytes)}</span>
+                </button>
                 <IconButton
                   label={`Remove ${file.name}`}
                   size={34}
@@ -609,6 +618,7 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
         )}
       </div>
 
+      {looking && <Viewer file={looking} onClose={() => setLooking(null)} />}
       <WritingHelp draft={draft} save={() => flush()} replace={rewrite} />
 
       {linking !== null && (

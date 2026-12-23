@@ -1,6 +1,6 @@
 import { bus } from '@/kernel/bus';
 import { Discard, ExitShell, LoopControl, ReturnFrom } from './lang/control';
-import { Shell } from './lang/shell';
+import { Shell, deathText } from './lang/shell';
 import { SyntaxProblem, parse } from './lang/parser';
 import { describeJob, foreground } from './lang/builtins';
 import { Job } from './host/job';
@@ -170,10 +170,7 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
       if (job.killedBy === SIGNALS.INT) return;
       // When the connection is gone nobody reads why the program ended.
       if (parent?.signal.aborted) return;
-      if (job.killedBy && job.killedBy !== SIGNALS.PIPE)
-        tty.write(
-          `${{ [SIGNALS.KILL]: 'Killed', [SIGNALS.TERM]: 'Terminated', [SIGNALS.QUIT]: 'Quit (core dumped)', [SIGNALS.HUP]: 'Hangup' }[job.killedBy] ?? ''}\n`
-        );
+      if (job.killedBy && job.killedBy !== SIGNALS.PIPE) tty.write(`${deathText(job.killedBy)}\n`);
     }
   };
   const source = async (path: string): Promise<void> => {

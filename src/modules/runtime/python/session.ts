@@ -93,7 +93,7 @@ export class Session implements PythonSession {
   }
 
   private async runNow(code: string, options: PythonExecOptions, generation: number): Promise<PythonResult> {
-    const { onOutput, readLine, ...request } = options;
+    const { onOutput, readLine, onCatch, ...request } = options;
     let link: WorkerLink | null;
     try {
       link = await this.link;
@@ -104,7 +104,10 @@ export class Session implements PythonSession {
     if (!link || this.status === 'dead') return CLOSED;
     this.show('busy', this.progress);
     this.runsProgram = !!request.fresh;
-    const result = await link.run({ ...request, code, interactive: !!readLine }, { onOutput, readLine });
+    const result = await link.run(
+      { ...request, code, interactive: !!readLine },
+      { onOutput, readLine, onCatch }
+    );
     clearTimeout(this.patience);
     this.patience = undefined;
     return result;
@@ -123,8 +126,9 @@ export class Session implements PythonSession {
     return answer ? (JSON.parse(answer) as Awaited<ReturnType<PythonSession['inspect']>>) : null;
   }
 
-  interrupt(): void {
+  interrupt(signal?: number): void {
     if (!this.pending) return;
+    if (signal) return this.current?.interrupt(signal);
     this.generation++;
     const { current } = this;
     current?.interrupt();

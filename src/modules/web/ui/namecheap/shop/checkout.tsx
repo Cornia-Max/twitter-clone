@@ -121,7 +121,7 @@ export function Cart({ go }: { go: Go }): React.JSX.Element {
   return (
     <div className='mx-auto max-w-5xl px-4 py-8'>
       <h1 className='text-3xl font-light text-(--muted)'>Shopping Cart</h1>
-      <div className='mt-6 grid gap-8 @3xl:grid-cols-[1fr_300px]'>
+      <div className='mt-6 grid grid-cols-[minmax(0,1fr)] gap-8 @3xl:grid-cols-[minmax(0,1fr)_300px]'>
         <ul className='border-t-2 border-(--teal)'>
           {cart.map((item) => (
             <Line key={item.name} item={item} />
@@ -190,7 +190,7 @@ export function Checkout({ go }: { go: Go }): React.JSX.Element {
   return (
     <div className='mx-auto max-w-5xl px-4 py-8'>
       <Steps at={1} />
-      <div className='grid gap-8 @3xl:grid-cols-[1fr_300px]'>
+      <div className='grid grid-cols-[minmax(0,1fr)] gap-8 @3xl:grid-cols-[minmax(0,1fr)_300px]'>
         <div>
           <h1 className='text-2xl font-light text-(--muted)'>Payment</h1>
           <p className='mt-1 mb-5 text-sm text-(--muted)'>Signed in as {account?.email}</p>

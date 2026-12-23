@@ -4,8 +4,9 @@ import { createSlice } from '@/kernel/slice';
 import { getActor } from '@/world/actors';
 import { holdingOf } from '@/world/holdings';
 import { orgOf } from '@/world/orgs';
-import { getPlayer } from '@/world/player';
+import { roleIn } from '@/world/inname';
 import { listedActor, tickerOf } from '../engine/register';
+import { buyerCountry, ownBoard } from './buyer';
 import { knownWorth } from './worth';
 import type { DealFacts, Requirement } from './rules';
 import type { PursuitView } from '@/contracts/holdings';
@@ -64,6 +65,8 @@ export interface Pursuit {
   id: Id;
   companyId: Id;
   name: string;
+  /** A company the player runs buys it. Without it they buy it for themselves. */
+  buyer?: { companyId: Id; name: string };
   domain?: string;
   ticker?: string;
   /** A small invented company from the marketplace. */
@@ -105,16 +108,28 @@ export interface Pursuit {
   ended?: { at: Ms; reason: string };
 }
 
-export const deals = createSlice('market_deals', () => ({ items: {} as Record<Id, Pursuit> }), {
-  compact: (s) => ({
-    items: Object.fromEntries(
-      Object.values(s.items)
-        .sort((a, b) => b.movedAt - a.movedAt)
-        .slice(0, 120)
-        .map((p) => [p.id, p])
-    )
-  })
-});
+export const deals = createSlice(
+  'market_deals',
+  () => ({
+    items: {} as Record<Id, Pursuit>,
+    /** For which of their companies the player is looking for something to buy. Null: for themselves. */
+    buyer: null as Id | null
+  }),
+  {
+    compact: (s) => ({
+      ...s,
+      items: Object.fromEntries(
+        Object.values(s.items)
+          .sort((a, b) => b.movedAt - a.movedAt)
+          .slice(0, 120)
+          .map((p) => [p.id, p])
+      )
+    })
+  }
+);
+
+/** Chosen once, then true for every company the player looks at, until they choose again. */
+export const lookFor = (companyId: Id | null): void => deals.set((s) => void (s.buyer = companyId));
 
 export const isRunning = ({ stage }: Pursuit): boolean => stage !== 'owned' && stage !== 'over';
 export const getPursuit = (id: Id | undefined): Pursuit | undefined =>
@@ -148,6 +163,8 @@ export function startPursuit(input: {
   bidCents?: Cents;
   listingId?: Id;
   name?: string;
+  /** The company the player buys for. */
+  buyerId?: Id;
   at?: Ms;
 }): Pursuit {
   const { companyId, share, stage = 'opening', bidCents, listingId, at = clock.now() } = input;
@@ -160,10 +177,12 @@ export function startPursuit(input: {
   const actor = listedActor(companyId);
   const org = actor && orgOf(actor);
   const worth = knownWorth(companyId);
+  const buyer = roleIn(input.buyerId);
   const pursuit: Pursuit = {
     id: newId('deal'),
     companyId,
     name: input.name ?? org?.name ?? actor?.name ?? companyId,
+    ...(buyer && { buyer: { companyId: buyer.companyId, name: buyer.name } }),
     domain: org?.domain ?? actor?.website?.replace(/^https?:\/\/(www\.)?/, '').split('/')[0],
     ticker: actor && tickerOf(actor),
     listingId,
@@ -188,7 +207,12 @@ export function startPursuit(input: {
 }
 
 export const priceOf = (p: Pursuit): Cents | undefined => p.agreedCents ?? p.askCents ?? p.bidCents;
-export const ownedBefore = (p: Pursuit): number => holdingOf(p.companyId)?.share ?? 0;
+/** What the buyer has of it already. What the player owns privately is not the company's, and the other way round. */
+export const ownedBefore = (p: Pursuit): number => {
+  const holding = holdingOf(p.companyId);
+  if (!p.buyer) return holding?.share ?? 0;
+  return holding?.parent?.companyId === p.buyer.companyId ? holding.parent.share : 0;
+};
 
 export function factsOf(p: Pursuit): DealFacts {
   const actor = getActor(p.companyId);
@@ -201,7 +225,8 @@ export function factsOf(p: Pursuit): DealFacts {
     small: !!p.listingId,
     sector: org?.sector,
     targetCountry: org?.country,
-    buyerCountry: getPlayer()?.home.countryCode ?? 'US'
+    buyerCountry: buyerCountry(p),
+    ownBoard: ownBoard(p)
   };
 }
 
@@ -211,6 +236,7 @@ export const urlOf = (p: Pick<Pursuit, 'id' | 'listingId'>): string =>
 
 export const viewOf = (p: Pursuit): PursuitView => ({
   id: p.id,
+  buyerId: p.buyer?.companyId,
   companyId: p.companyId,
   name: p.name,
   share: p.share,

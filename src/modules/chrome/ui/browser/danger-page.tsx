@@ -88,8 +88,9 @@ export function DangerPage({
         {more && (
           <div className='mt-4 space-y-4 text-[14.25px] leading-6 @2xl:text-[15px]'>
             <p>
-              Google Safe Browsing recently found a problem on <strong className='break-all'>{host}</strong>.{' '}
-              {hold.said} <SimMark provenance='simulated' />
+              Google Safe Browsing recently found a problem on{' '}
+              <strong className='[overflow-wrap:anywhere]'>{host}</strong>. {hold.said}{' '}
+              <SimMark provenance='simulated' />
             </p>
             <p>
               If you understand the risks to your security, you may{' '}

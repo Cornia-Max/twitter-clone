@@ -10,6 +10,7 @@ import { giveOrder, orderKey } from '../../engine/inside/orders';
 import { liveModels, race } from '../../engine/race/state';
 import { FIELD, Main, Outline, Switch, TextLink } from '../chat/kit';
 import { Body, Invented, Labelled, Modal, Part, useLab } from './kit';
+import { OpenWeights } from './open';
 import { Requests } from './requests';
 import type { Change } from '../../engine/inside/change';
 import type { Feature } from '../../engine/chat/rules';
@@ -58,6 +59,7 @@ export function Products(): React.JSX.Element {
   race.use((s) => s);
   const [draft, setDraft] = useState<Draft>({});
   const [retiring, setRetiring] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
   const { state } = working.use((s) => ({ state: s.by[orderKey(lab.id)] }));
   const app = productOfLab(lab.id);
   const product = app && productOf(app.id);
@@ -295,6 +297,13 @@ export function Products(): React.JSX.Element {
                       );
                     })}
                     <span className='flex-1' />
+                    {model.openWeights ? (
+                      <span className='text-(--soft)'>Open weights</span>
+                    ) : (
+                      <TextLink className='text-[13px]' onClick={() => setOpening(model.id)}>
+                        Open the weights
+                      </TextLink>
+                    )}
                     {models.length > 1 && (
                       <TextLink
                         className='text-[13px] text-(--danger)!'
@@ -411,6 +420,11 @@ export function Products(): React.JSX.Element {
           </div>
         </div>
       )}
+      {models
+        .filter(({ id }) => id === opening)
+        .map((model) => (
+          <OpenWeights key={model.id} model={model} onClose={() => setOpening(null)} />
+        ))}
       {retiring && (
         <Modal
           title={`Switch off ${models.find(({ id }) => id === retiring)?.name}?`}

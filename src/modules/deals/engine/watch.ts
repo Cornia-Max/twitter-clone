@@ -92,7 +92,15 @@ function onPayment(txn: Txn): void {
   const payee = plain(`${txn.merchant} ${txn.memo ?? ''}`);
   for (const [agreement, duty] of owedBy('payment')) {
     if (duty.check?.kind !== 'payment' || -txn.amountCents < duty.check.amountCents) continue;
-    if (!payee.includes(plain(agreement.counterpartyName))) continue;
+    // The bank writes "DeepSeek" where the contract says "Hangzhou DeepSeek Artificial Intelligence Co., Ltd.".
+    const names = [agreement.counterpartyName, getActor(agreement.counterpartyId)?.name ?? ''].map(plain);
+    const merchant = plain(txn.merchant);
+    if (
+      !names.some(
+        (name) => name && (payee.includes(name) || (merchant.length > 3 && name.includes(merchant)))
+      )
+    )
+      continue;
     meetObligation(agreement.id, duty.id, `You paid ${usd(-txn.amountCents)}: ${duty.text}`, {
       at: txn.at,
       evidence: txn.id

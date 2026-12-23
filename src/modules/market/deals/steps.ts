@@ -12,6 +12,7 @@ import {
   endAgreement,
   extendObligation,
   getAgreement,
+  meetObligation,
   offerAgreement,
   payObligation,
   receivingAccount,
@@ -22,7 +23,8 @@ import { worldBrief } from '@/world/brief';
 import { deliverEmail } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { holdingOf, setHolding } from '@/world/holdings';
-import { availableCents, credit, debit, liquidCents, money, usd } from '@/world/money';
+import { roleIn } from '@/world/inname';
+import { availableCents, credit, debit, money, usd } from '@/world/money';
 import { findOrg, orgActor, orgOf } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { addBusinessDays } from '../engine/calendar';
@@ -32,10 +34,12 @@ import { addJump } from '../engine/jumps';
 import { setListing } from './listings';
 import { drawUp, listingOf, watchTerms } from './papers';
 import { diligenceTime, monthlyPayment, requirements, tendered } from './rules';
+import { boardCard, buyerMail, buyerName, buyerPerson, buyerRole, purse } from './buyer';
 import { accepted, booksOf, filingOf, situationOf } from './situation';
 import {
   change,
   DEAL_ROOM,
+  deals,
   factsOf,
   getPursuit,
   isRunning,
@@ -47,6 +51,7 @@ import {
 import { addLine, checkLater, nudge } from './talk';
 import { worthOf } from './worth';
 import type { Listing } from './listings';
+import type { ApprovalKind } from './rules';
 import type { Approval, Finance, Pursuit } from './state';
 import type { ChargeResult } from '@/contracts/money';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -113,9 +118,10 @@ export function openBooks(p: Pursuit, listing: Listing): void {
 function invite(p: Pursuit): void {
   addLine(p.id, { from: 'note', text: `Deal room opened by Fairbairn Vale for the talks about ${p.name}.` });
   deliverEmail({
+    to: buyerMail(p),
     from: ADVISER,
     subject: `You have been given access to the deal room: ${p.name}`,
-    text: `${playerName()},\n\nFairbairn Vale runs the deal room for the talks about ${p.name}. Letters, documents, questions, financing and approvals are kept there until closing.\n\nOpen the deal room: ${urlOf(p)}\n\nAccess is personal. Everything in it is confidential.\n\nFairbairn Vale\nMergers & Acquisitions`,
+    text: `${buyerPerson(p)},\n\nFairbairn Vale runs the deal room for the talks about ${p.name}. Letters, documents, questions, financing and approvals are kept there until closing.\n\nOpen the deal room: ${urlOf(p)}\n\nAccess is personal. Everything in it is confidential.\n\nFairbairn Vale\nMergers & Acquisitions`,
     category: 'updates',
     important: true
   });
@@ -164,7 +170,7 @@ function unwindJump(p: Pursuit, at: Ms): void {
     move: -0.12,
     lasting: 0.6,
     halfLife: 6 * DAY,
-    why: `The bid of ${playerName()} is off`
+    why: `The bid of ${buyerName(p)} is off`
   });
 }
 
@@ -211,7 +217,7 @@ async function investigate(id: Id): Promise<void> {
     task: 'market.diligence',
     lane: 'react',
     system: DILIGENCE,
-    prompt: `${worldBrief({ only: [], news: 4 })}\n${await booksOf(p)}\nFindings go to ${playerName()}, who wants to buy ${percent(p.share)}.`,
+    prompt: `${worldBrief({ only: [], news: 4 })}\n${await booksOf(p)}\nFindings go to ${buyerName(p)}, who wants to buy ${percent(p.share)}.`,
     schema: Findings
   });
   // The end of the reading time may have asked for the same report while this one was written.
@@ -239,6 +245,7 @@ async function investigate(id: Id): Promise<void> {
 
 function tell(p: Pursuit, subject: string, text: string, at?: Ms): void {
   deliverEmail({
+    to: buyerMail(p),
     from: p.listingId ? { name: 'Acquire.com', email: 'deals@acquire.com' } : ADVISER,
     brand: p.listingId ? 'acquire' : undefined,
     subject: `${p.name}: ${subject}`,
@@ -329,14 +336,15 @@ const Verdict = z.object({
 });
 
 const VERDICT = `You are the body that has to approve the purchase of a company, or of a part of it. Decide on the merits, exactly as this body would, with its legal task, its politics and its memory of the buyer.
-A board looks at price, certainty of the money, staff and its own future. Investors look at the price against what they paid and hope for. A competition authority asks whether customers lose a choice. Foreign investment control asks who gets the technology, the data and the people, and states that guard their champions usually say no to foreign control, or take years; small stakes and harmless businesses pass quickly. A buyer nobody has heard of, or one with a record of broken deals or safety problems, is looked at much harder.
+A board looks at price, certainty of the money, staff and its own future. Investors look at the price against what they paid and hope for. A competition authority asks whether customers lose a choice; when one of the few large companies of a field wants to buy another of them, it looks for months and mostly forbids it. Foreign investment control asks who gets the technology, the data and the people, and states that guard their champions usually say no to foreign control, or take years; small stakes and harmless businesses pass quickly. A buyer nobody has heard of, or one with a record of broken deals or safety problems, is looked at much harder.
 "longer" opens a second, deeper look and is possible once. "conditions" lets it pass with something the buyer must accept.`;
 
 async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
   const p = getPursuit(id);
   const approval = p?.approvals.find((a) => a.id === approvalId);
   if (p?.stage !== 'approvals' || approval?.status !== 'waiting') return;
-  const actor = getActor(approval.actorId ?? p.companyId);
+  const own = approval.kind === 'own';
+  const actor = own ? undefined : getActor(approval.actorId ?? p.companyId);
   const verdict =
     (await holdersVote(p, approval)) ??
     (await brain.json({
@@ -346,7 +354,7 @@ async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
       effort: 'medium',
       prompt: [
         worldBrief(),
-        `<body>\n${approval.body}. Why it is asked: ${approval.why}.\n${actor ? actorCard(actor) : ''}\n</body>`,
+        `<body>\n${approval.body}. Why it is asked: ${approval.why}.\n${actor ? actorCard(actor) : ''}${own ? `${boardCard(p)}\nIt decides whether its own company buys. It weighs the price against what is there, what the purchase brings its company, what the finance and the legal side say, and how far it trusts the head. It may ask for conditions.` : ''}\n</body>`,
         approval.kind === 'competition' || approval.kind === 'investment'
           ? await filingOf(p)
           : situationOf({ ...p, approvals: [] }),
@@ -393,7 +401,7 @@ async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
   if (status === 'rejected') {
     if (approval.kind === 'competition' || approval.kind === 'investment')
       publishHeadline({
-        title: `${actor?.name ?? approval.body} blocks ${playerName()}'s purchase of ${p.name}`,
+        title: `${actor?.name ?? approval.body} blocks ${buyerName(p)}'s purchase of ${p.name}`,
         facts: `${approval.body} decided on the purchase of ${percent(p.share)} of ${p.name} for ${big(p.agreedCents ?? 0)}. ${statement}`,
         kind: 'legal',
         about: 'player',
@@ -445,7 +453,7 @@ export function goPublic(id: Id, at: Ms = now()): void {
   const cents = p.agreedCents ?? p.bidCents;
   change(id, (d) => void (d.known = true), undefined, at);
   publishHeadline({
-    title: `${playerName()} agrees to buy ${p.share > 0.95 ? '' : `${percent(p.share)} of `}${p.name}${cents ? ` for ${big(cents)}` : ''}`,
+    title: `${buyerName(p)} agrees to buy ${p.share > 0.95 ? '' : `${percent(p.share)} of `}${p.name}${cents ? ` for ${big(cents)}` : ''}`,
     facts: `The purchase agreement covers ${percent(p.share)} of ${p.name}${cents ? ` for ${usd(cents)}` : ''}. Still needed: ${p.approvals.map(({ body }) => body).join(', ') || 'nothing but the money'}.`,
     kind: 'other',
     about: 'player',
@@ -470,7 +478,7 @@ function runTowards(p: Pursuit, cents: Cents, at: Ms): void {
     move: premium * 0.75,
     lasting: 1,
     halfLife: 30 * DAY,
-    why: `${playerName()} bids for the company`
+    why: `${buyerName(p)} bids for the company`
   });
 }
 
@@ -489,7 +497,8 @@ export function acceptFinance(id: Id, financeId: Id): void {
 
 const missing = (p: Pursuit): Cents => Math.max(0, (p.agreedCents ?? 0) - accepted(p));
 
-export type Closing = ChargeResult | { ok: false; reason: 'not_ready'; message: string };
+export type Closing =
+  ChargeResult | { ok: true; txnId: string } | { ok: false; reason: 'not_ready'; message: string };
 
 /** Pays the price: the backers' money first, the rest from this account. Everything or nothing. */
 export function payPrice(id: Id, accountId: Id): Closing {
@@ -498,6 +507,7 @@ export function payPrice(id: Id, accountId: Id): Closing {
   const duty = contract?.obligations.find(({ by, check }) => by === 'player' && check?.kind === 'payment');
   if (p?.stage !== 'closing' || !contract || !duty || !p.agreedCents)
     return { ok: false, reason: 'not_ready', message: 'The price is not due yet.' };
+  if (p.buyer) return payFromBooks(p, contract.id, duty.id);
   const account = money.get().accounts[accountId];
   if (!account || availableCents(account) < missing(p))
     return {
@@ -536,6 +546,34 @@ export function payPrice(id: Id, accountId: Id): Closing {
   return result;
 }
 
+/** A company pays from its own books, after what backers put in. */
+function payFromBooks(p: Pursuit, contractId: Id, dutyId: Id): Closing {
+  const { companyId, name } = p.buyer!;
+  const rest = missing(p);
+  const paid =
+    !!buyerRole(p) &&
+    (rest === 0 ||
+      tryService('hq')?.book({
+        companyId,
+        cents: -rest,
+        what: `Purchase of ${percent(p.share)} of ${p.name}`,
+        kind: 'merger'
+      }));
+  if (!paid)
+    return {
+      ok: false,
+      reason: 'insufficient_funds',
+      message: `${name} does not have the ${usd(rest)} that is still needed.`
+    };
+  change(p.id, (d) => {
+    for (const f of d.finance) if (f.status === 'accepted') f.status = 'funded';
+  });
+  meetObligation(contractId, dutyId, `${usd(p.agreedCents ?? 0)} paid by ${name}`, {
+    amountCents: p.agreedCents
+  });
+  return { ok: true, txnId: `books:${p.id}` };
+}
+
 /** The loan starts running: a contract like any other, with a payment every month. */
 function startLoan(p: Pursuit, f: Finance, at: Ms): void {
   const payment = monthlyPayment(f.cents, f.percent, f.months);
@@ -546,7 +584,8 @@ function startLoan(p: Pursuit, f: Finance, at: Ms): void {
     counterpartyName: f.name,
     owner: 'market',
     ref: p.id,
-    text: `# Loan Agreement\n\n${f.name} lends ${playerName()} **${usd(f.cents)}** for the purchase of ${p.name}.\n\n- Interest: ${f.percent}% per year\n- ${f.months} monthly payments of ${usd(payment)}\n- Security: the shares bought with it\n\nIf a payment is missed and not made good, the whole rest falls due.`,
+    companyId: p.buyer?.companyId,
+    text: `# Loan Agreement\n\n${f.name} lends ${buyerName(p)} **${usd(f.cents)}** for the purchase of ${p.name}.\n\n- Interest: ${f.percent}% per year\n- ${f.months} monthly payments of ${usd(payment)}\n- Security: the shares bought with it\n\nIf a payment is missed and not made good, the whole rest falls due.`,
     obligations: [
       {
         by: 'player',
@@ -577,9 +616,22 @@ function startLoan(p: Pursuit, f: Finance, at: Ms): void {
 /** Standing order. When the account is empty the lender's own default process takes over. */
 function repay(agreementId: Id, obligationId: Id, at: Ms): void {
   const agreement = getAgreement(agreementId);
-  const account = agreement && receivingAccount(agreement);
-  if (agreement?.status !== 'signed' || !account) return;
-  payObligation(agreementId, obligationId, { accountId: account.id }, at);
+  if (agreement?.status !== 'signed') return;
+  const buyer = getPursuit(agreement.ref)?.buyer;
+  const rate = agreement.obligations.find((o) => o.id === obligationId)?.check;
+  if (buyer) {
+    const cents = rate?.kind === 'payment' ? rate.amountCents : 0;
+    const what = `${agreement.counterpartyName}: ${agreement.title}`;
+    if (tryService('hq')?.book({ companyId: buyer.companyId, cents: -cents, what, kind: 'other', at }))
+      meetObligation(agreementId, obligationId, `${usd(cents)} paid by ${buyer.name}`, {
+        at,
+        amountCents: cents
+      });
+  } else {
+    const account = receivingAccount(agreement);
+    if (!account) return;
+    payObligation(agreementId, obligationId, { accountId: account.id }, at);
+  }
   const duty = getAgreement(agreementId)?.obligations.find((o) => o.id === obligationId);
   if (getAgreement(agreementId)?.status !== 'signed' || !duty?.dueAt) return;
   const next = duty.dueAt - HOUR > at ? duty.dueAt - HOUR : at + DAY;
@@ -603,7 +655,7 @@ export function complete(id: Id, at: Ms): void {
   const org = !listing && getActor(p.companyId) ? orgOf(getActor(p.companyId)!) : listedOrg(p.ticker ?? '');
   const companyId = listing ? companyActor(p).id : p.companyId;
   const before = holdingOf(companyId);
-  const after = Math.min(1, (before?.share ?? 0) + share);
+  const after = Math.min(1, ownedBefore(p) + share);
   const total = p.ticker ? knownFacts(p.ticker)?.sharesOutstanding : undefined;
   setHolding({
     ...before,
@@ -611,8 +663,9 @@ export function complete(id: Id, at: Ms): void {
     name: p.name,
     domain: listing?.domain ?? org?.domain ?? p.domain,
     ticker: p.ticker,
-    share: after,
-    ...(total && { shares: Math.round(after * total) }),
+    share: p.buyer ? (before?.share ?? 0) : after,
+    ...(p.buyer && { parent: { ...p.buyer, share: after } }),
+    ...(total && !p.buyer && { shares: Math.round(after * total) }),
     costCents: (before?.costCents ?? 0) + own,
     since: before?.since ?? at,
     control: before?.control || after > 0.5,
@@ -642,7 +695,7 @@ export function complete(id: Id, at: Ms): void {
         id: newId('msg'),
         at,
         from: 'note',
-        text: `Closed. ${playerName()} owns ${percent(after)} of ${p.name}.`
+        text: `Closed. ${buyerName(p)} owns ${percent(after)} of ${p.name}.`
       });
     },
     `Closed: ${usd(price)} paid`,
@@ -661,9 +714,9 @@ export function complete(id: Id, at: Ms): void {
   publishHeadline({
     title:
       after > 0.5
-        ? `${playerName()} completes purchase of ${p.name}`
-        : `${playerName()} takes a ${percent(after)} stake in ${p.name}`,
-    facts: `${playerName()} paid ${usd(price)} for ${percent(p.share)} of ${p.name}${p.domain ? ` (${p.domain})` : ''} and now owns ${percent(after)}.${partners.length ? ` Partners: ${partners.map((f) => `${f.name} with ${f.percent}%`).join(', ')}.` : ''}${after > 0.5 ? ' The new owner decides about the company from now on.' : ''}`,
+        ? `${buyerName(p)} completes purchase of ${p.name}`
+        : `${buyerName(p)} takes a ${percent(after)} stake in ${p.name}`,
+    facts: `${buyerName(p)} paid ${usd(price)} for ${percent(p.share)} of ${p.name}${p.domain ? ` (${p.domain})` : ''} and now owns ${percent(after)}.${partners.length ? ` Partners: ${partners.map((f) => `${f.name} with ${f.percent}%`).join(', ')}.` : ''}${after > 0.5 ? ' The new owner decides about the company from now on.' : ''}`,
     kind: 'milestone',
     about: 'player',
     actorId: companyId,
@@ -675,7 +728,7 @@ export function complete(id: Id, at: Ms): void {
   if (importanceOf(price) > 0.15)
     tryService('agency')?.stir({
       actorIds: [companyId, ...p.rivals.map(({ actorId }) => actorId)].filter((x) => getActor(x)),
-      about: `${playerName()} now owns ${percent(after)} of ${p.name} and ${after > 0.5 ? 'controls it' : 'is a shareholder'}. Price: ${usd(price)}.`
+      about: `${buyerName(p)} now owns ${percent(after)} of ${p.name} and ${after > 0.5 ? 'controls it' : 'is a shareholder'}. Price: ${usd(price)}.`
     });
 }
 
@@ -718,8 +771,11 @@ export function launchTender(input: {
   companyId: Id;
   share: number;
   perShare: number;
+  /** The company the player buys for. */
+  buyerId?: Id;
 }): { ok: true; id: Id } | { ok: false; message: string } {
-  const { companyId, share, perShare } = input;
+  const { companyId, share, perShare, buyerId } = input;
+  const buyer = roleIn(buyerId);
   const actor = listedActor(companyId);
   const org = actor && orgOf(actor);
   const ticker = actor && tickerOf(actor);
@@ -728,16 +784,17 @@ export function launchTender(input: {
   if (!ticker || !shares || !quote)
     return { ok: false, message: 'Only shares of a listed company can be tendered for.' };
   const cost = Math.round(shares * share * perShare * 100);
-  const cash = liquidCents();
+  const cash = purse({ buyer: buyer ?? undefined });
   if (cash < cost)
     return {
       ok: false,
-      message: `The offer costs up to ${big(cost)}. The money has to be there before it is published, and you have ${big(cash)}.`
+      message: `The offer costs up to ${big(cost)}. The money has to be there before it is published, and ${buyer?.name ?? 'you'} ${buyer ? 'has' : 'have'} ${big(cash)}.`
     };
   const at = now();
   const p = startPursuit({
     companyId,
     share,
+    buyerId,
     stage: 'tender',
     bidCents: cost,
     name: org?.name ?? actor.name
@@ -755,8 +812,8 @@ export function launchTender(input: {
   );
   const premium = perShare / quote.price - 1;
   publishHeadline({
-    title: `${playerName()} launches ${premium >= 0 ? `$${perShare.toFixed(2)}` : 'below-market'} tender offer for ${p.name}`,
-    facts: `${playerName()} offers holders of ${p.name} (${ticker}) $${perShare.toFixed(2)} in cash per share, ${Math.abs(premium * 100).toFixed(0)}% ${premium >= 0 ? 'above' : 'below'} the last price of $${quote.price.toFixed(2)}, for up to ${percent(share)} of the company. The offer runs for ${TENDER_DAYS} business days.${share > 0.5 ? ' It lapses if less than half of the shares are tendered.' : ''}`,
+    title: `${buyerName(p)} launches ${premium >= 0 ? `$${perShare.toFixed(2)}` : 'below-market'} tender offer for ${p.name}`,
+    facts: `${buyerName(p)} offers holders of ${p.name} (${ticker}) $${perShare.toFixed(2)} in cash per share, ${Math.abs(premium * 100).toFixed(0)}% ${premium >= 0 ? 'above' : 'below'} the last price of $${quote.price.toFixed(2)}, for up to ${percent(share)} of the company. The offer runs for ${TENDER_DAYS} business days.${share > 0.5 ? ' It lapses if less than half of the shares are tendered.' : ''}`,
     kind: 'other',
     about: 'player',
     actorId: companyId,
@@ -821,7 +878,7 @@ async function boardSpeaks(id: Id, at: Ms): Promise<void> {
     at
   );
   publishHeadline({
-    title: `${p.name}'s board ${recommendation === 'for' ? 'backs' : 'rejects'} ${playerName()}'s offer${better ? `, ${bidder.name} bids more` : ''}`,
+    title: `${p.name}'s board ${recommendation === 'for' ? 'backs' : 'rejects'} ${buyerName(p)}'s offer${better ? `, ${bidder.name} bids more` : ''}`,
     facts: statement,
     kind: 'other',
     about: 'player',
@@ -857,8 +914,9 @@ function endTender(id: Id, at: Ms): void {
     counterpartyName: `Holders of ${p.name}`,
     owner: 'market',
     ref: id,
+    companyId: p.buyer?.companyId,
     sentBy: 'player',
-    text: `# Tender Offer\n\nHolders of ${p.name} tendered ${percent(got)} of all shares. ${playerName()} accepted ${percent(taken)} for **${usd(cents)}** at $${perShare.toFixed(2)} per share. The price is due when the approvals needed are in.`,
+    text: `# Tender Offer\n\nHolders of ${p.name} tendered ${percent(got)} of all shares. ${buyerName(p)} accepted ${percent(taken)} for **${usd(cents)}** at $${perShare.toFixed(2)} per share. The price is due when the approvals needed are in.`,
     obligations: [
       {
         by: 'player',
@@ -883,6 +941,9 @@ function endTender(id: Id, at: Ms): void {
 }
 
 /* --------------------------------------------------- agreements ------------------------------------------------- */
+
+/** Who is still asked when the holders have answered themselves. */
+const FOR_TENDER = new Set<ApprovalKind>(['own', 'competition', 'investment']);
 
 function onAgreement(at: Ms, id: Id, agreementId: Id, event: string): void {
   const p = getPursuit(id);
@@ -926,21 +987,13 @@ function onAgreement(at: Ms, id: Id, agreementId: Id, event: string): void {
   if (agreementId !== p.contractId) return;
   if (event === 'signed') {
     if (p.tender) {
-      const needed = requirements({ ...factsOf(p), listed: true }).filter(
-        ({ kind }) => kind === 'competition' || kind === 'investment'
-      );
+      const needed = requirements({ ...factsOf(p), listed: true }).filter(({ kind }) => FOR_TENDER.has(kind));
       if (!needed.length) return readyToClose(p, at);
     }
     startApprovals(p, at);
     // Holders have answered a tender offer by tendering, and nobody asked the board.
     if (p.tender) {
-      change(
-        id,
-        (d) =>
-          void (d.approvals = d.approvals.filter(
-            ({ kind }) => kind === 'competition' || kind === 'investment'
-          ))
-      );
+      change(id, (d) => void (d.approvals = d.approvals.filter(({ kind }) => FOR_TENDER.has(kind))));
     }
   } else if (event === 'met') complete(id, at);
   else if (event === 'declined' || event === 'expired') {
@@ -955,7 +1008,7 @@ function onAgreement(at: Ms, id: Id, agreementId: Id, event: string): void {
     });
   } else if (event === 'breached') {
     publishHeadline({
-      title: `${playerName()} fails to pay for ${p.name}`,
+      title: `${buyerName(p)} fails to pay for ${p.name}`,
       facts: `The purchase of ${percent(p.share)} of ${p.name} for ${usd(p.agreedCents ?? 0)} collapsed because the money did not arrive. A termination fee is due.`,
       kind: 'controversy',
       about: 'player',
@@ -1017,6 +1070,13 @@ function check(id: Id): void {
 }
 
 export const startSteps = (): Unsubscribe[] => [
+  bus.on('holding.changed', ({ holding }) => {
+    if (holding.control) return;
+    // Whoever does not run a company any more does not buy for it either.
+    for (const p of Object.values(deals.get().items))
+      if (p.buyer?.companyId === holding.companyId && isRunning(p))
+        over(p.id, `${playerName()} no longer runs ${p.buyer.name}`);
+  }),
   bus.on('agreement.changed', ({ agreement, event }) => {
     if (agreement.owner === 'market' && agreement.ref)
       onAgreement(agreement.log.at(-1)?.at ?? now(), agreement.ref, agreement.id, event);

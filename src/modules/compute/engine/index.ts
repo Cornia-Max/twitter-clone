@@ -14,6 +14,7 @@ import { watchSites } from './datacenter/disasters';
 import { watchNodes } from './datacenter/failures';
 import { dispatch, power } from './datacenter/health';
 import { install, uninstall } from './datacenter/install';
+import { reach, steal, writeOff } from './datacenter/theft';
 import { scheduleMaintenance, setPreventive } from './datacenter/maintenance';
 import {
   closeSite,
@@ -295,6 +296,9 @@ export const datacenter: DatacenterService = {
   install,
   uninstall,
   power,
+  reach,
+  steal,
+  writeOff,
   workOrders: (filter = {}) => findWork(Object.values(dc.get().work), filter),
   dispatch,
   crews: (siteId) =>

@@ -2,9 +2,10 @@ import { BOARDS } from './boards';
 import { DEVICES } from './devices';
 import { OFFICE } from './office';
 import { RACKS } from './racks';
+import { SAFETY } from './safety';
 import type { Product } from '../../engine/types';
 
-const ALL = { ...BOARDS, ...RACKS, ...DEVICES, ...OFFICE };
+const ALL = { ...BOARDS, ...RACKS, ...DEVICES, ...OFFICE, ...SAFETY };
 const done = new Map<string, string>();
 
 /** Our own picture of a product from the table, as a data: URL. */

@@ -25,7 +25,9 @@ export function showSign(): void {
   const wanted = running().map((p) => ({
     group: `${GROUP}:${p.companyId}`,
     title: `Autopilot is running ${p.name}`,
-    body: `Decides alone up to ${usd(p.perDecisionCents).replace('.00', '')}, ${usd(p.perDayCents).replace('.00', '')} a day.`,
+    body: p.free
+      ? `Decides ${p.accept ? 'everything itself' : 'alone'}, no limit for money.`
+      : `Decides ${p.accept ? 'everything itself' : 'alone'} up to ${usd(p.perDecisionCents).replace('.00', '')}, ${usd(p.perDayCents).replace('.00', '')} a day.`,
     path: pathOf(p.companyId)
   }));
   const { items, held } = notifications.get();

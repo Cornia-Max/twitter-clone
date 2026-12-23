@@ -58,7 +58,7 @@ function Search({ onClose }: { onClose: () => void }): React.JSX.Element {
   const data = found.data ?? {};
   const words = query.toLowerCase();
   const ours = words
-    ? liveRepos().filter((repo) => canSee(repo) && repo.id.toLowerCase().includes(words))
+    ? liveRepos().filter((repo) => canSee(repo) && !repo.disabled && repo.id.toLowerCase().includes(words))
     : [];
 
   const count = (n: number | undefined, what: string, path: string): Hit[] =>

@@ -16,7 +16,7 @@ import { deskOf, leaveDesk } from './desk';
 import { handOver, keysOf, mask, rightsOf } from './doors';
 import { startForeignKeys } from './foreign';
 import { didOf, hands, isOpenJob as isOpen, isPlan, jobsOf, nudge, restsUntil, wakeAt } from './jobs';
-import { brief, conversation, decisionSchema, SYSTEM } from './prompt';
+import { brief, conversation, decisionSchema, refreshed, SYSTEM } from './prompt';
 import { roomOf } from './rooms';
 import { toolsFor } from './tools';
 import type { Sight } from '@/brain';
@@ -41,6 +41,8 @@ interface Turn {
 }
 interface Work {
   brief: string;
+  /** What the world was like then stands in the brief. */
+  briefedAt?: Ms;
   turns: Turn[];
   /** Words of the chat up to here have been read. */
   heardAt: Ms;
@@ -487,9 +489,19 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
     const lines = newWords(job, 0);
     const text = brief(worker, tools);
     works.set(
-      (s) => void (s.byJob[job.id] = { brief: text, turns: [], heardAt: lines.at(-1)?.at ?? clock.now() })
+      (s) =>
+        void (s.byJob[job.id] = {
+          brief: text,
+          briefedAt: now,
+          turns: [],
+          heardAt: lines.at(-1)?.at ?? now
+        })
     );
-  }
+  } else if (now - (works.get().byJob[job.id].briefedAt ?? job.startedAt) > 3 * HOUR)
+    keep(job.id, (w) => {
+      w.brief = refreshed(w.brief, worker);
+      w.briefedAt = now;
+    });
   const work = works.get().byJob[job.id];
   const received = await download(job, worker, work.turns.length ? work.heardAt : job.startedAt - HOUR);
   const heard = newWords(job, work.heardAt).filter(({ from }) => from !== 'actor');

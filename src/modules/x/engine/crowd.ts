@@ -6,7 +6,7 @@ import { tryService } from '@/kernel/services';
 import { rememberActor } from '@/world/actors';
 import { personaAvatar } from '@/world/personas';
 import { overlap, recall } from '@/world/journal';
-import { accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
+import { accountById, accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
 import { CATALOGUE } from './catalogue';
 import { finalMetrics } from './metrics';
 import { findGifs } from './pictures';
@@ -19,9 +19,12 @@ import type { StoredAccount, StoredPost, XPost } from './types';
 
 export const COMMENTING = `HOW PEOPLE COMMENT
 Nobody under a post is there to help its author. Each stopped for a second, for a reason of their own, typed, and went on scrolling.
+- points comes first: the different things that go through heads under THIS post, each in three to eight words, as far apart as possible, one more than comments are asked for. At most two are about its main claim, at most one wants proof, numbers or details, at most one weighs good against bad. The others: a small thing in it nobody meant to be noticed, who says it, a joke, a memory, a grudge, envy, a wrong idea of what it says, what it reminds somebody of, what it does to their own day. Nothing that stands in <points_made>, also not in other words.
+- point: the one this comment makes, copied from the list. Each is used once. A comment is that point and nothing else, never two of them with "but" between.
 - why comes first, in at most twelve words: the one thing in THIS post that stopped exactly this person (a word, a number, a claim, something in the picture, who says it, what it leaves out) and what they want with their comment: be funny, be right, know one thing, sell, needle, be seen, get something off their chest, tell what happened to them.
 - text is what they then type, and only that. Somebody who had not seen the post could not have written it, and under any other post it would make no sense.
 - They talk to the post itself: to 0. At most one in five answers somebody else's comment, where that one really asks for it.
+- After "now" stands how much of it they read and about how many words they type today. Keep to both. After "writes" stands how they type: a note for you, never part of a text.
 - Work, place and history decide what they notice. Who does this for a living corrects the detail with a case of their own; a customer remembers their own bill; somebody from there knows the street; a fan defends; a joker turns the one word that can be turned. Some read only half, take a joke seriously, miss the point or make it about themselves. A person this post would leave cold does not appear: leave them out, do not stretch their job or hobby until it fits.
 - Strangers are not polite by nature. Many are dry, mocking, doubting, bored, envious or annoyed, some say it with contempt; others are warm without a reason, gush, or cheer for somebody they never met. Around death and illness they are short and kind, and some tell of their own. Nobody gives balanced advice.
 - Jokes are those of X today: deadpan, absurd, specific, one line, never explained.
@@ -83,9 +86,25 @@ const Newcomer = z.object({
 export type Newcomer = z.infer<typeof Newcomer>;
 export const Newcomers = z.array(Newcomer).describe('0 to 3, in the order new_1, new_2, new_3');
 
+/** Thought of before anybody types, or everybody says the first thing that comes to mind. */
+export const Points = z.array(z.string()).describe('three to eight words each, as far apart as possible');
+export const pointsMade = (said: StoredPost[]): string[] =>
+  said.flatMap(({ point }) => point ?? []).slice(-40);
+export const madeText = (made: string[]): string =>
+  made.length ? `<points_made>\n${made.join('\n')}\n</points_made>` : '';
+
+/** Unless this is said last, everybody under a comment answers the post at the top once more. */
+export function facing(post: StoredPost): string {
+  if (!post.replyToId) return '';
+  const who = `@${accountById(post.authorId)?.handle ?? 'them'}`;
+  const words = post.text.replace(/\s+/g, ' ').slice(0, 200);
+  return `${who} wrote this as a comment. Everybody here has just read ${words ? `"${words}"` : 'it'} and writes back to ${who} about that: agrees, teases, doubts, corrects, asks, carries the joke on. What stands above it was answered elsewhere: here nobody says what they think of it, and points has nothing about it either.`;
+}
+
 /** Everything one comment says about itself, besides what the place it is written in adds. */
 export const commentFields = (handles: string[]) => ({
   by: z.enum([...NEW, ...handles]),
+  point: z.string().describe('one of the points, word for word'),
   why: z.string().describe('what in this post stopped them, and what they want; 12 words at most'),
   to: z.number().describe('0 for the post, or the number of the comment it answers'),
   text: z.string(),
@@ -104,6 +123,8 @@ export interface Said {
   text: string;
   appeal: number;
   why?: string;
+  /** What it comes down to. */
+  point?: string;
   with?: 'words' | (typeof HANGING)[number];
   what?: string;
 }
@@ -156,15 +177,16 @@ function earlierBy(post: StoredPost): StoredPost[] {
   const own = postsBy(post.authorId, post.createdAt).filter(
     ({ id, repostOfId, text }) => id !== post.id && !repostOfId && text
   );
-  const rest = own.slice(4);
-  const alike = rest
+  // What they answered somewhere else concerns nobody here, unless it is about the same thing.
+  const said = own.filter(({ replyToId, rootId }) => !replyToId || rootId === post.rootId);
+  const alike = own
     .map((one) => ({ one, near: overlap(one.text, post.text) }))
     .filter(({ near }) => near > 0.2)
     .toSorted((a, b) => b.near - a.near)
     .slice(0, 4)
     .map(({ one }) => one);
-  const loud = rest.toSorted((a, b) => finalMetrics(b).likes - finalMetrics(a).likes).slice(0, 2);
-  return [...new Set([...own.slice(0, 4), ...alike, ...loud])];
+  const loud = said.toSorted((a, b) => finalMetrics(b).likes - finalMetrics(a).likes).slice(0, 2);
+  return [...new Set([...said.slice(0, 4), ...alike, ...loud])];
 }
 
 export async function sceneOf(post: StoredPost, author: StoredAccount): Promise<Scene> {
@@ -173,7 +195,10 @@ export async function sceneOf(post: StoredPost, author: StoredAccount): Promise<
     pages: author.isPlayer ? await pagesAbout(post, author) : [],
     known: author.isPlayer
       ? recall({ about: post.text, limit: 6 }).filter(
-          (line) => !post.text || !line.includes(post.text.slice(0, 60))
+          (line) =>
+            !post.text ||
+            (!line.includes(post.text.slice(0, 60)) &&
+              (!/ replied to @/.test(line) || overlap(line, post.text) > 0.3))
         )
       : []
   };
@@ -193,7 +218,7 @@ export const sceneText = ({ earlier, pages, known }: Scene, now: Ms): string =>
       ? `<pages>\n${pages.map(({ url, text }, i) => `${i + 1}. ${url}, where it says now: ${text.replace(/\s+/g, ' ').slice(0, 500)}`).join('\n')}\n</pages>`
       : '',
     known.length
-      ? `<publicly_known_about_the_author>\n${known.join('\n')}\n</publicly_known_about_the_author>`
+      ? `<happened_lately to the author or elsewhere>\n${known.join('\n')}\n</happened_lately>`
       : ''
   ]
     .filter(Boolean)
@@ -259,6 +284,31 @@ export function alike(a: string, b: string): boolean {
   const other = new Set(y);
   const shared = new Set(x.filter((word) => other.has(word))).size;
   return shared / new Set([...x, ...y]).size > 0.5;
+}
+
+const stemsOf = (text: string): Set<string> =>
+  new Set(
+    wordsIn(text)
+      .filter((word) => word.length > 3 || /\d/.test(word))
+      .map((word) => word.slice(0, 5))
+  );
+/** Whether two points are one: most of what they are made of is the same. */
+export function samePoint(a: string, b: string): boolean {
+  const [x, y] = [stemsOf(a), stemsOf(b)];
+  const shared = [...x].filter((stem) => y.has(stem)).length;
+  return shared > 1 && shared / Math.min(x.size, y.size) >= 0.75;
+}
+
+/** Whoever makes a point somebody has made already keeps quiet. `made`: in earlier bunches. */
+export function onePointEach<T extends Said>(entries: T[], made: string[] = []): T[] {
+  const taken = [...made];
+  return entries.map((entry) => {
+    const point = entry.point?.trim().slice(0, 90);
+    if (!point) return entry;
+    if (taken.some((one) => one === point || samePoint(one, point))) return { ...entry, text: '', what: '' };
+    taken.push(point);
+    return { ...entry, point };
+  });
 }
 
 /**

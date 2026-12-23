@@ -21,6 +21,8 @@ export interface PythonCaller {
   sessionId: string;
   /** Answers input() of the code that runs right now. */
   readLine?: PythonExecOptions['readLine'];
+  /** The code that runs right now takes a signal itself, or no longer does. */
+  onCatch?: PythonExecOptions['onCatch'];
   /** Runs when the program is interrupted or its session ends. */
   onEnd(kind: 'interrupt' | 'exit', cleanup: () => void): () => void;
   /** Files the program wrote are on the disk, changes of the disk are on their way to it. */
@@ -74,6 +76,10 @@ const wait = (caller: PythonCaller, ms: number, subscribe: (wake: () => void) =>
   });
 
 /* ------------------------------------------------------ terminal -------------------------------------------------- */
+
+registerPythonHost<{ signal: number; on: boolean }>('signal.catch', ({ signal, on }, { onCatch }) =>
+  onCatch?.(signal, on)
+);
 
 registerPythonHost<{ prompt: string; secret: boolean }>('input', async ({ prompt, secret }, { readLine }) => {
   if (!readLine) throw new Error('EOFError: EOF when reading a line');
@@ -228,7 +234,8 @@ registerPythonHost<{
   env: Record<string, string>;
   stdin: string | null;
   terminal: boolean | null;
-}>('shell.start', async ({ line, cwd, env, stdin, terminal }, caller) => {
+  pid?: number;
+}>('shell.start', async ({ line, cwd, env, stdin, terminal, pid: parent }, caller) => {
   const { host, readLine, onEnd } = caller;
   await caller.settled();
   const runtime = tryService('runtime');
@@ -239,7 +246,8 @@ registerPythonHost<{
     cwd,
     // What `sudo python3 setup.py` starts runs as root, too.
     user: env.USER && host.accounts.user(env.USER) ? env.USER : host.user,
-    host: host.name
+    host: host.name,
+    parent
   });
   const usual = host.environment();
   const changed = Object.entries(env).filter(([name, value]) => usual[name] !== value && /^\w+$/.test(name));

@@ -13,7 +13,7 @@ import type { LegalCase } from './law';
 import type { Endpoint, ModelArtifact, TrainJob } from './ml';
 import type { Visit } from './outside';
 import type { SimArticle } from './press';
-import type { LabModel } from './race';
+import type { LabModel, OpenLicense } from './race';
 import type { SiteChange, SitePage } from './sites';
 import type { XPost } from './social';
 import type { DeliveredOrder } from './system';
@@ -58,6 +58,8 @@ declare module '@/kernel/bus' {
     'order.delivered': DeliveredOrder;
     /* ai labs */
     'race.release': LabModel;
+    /** The weights of a model that was closed are given away. */
+    'race.opened': { model: LabModel; license: OpenLicense; gated: boolean; text: string };
     /* press */
     'press.published': SimArticle;
     /* contracts (src/world/agreements.ts) */

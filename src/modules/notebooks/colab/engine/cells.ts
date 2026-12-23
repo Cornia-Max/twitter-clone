@@ -119,3 +119,26 @@ export function findMatches(
       .map((match) => ({ cellId: cell.id, from: match.index, to: match.index + match[0].length }))
   );
 }
+
+/** A cell that is new, gone, or has another text. */
+export interface CellChange {
+  before?: Cell;
+  after?: Cell;
+}
+/** In the order of the later version; what is gone stands where it was. */
+export function compareCells(before: readonly Cell[], after: readonly Cell[]): CellChange[] {
+  const old = new Map(before.map((cell) => [cell.id, cell]));
+  const kept = new Set(after.map(({ id }) => id));
+  const out: CellChange[] = [];
+  let read = 0;
+  const gone = (until: number): void => {
+    for (; read < until; read++) if (!kept.has(before[read].id)) out.push({ before: before[read] });
+  };
+  for (const cell of after) {
+    const was = old.get(cell.id);
+    if (was) gone(before.indexOf(was));
+    if (was?.source !== cell.source || was.type !== cell.type) out.push({ before: was, after: cell });
+  }
+  gone(before.length);
+  return out;
+}

@@ -8,7 +8,6 @@ import { Sparkline } from '@/ui/charts';
 import { vfsUrl } from '@/ui/media';
 import { getHubText, useHub } from '../../data/client';
 import { apiOf } from '../../data/api';
-import { PROVIDERS, taskOf } from '../../data/facets';
 import { splitCard } from '../../engine/card';
 import { childKind, childrenOf } from '../../engine/community';
 import { dailySeries } from '../../engine/growth';
@@ -17,6 +16,7 @@ import { A, btn, Icon, link, mono, Modal, Notice, Offline, soft, useFollow, Wait
 import { paramCount, short } from '../format';
 import { filesOf, MoreMenu, UseMenu } from './actions';
 import prose from '../prose.module.css';
+import { TryBox } from '../endpoints/box';
 import { Gate } from './gate';
 import { encodePath, resolveOf, useTextOf } from './text';
 import { MiniViewer } from './viewer';
@@ -63,7 +63,7 @@ export function CardPage({ repo }: { repo: RepoView }): React.JSX.Element {
     <div className={cn(wrap, 'flex flex-col @3xl:grid @3xl:flex-1 @3xl:grid-cols-12 @3xl:gap-6')}>
       <section
         className={cn(
-          'relative min-w-0 pt-6 pb-24 break-words',
+          'min-w-0 pt-6 pb-24 break-words',
           dataset ? '@3xl:col-span-8' : '@3xl:col-span-7 @3xl:pt-[42px]'
         )}
       >
@@ -80,13 +80,15 @@ export function CardPage({ repo }: { repo: RepoView }): React.JSX.Element {
           </Notice>
         )}
         {repo.mine && body && (
-          <A
-            to={`${repo.path}/edit/main/README.md`}
-            className={cn(btn, 'absolute top-8 right-0 z-1 text-sm')}
-          >
-            <Icon name='edit' className='mr-1.5' />
-            {`Edit ${repo.type} card`}
-          </A>
+          <div className='relative z-1'>
+            <A
+              to={`${repo.path}/edit/main/README.md`}
+              className={cn(btn, 'absolute top-2 right-0 text-sm', !dataset && '@3xl:-top-2.5')}
+            >
+              <Icon name='edit' className='mr-1.5' />
+              {`Edit ${repo.type} card`}
+            </A>
+          </div>
         )}
         {readme.loading ? (
           <Waiting rows={6} />
@@ -327,62 +329,6 @@ function Quantisations({ repo, files }: { repo: RepoView; files: string[] }): Re
           </div>
         ))}
     </div>
-  );
-}
-
-function Providers({ repo }: { repo: RepoView }): React.JSX.Element | null {
-  if (repo.type !== 'model') return null;
-  const task = taskOf(repo.task);
-  const raw = repo.extras?.inferenceProviderMapping;
-  const list = (
-    Array.isArray(raw)
-      ? raw
-      : Object.entries(raw ?? {}).map(([provider, entry]) => ({ provider, ...(entry as object) }))
-  ).filter((entry) => !('status' in entry) || (entry as { status?: string }).status !== 'staging');
-  return (
-    <>
-      <div className='mb-2 flex items-center text-lg font-semibold'>
-        <Icon name='bolt' className='mr-1 -ml-1 text-gray-500' />
-        Inference Providers
-        <A
-          to='/docs/inference-providers'
-          className='ml-1.5 rounded-sm bg-blue-500/10 px-1.5 py-0.5 text-[.6rem] leading-tight font-semibold text-blue-700 dark:bg-blue-500/30 dark:text-blue-200'
-        >
-          NEW
-        </A>
-      </div>
-      {task && (
-        <p className='mb-2 flex items-center text-sm text-gray-500'>
-          <Icon name={task.icon} className='mr-1' />
-          {task.name}
-        </p>
-      )}
-      {list.length ? (
-        <>
-          <p className='flex flex-wrap gap-1.5'>
-            {list.map(({ provider }) => (
-              <A
-                key={provider}
-                to={`/models?inference_provider=${provider}`}
-                className='rounded-lg border border-gray-200 px-2 text-sm hover:shadow-inner dark:border-gray-800'
-              >
-                {PROVIDERS.find(({ id }) => id === provider)?.name ?? provider}
-              </A>
-            ))}
-          </p>
-          <p className='mt-2 text-sm text-gray-400'>
-            These companies serve the real model. The mirror reads pages; it cannot send prompts to them.
-          </p>
-        </>
-      ) : (
-        <p className='rounded-lg bg-linear-to-r from-gray-50 to-transparent py-2 pl-2 text-sm text-gray-400 dark:from-gray-900'>
-          {`This model isn't deployed by any Inference Provider.`}
-          {repo.record &&
-            ' To talk to it, open it in a notebook from "Use this model", make a Space with it, or load it on your own machine.'}
-        </p>
-      )}
-      <hr className={divider} />
-    </>
   );
 }
 
@@ -635,7 +581,12 @@ export const Sidebar = ({ repo }: { repo: RepoView }): React.JSX.Element => (
     <Downloads repo={repo} />
     <hr className={divider} />
     <Weights repo={repo} />
-    <Providers repo={repo} />
+    {repo.type === 'model' && (
+      <>
+        <TryBox repo={repo} />
+        <hr className={divider} />
+      </>
+    )}
     <ModelTree repo={repo} />
     <Results repo={repo} />
     <SpacesUsing repo={repo} />

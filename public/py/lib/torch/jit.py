@@ -13,7 +13,7 @@ def ignore(fn=None, **_):
     return fn if callable(fn) else lambda f: f
 
 
-unused = export = script_if_tracing = ignore
+unused = export = script_if_tracing = _script_if_tracing = _overload_method = ignore
 
 
 def is_scripting():

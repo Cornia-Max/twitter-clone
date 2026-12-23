@@ -10,6 +10,9 @@ import {
   spokenLanguage,
   voiceSettings
 } from '@/world/voice';
+import { CallSettings } from '@/ui/autopilot/call/settings';
+import { PHONE } from '@/ui/autopilot/tone';
+import { botName } from '@/world/autopilot/calls';
 import { WHO_RINGS } from '../../engine/calls/callers';
 import { openCallScreen } from '../../engine/calls/calls';
 import { callNow, calls } from '../../engine/calls/state';
@@ -88,7 +91,7 @@ export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX
         <SearchPeople query={text} onCall={call} />
       </section>
     ) : page === 'history' && id ? (
-      <History number={id} onCall={call} back={back} />
+      <History key={path} number={id} call={query.get('call')} onCall={call} back={back} />
     ) : page === 'settings' ? (
       <PhoneSettings back={back} />
     ) : null;
@@ -251,6 +254,12 @@ function PhoneSettings({ back }: { back: () => void }): React.JSX.Element {
           <p className='px-6 pt-1 pb-3 text-sm leading-5 text-(--sub)'>
             Everybody else goes to your voicemail without ringing. Calls you agreed on always get through.
           </p>
+        </div>
+        <h2 className='px-4 pt-6 pb-2 text-sm font-medium text-(--primary)'>
+          Calls {botName()} takes for you
+        </h2>
+        <div className={cn('rounded-3xl bg-(--surface) py-2', PHONE)}>
+          <CallSettings />
         </div>
         <h2 className='px-4 pt-6 pb-2 text-sm font-medium text-(--primary)'>Sounds and voices</h2>
         <div className='overflow-hidden rounded-3xl bg-(--surface)'>

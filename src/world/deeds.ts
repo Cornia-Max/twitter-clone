@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
+import { oneLine } from '@/brain/quote';
 import { chaos, clamp } from '@/kernel/rng';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
@@ -58,7 +59,7 @@ const KINDS = [
  */
 const REFEREE = `You are the referee of the world. Somebody decided to do something; you decide what really happens. You take nobody's side and have no interest in a good story, only in what would really follow.
 check comes first: in a few words, what in the facts this depends on or contradicts, and whether they have the means, the access, the right, the people and the time. What they cannot do fails, or works only partly, and trying has a price too. Large things take weeks and start with a first step: rule on that step now and put the next one under "later". What was already done is not done a second time. <because> is what happened to them before; it is true, also when the other facts do not mention it, because nobody writes down everybody's day.
-outcome is what actually happened, one factual sentence in the past tense with names, numbers and places, as a chronicler would write it down. It stands in the paper, so it does not speak of facts, records or notes that were supplied to you, and what did not happen is no news. No feelings, no moral, nothing that contradicts the facts.
+outcome is what actually happened, one factual sentence in the past tense with names, numbers and places, as a chronicler would write it down. It stands in the paper, so it does not speak of facts, records or notes that were supplied to you, and what did not happen is no news. When it was not possible, outcome is what came of the attempt: who was turned away, what broke, what it cost. No feelings, no moral, nothing that contradicts the facts.
 The player is a free person. Never rule that the player agreed, signed, paid, received, answered, said or lost something, and never invent what the player has or did. What reaches the player or takes something from them needs a listed power among effects; without one the player hears nothing and nothing of theirs changes.
 Others are free too: whoever is approached has not answered yet. Rule on the approach, name them under touches, and they will answer for themselves.
 Elections, wars, party politics, deaths, crimes by real people or organisations, and words of named politicians do not take place here. A deed that needs them is not possible.
@@ -153,6 +154,8 @@ export async function perform(
   return { done, public: power.public ?? false, announces: power.announces ?? false };
 }
 
+const NO_NEWS = /^(?:no|nothing)\b|\b(?:on|no|any) records?\b|\bnot (?:recorded|documented)\b/i;
+
 export async function enact(
   actorId: Id,
   deed: string,
@@ -206,34 +209,42 @@ export async function enact(
       .describe('0 to 2'),
     towardsPlayer: z.number()
   });
-  const ruling = await brain.json({
-    task: ambient ? 'agency.referee' : 'world.referee',
-    lane,
-    system: REFEREE,
-    prompt: [
-      worldBrief({ at }),
-      `<who>\n${actorCard(actor)}\n</who>`,
-      controls(actorId) && standing(actorId),
-      known.length > 0 && `<facts>\n${known.join('\n')}\n</facts>`,
-      own.length > 0 &&
-        `<did_lately>\n${own
-          .slice(-5)
-          .map(({ what }) => `- ${what}`)
-          .join('\n')}\n</did_lately>`,
-      powers.length > 0 &&
-        `<powers>\n${powers.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</powers>`,
-      because && `<because>\n${because}\n</because>`,
-      // Its staff report the work as finished before anything has changed. Taken at its word, nothing ever would.
-      options.ordered &&
-        '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a post, an account, a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same. The head is rightly in office, the order is approved with it, and the company has full access to its own accounts and pages everywhere: missing access, a missing approval or a check that is still open is never why it fails. It fails only when it is against the law or would hurt people, or when no listed power can do it, and then outcome says which. Everything of the order that a power can do is done.\n</ordered>',
-      `<deed>\n${deed.slice(0, 1200)}\n</deed>`
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    schema: Ruling
-  });
+  const rule = (more = '') =>
+    brain.json({
+      task: ambient ? 'agency.referee' : 'world.referee',
+      lane,
+      system: REFEREE,
+      prompt: [
+        worldBrief({ at }),
+        `<who>\n${actorCard(actor)}\n</who>`,
+        controls(actorId) && standing(actorId),
+        known.length > 0 && `<facts>\n${known.join('\n')}\n</facts>`,
+        own.length > 0 &&
+          `<did_lately>\n${own
+            .slice(-5)
+            .map(({ what }) => `- ${what}`)
+            .join('\n')}\n</did_lately>`,
+        powers.length > 0 &&
+          `<powers>\n${powers.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</powers>`,
+        because && `<because>\n${because}\n</because>`,
+        // Its staff report the work as finished before anything has changed. Taken at its word, nothing ever would.
+        options.ordered &&
+          '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a post, an account, a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same. What the listed powers say is there was read this very moment: it is there, whatever anybody remembers, wrote or reported about it. The head is rightly in office, the order is approved with it, and the company has full access to its own accounts and pages everywhere: missing access, a missing approval or a check that is still open is never why it fails. It fails only when it is against the law or would hurt people, or when no listed power can do it, and then outcome says which. Everything of the order that a power can do is done.\n</ordered>',
+        `<deed>\n${deed.slice(0, 1200)}\n</deed>`,
+        more
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      schema: Ruling
+    });
+  let ruling = await rule();
+  // One wrong no would leave a valid order undone for good: it is looked at once more, with what alone may stop it.
+  if (options.ordered && !ruling.possible)
+    ruling = await rule(
+      `<again>\nThe first ruling was no: "${oneLine(ruling.outcome).slice(0, 300)}" It stands only if the deed itself breaks a law, hurts people, or no listed power can do it. Who heads the company is settled by this world and is not a claim of anybody: doubts about the appointment, about an approval, a record or a check, or about who gives the order, are mistaken. If it was one of those, it is possible, and the power that fits is among effects.\n</again>`
+    );
 
-  const text = ruling.outcome.trim();
+  let text = ruling.outcome.trim();
   if (!text) return null;
   deedsState.set((s) => void s.recent.push({ actorId, what: deed.slice(0, 200), at, ambient }));
   const importance = clamp(ruling.importance, 0, 1);
@@ -244,14 +255,18 @@ export async function enact(
         )
       ].slice(0, 5)
     : [];
-  record({
-    text,
-    // Whoever it concerns hears of it, so from now on they know.
-    who: [actorId, ...touched],
-    public: ruling.public,
-    weight: 0.2 + importance * 0.8,
-    at
-  });
+  const remember = (): void =>
+    void record({
+      text,
+      // Whoever it concerns hears of it, so from now on they know.
+      who: [actorId, ...touched],
+      public: ruling.public,
+      weight: 0.2 + importance * 0.8,
+      at
+    });
+  // "No such appointment is on record" is an answer to whoever asked, and as a memory it would deny what is true.
+  const noNews = !ruling.possible && NO_NEWS.test(text);
+  if ((!options.ordered || !ruling.possible) && !noNews) remember();
   noteAbout(actorId, null, clamp(ruling.towardsPlayer, -20, 20), 1, at);
   if (!ruling.possible) return { happened: false, text, public: ruling.public, importance };
 
@@ -272,9 +287,16 @@ export async function enact(
       if ('refused' in result) failed.push(result.refused);
       else if (result.done) did.push(result.done);
     }
+  if (options.ordered) {
+    // An order counts for what its powers did: "deleted" in the paper while the page still stands would be a lie that
+    // everybody repeats from then on, the staff too.
+    if (failed.length) text = did.join(' ');
+    if (!text) return { happened: true, text: failed.join(' '), public: false, importance, did, failed };
+    remember();
+  }
   if (ruling.public && importance >= 0.15)
     publishHeadline({
-      title: ruling.headline?.trim() || text,
+      title: (!failed.length && ruling.headline?.trim()) || text,
       facts: text,
       kind: ruling.kind,
       about: isAboutPlayer(text) ? 'player' : 'world',

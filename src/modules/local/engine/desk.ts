@@ -9,7 +9,7 @@ import { homeLoad, permitTitle } from './civic';
 import { claimAbilities, claimFacts, insurer } from './insurance';
 import { cash, round } from './money';
 import * as notices from './notices';
-import { outage } from './power';
+import { lineOutage, outage } from './power';
 import { accountsAt, billsOf, hall, isUtility, local, owedOn, providerById, tariffFor } from './state';
 import type { Ability } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -37,6 +37,7 @@ function facts(company: Provider): string {
   if (!account || !dwelling)
     return `The player has no account with you${company.id === insurer()?.id ? '. Contents policies are bought in the customer area of your website' : ''}.`;
   const down = outage();
+  const line = lineOutage();
   return [
     `Account ${account.number}, ${account.kind}${account.also ? ` and ${account.also}` : ''}, ${dwelling.address}, ${dwelling.place.city}. Status: ${
       {
@@ -64,6 +65,10 @@ function facts(company: Provider): string {
       (down
         ? `Outage in the street since ${notices.clockTime(down.startedAt)}: ${down.cause}. Expected back ${notices.clockTime(down.expectedAt)}.`
         : 'No outage known in the street.'),
+    account.kind === 'internet' &&
+      (line
+        ? `The line of the whole street is dead since ${notices.clockTime(line.startedAt)}: ${line.cause}. Expected back ${notices.day(line.expectedAt)}, ${notices.clockTime(line.expectedAt)}.`
+        : 'The line to the house tests fine.'),
     company.id === hall()?.id &&
       [
         ...permits.map(

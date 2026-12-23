@@ -42,7 +42,11 @@ function cardsOf(items: OsNotification[]): CardOf[] {
   return [...cards.values()];
 }
 
-/** By app, newest first; silent ones below the rest, as in the Android shade. */
+/** Something that goes on and can be stopped from the lock screen has to be in sight there. */
+const inHand = ({ ongoing, actions }: OsNotification): number =>
+  Number(Boolean(ongoing && actions?.some(({ locked }) => locked)));
+
+/** By app, newest first; what is going on above, silent ones below the rest, as in the Android shade. */
 export function groupNotifications(items: OsNotification[], muted: string[]): NotificationGroup[] {
   const groups = new Map<string, NotificationGroup>();
   for (const item of items) {
@@ -65,10 +69,15 @@ export function groupNotifications(items: OsNotification[], muted: string[]): No
   }
   const list = [...groups.values()];
   for (const group of list) {
-    group.items.sort((a, b) => b.at - a.at);
+    group.items.sort((a, b) => inHand(b) - inHand(a) || b.at - a.at);
     group.cards = cardsOf(group.items);
   }
-  return list.sort((a, b) => Number(a.silent) - Number(b.silent) || b.items[0].at - a.items[0].at);
+  return list.sort(
+    (a, b) =>
+      inHand(b.items[0]) - inHand(a.items[0]) ||
+      Number(a.silent) - Number(b.silent) ||
+      b.items[0].at - a.items[0].at
+  );
 }
 
 /** Empty until the apps are loaded: a notification needs the name and the mark of its app. */

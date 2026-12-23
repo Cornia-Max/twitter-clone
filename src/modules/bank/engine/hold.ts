@@ -150,6 +150,15 @@ function facts(ref: string): string {
     .join('\n');
 }
 
+/** What stands in the player's own bank app, for whoever answers the phone in their place. */
+function records(ref: string): string | undefined {
+  const p = paymentOf(ref);
+  const from = p && accountOf(p.fromId);
+  return p
+    ? `The ${named(p)}${p.detail ? ` (${p.detail})` : ''} stands in the bank app: it was entered on this phone ${longDate(p.createdAt)}${p.memo ? `, note "${p.memo}"` : ''}. So it was made here.${from ? ` This bank may be told the full name of the account holder, ${playerName()}, and that the account ends in ${ending(from).replace(/\D/g, '')}, nothing more of it.` : ''}`
+    : undefined;
+}
+
 const decisions = (ref: string): Ability[] => [
   {
     id: 'release_payment',
@@ -180,6 +189,7 @@ export const watchHolds = (): Unsubscribe => {
   const stops = [
     callKind(KIND, {
       facts,
+      records,
       abilities: decisions,
       over: (ref, { met }) => {
         const p = heldNow(ref);

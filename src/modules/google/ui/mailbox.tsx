@@ -50,7 +50,9 @@ import {
 } from './shared';
 import { Silence } from './silence';
 import { useStorage } from './storage';
-import { clock } from '@/kernel/clock';
+import { clock, HOUR } from '@/kernel/clock';
+import { companyIdOf } from '@/world/inname';
+import { boxes as companyBoxes } from '../engine/company-mail/state';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { MenuEntry } from '@/ui/menu';
@@ -163,6 +165,11 @@ export function Mailbox({
   const source = useMailSource();
   const prefs = usePrefs(account.id);
   const online = os.use((s) => isOnline(s));
+  // On the first evening at a company the mail is still being handed over.
+  const comesIn = companyBoxes.use((s) => {
+    const box = s.byId[companyIdOf(account) ?? ''];
+    return !!box && !box.filled && clock.now() - box.since < HOUR;
+  });
   const counts = useCounts(box);
   const storage = useStorage(account);
   const [selected, setSelected] = useState<ReadonlySet<Id>>(new Set());
@@ -334,6 +341,11 @@ export function Mailbox({
         <p className={cn('flex items-center gap-3 px-4 py-3 text-[14px]', QUIET)}>
           <WifiOff size={18} className='shrink-0' aria-hidden /> You&rsquo;re offline. Messages are sent when
           the connection is back.
+        </p>
+      )}
+      {comesIn && view.kind === 'inbox' && (
+        <p className={cn('px-5 pb-3 text-[14px] leading-5', QUIET)}>
+          The mail of the last days is being passed on to you. It is here in a few minutes.
         </p>
       )}
       {['inbox', 'sent', 'all-inboxes'].includes(view.kind) && <Silence className='m-2' />}

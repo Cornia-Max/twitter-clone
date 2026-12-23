@@ -33,6 +33,8 @@ export interface Talk {
   open?: boolean;
   /** Papers of the company can go along. */
   papers?: boolean;
+  /** The company the player speaks for in it (src/world/inname). Missing where they speak for themselves. */
+  companyId?: Id;
   /** Only this place knows it: what a plan costs, who sits in the channel. */
   facts?: string;
   /** What the app itself has noticed: suspected spam, an address that is not theirs. */
@@ -61,6 +63,10 @@ export interface Place {
   path: (ref: string) => string;
   /** Calls back when somebody has written to the player, for "Answer for me". */
   listen?: (arrived: (ref: string) => void) => Unsubscribe;
+  /** Whether `listen` hears this one. Missing where it hears all of them: in a channel people mostly talk to each other. */
+  hears?: (ref: string) => boolean;
+  /** Whoever wrote since then and has no answer yet, the most important first. */
+  waiting?: (since: Ms) => string[];
 }
 
 export interface Answer {
@@ -80,6 +86,8 @@ export interface Suggested {
   /** What they wrote, when it is in another language. */
   theirs?: string;
   warning?: string;
+  /** Somebody tries to cheat them. Any other warning is only something to know before answering. */
+  alarm?: boolean;
 }
 
 export interface Course {
@@ -103,6 +111,7 @@ export interface Advice {
   sure: 'sure' | 'leaning' | 'guess';
   unknown: string;
   warning?: string;
+  alarm?: boolean;
   /** Title of the course that was taken. */
   done?: string;
 }
@@ -120,6 +129,16 @@ export interface Standing {
   stamp?: string;
   /** Why it stopped and waits for the player. */
   waits?: string;
+  /** Only here because everybody is answered: the player never chose this conversation. */
+  all?: boolean;
+}
+
+/** Who else decides for the player and answers a conversation instead: the autopilot of a company. */
+export interface Deputy {
+  /** 'Anthropic' */
+  name: string;
+  app: string;
+  path: string;
 }
 
 export interface Sent {

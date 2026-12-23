@@ -1,14 +1,16 @@
 import { bus } from '@/kernel/bus';
-import { clock, SECOND } from '@/kernel/clock';
+import { clock, DAY, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask } from '@/kernel/scheduler';
 import { inHomeTime } from '@/world/brief';
 import { usd } from '@/world/money';
-import { closeAsks } from './asks';
+import { closeAsks, letDecide } from './asks';
+import { cashOf } from './cash';
+import { goodLimits } from './limits';
 import { forget, lookIn } from './look';
 import { isSign, showSign, tell } from './notice';
 import { canUndo, undoIt } from './registry';
-import { autopilot, changeLine, changePilot, dayKey, lineOf, pilotOf, running } from './state';
+import { autopilot, changeLine, changePilot, lineOf, pilotOf, running } from './state';
 import { planDay } from './daily';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Limits, LogLine } from './types';
@@ -17,13 +19,14 @@ import type { Limits, LogLine } from './types';
 
 export function startPilot(companyId: Id, name: string, limits: Limits): void {
   autopilot.set((s) => {
-    const { rules = [], mine = [], handled = {}, ownDay } = s.pilots[companyId] ?? {};
+    const { rules = [], mine = [], handled = {}, ownDay, seenAt } = s.pilots[companyId] ?? {};
     s.pilots[companyId] = {
       companyId,
       rules,
       mine,
       handled,
       ownDay,
+      seenAt,
       wishes: {},
       ...limits,
       name,
@@ -38,10 +41,48 @@ export function startPilot(companyId: Id, name: string, limits: Limits): void {
   lookIn(companyId, 2 * SECOND);
 }
 
+/** What was set last time, otherwise what fits the company. */
+export function limitsFor(companyId: Id): Limits {
+  const known = pilotOf(companyId);
+  if (!known) return goodLimits(cashOf(companyId));
+  const { aim, perDecisionCents, perDayCents, perDealCents, areas, share, accept, free } = known;
+  return { aim, perDecisionCents, perDayCents, perDealCents, areas, share, accept, free };
+}
+
+/** The one switch. On needs no form before it, off is the same as Stop. Returns what to tell the player. */
+export function turn(companyId: Id, name: string, on: boolean): string {
+  if (!on) return stopPilot(companyId);
+  if (!pilotOf(companyId)?.on) startPilot(companyId, name, limitsFor(companyId));
+  return `Autopilot runs ${name} now. It reads what came in.`;
+}
+
 export const setLimits = (companyId: Id, change: Partial<Limits>): void => {
   changePilot(companyId, (p) => void Object.assign(p, change));
   showSign();
 };
+
+/** "Accept by itself", also before it was ever turned on. What is open is gone through at once, the oldest first. */
+export function setAccept(companyId: Id, name: string, accept: boolean): void {
+  if (!pilotOf(companyId))
+    autopilot.set((s) => {
+      s.pilots[companyId] = {
+        companyId,
+        name,
+        ...limitsFor(companyId),
+        rules: [],
+        mine: [],
+        handled: {},
+        wishes: {},
+        on: false,
+        run: newId('off'),
+        since: clock.now()
+      };
+    });
+  setLimits(companyId, { accept });
+  if (!accept) return;
+  for (const { id, status, companyId: of } of [...autopilot.get().asks].reverse())
+    if (of === companyId && status === 'open') letDecide(id);
+}
 
 const clockOf = (at: number): string => inHomeTime(at, { hour: 'numeric', minute: '2-digit' });
 /** 'Paid $120.00 to Hetzner (2:14 PM)' */
@@ -51,7 +92,7 @@ const short = (l: LogLine): string =>
 function partingOf(lines: LogLine[], calledOff: number): string {
   const first =
     calledOff > 0 ? `${calledOff === 1 ? 'One thing was' : `${calledOff} things were`} called off. ` : '';
-  if (!lines.length) return `${first}Nothing is out that you cannot take back.`;
+  if (!lines.length) return `${first}Nothing went out in the last 24 hours that you cannot take back.`;
   const shown = lines.slice(0, 4).map(short).join('; ');
   return `${first}Already out and not to be taken back: ${shown}${lines.length > 4 ? `, and ${lines.length - 4} more in the log` : ''}.`;
 }
@@ -78,7 +119,6 @@ export function stopPilot(companyId: Id): string {
   closeAsks(companyId);
   let called = planned.length;
   const out: LogLine[] = [];
-  const today = dayKey(now);
   for (const line of autopilot.get().log) {
     if (line.companyId !== companyId || line.status !== 'done' || line.act === 'spam') continue;
     if (line.run !== run || line.at < since) continue;
@@ -86,7 +126,7 @@ export function stopPilot(companyId: Id): string {
     if (line.undo?.kind === 'mail' && undoIt(line.undo)) {
       changeLine(line.id, { status: 'called_off', undo: undefined });
       called++;
-    } else if (!canUndo(line.undo) && dayKey(line.doneAt ?? line.at) === today) out.push(line);
+    } else if (!canUndo(line.undo) && now - (line.doneAt ?? line.at) < DAY) out.push(line);
   }
   const parting = partingOf(out, called);
   changePilot(companyId, (p) => void (p.parting = parting));

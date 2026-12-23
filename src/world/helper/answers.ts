@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { brain, BrainError, brainAvailable } from '@/brain';
 import { quoted } from '@/brain/quote';
 import { clock } from '@/kernel/clock';
-import { KINDS } from '@/world/papers/kinds';
+import { kindOf } from '@/world/papers/kinds';
 import { fit, inEnglish, rememberGaps, withGaps } from './check';
-import { cabinet, conversation, knowledge, manner, purse, saidIn } from './facts';
+import { cabinet, companyIn, conversation, knowledge, manner, purse, saidIn } from './facts';
 import { helper, keyOf, readTalk, rememberOurs, work } from './state';
 import type { Answer, HelperApp, Suggested, Talk } from './types';
 
@@ -64,10 +64,11 @@ export function checked(
     ),
     talk.maxLength
   );
+  const company = talk.papers ? companyIn(talk) : undefined;
   const answer: Answer = {
     label: label.trim(),
     text: clean,
-    papers: talk.papers ? papers.filter((id) => KINDS.some((kind) => kind.id === id)) : []
+    papers: company ? papers.filter((id) => kindOf(id, company)) : []
   };
   const other = orUndefined(means);
   if (other && !inEnglish(clean)) answer.means = other;
@@ -168,7 +169,11 @@ export const change = (app: HelperApp, ref: string, wish: string, draft = ''): P
   once(`change:${app}:${ref}:${wish}`, async () => {
     const key = keyOf({ app, ref });
     const talk = await readTalk(app, ref);
-    if (!talk || !wish.trim()) return undefined;
+    if (!wish.trim()) return undefined;
+    if (!talk) {
+      work(key, null, 'This conversation could not be read. Open it again.');
+      return undefined;
+    }
     work(key, 'change');
     try {
       const known = knowledge(talk);

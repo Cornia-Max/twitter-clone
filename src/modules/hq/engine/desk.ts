@@ -187,7 +187,9 @@ export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = '
           inMinutes: z.number().describe('from now, 15 to 1400'),
           minutes: z.number(),
           where: z.string(),
-          opens: z.string()
+          opens: z
+            .string()
+            .describe('word for word what they write to the head as it begins, never only the topic')
         })
       )
     })
@@ -342,7 +344,7 @@ export const startDesk = (): Unsubscribe[] => [
     });
     try {
       await enact(firmId, decision.otherwise, {
-        because: `${nameOf(decision.by)} had asked ${playerName()} to decide "${decision.title}" and never got an answer.`,
+        because: `${nameOf(decision.by)} had asked ${playerName()}, who runs ${firm.name}, to decide "${decision.title}" and never got an answer. So it took its own course inside the company, through its own people.`,
         at: task.at
       });
     } catch (error) {

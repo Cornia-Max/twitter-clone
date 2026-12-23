@@ -1,5 +1,7 @@
+import { describeCompany, isAbroad } from '@/world/companies';
 import { getActor } from '@/world/actors';
 import { companies, currentCompany } from '@/world/company';
+import { roleIn, roleLine } from '@/world/inname';
 import { money } from '@/world/money';
 import { orgOf } from '@/world/orgs';
 import { talkWith } from '@/world/partners';
@@ -28,7 +30,7 @@ export function actingCompany(id?: Id): Company | undefined {
 
 /** How the player's side is named in a contract. */
 export const partyName = (companyId?: Id): string =>
-  companyOf(companyId)?.legalName || companyOf(companyId)?.name || playerName();
+  companyOf(companyId)?.legalName || companyOf(companyId)?.name || roleIn(companyId)?.name || playerName();
 
 export const hostOf = (actor: Actor): string | undefined =>
   actor.website ? placeOf(actor.website).host || undefined : undefined;
@@ -164,13 +166,15 @@ export const playerHosts = (): string[] => [
 
 /** What the other side can look up about the player's side: names, addresses, public numbers. */
 export function playerFacts(companyId?: Id): string {
+  const role = roleIn(companyId);
+  if (role) return `${roleLine(role)} The contract is one with ${role.name}, which signs through them.`;
   const company = companyOf(companyId);
   const sites = playerHosts();
   const hub = tryService('hub')?.whoami();
   const me = tryService('social')?.me();
   return [
     company
-      ? `The player signs for ${company.legalName || company.name}, a ${company.state} ${company.type}${company.fileNumber ? `, file number ${company.fileNumber}` : ''}. ${company.description}`
+      ? `The player signs for ${company.legalName || company.name}, a ${isAbroad(company) ? describeCompany(company) : `${company.state} ${company.type}`}${company.fileNumber ? `, file number ${company.fileNumber}` : ''}. ${company.description}`
       : `The player signs personally as ${playerName()}.`,
     sites.length > 0 && `Websites of the player that are online: ${sites.slice(0, 4).join(', ')}.`,
     me && `On X: @${me.handle}, ${me.followers.toLocaleString('en-US')} followers.`,

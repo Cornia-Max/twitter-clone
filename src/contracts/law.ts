@@ -40,6 +40,8 @@ export interface CaseEntry {
   number?: number;
   /** What came with it: file names. */
   exhibits?: string[];
+  /** For minutes: what was said in the courtroom, for whoever was there. */
+  heard?: string;
 }
 
 /** Something one side has to do by a date. Silence has the consequence the law gives it. */
@@ -231,4 +233,10 @@ export interface LawService {
   ): { ok: true } | { ok: false; message: string };
   /** Who defends the player at the moment, and how well: for whoever plays them. */
   defence?(caseId?: Id): { id: Id; name: string; how: string } | undefined;
+  /** What somebody already is to the player in a legal matter: their lawyer, the other side's, the judge. */
+  roleOf?(actorId: Id): string | undefined;
+  /** An office people complain to and that can open a file; nobody is its customer. */
+  hearsComplaints?(actorId: Id): boolean;
+  /** The court where this person or company would sue the player, for whoever thinks about it. */
+  venueFor?(actorId: Id, kind: LegalCase['kind'], demandCents: Cents): string;
 }

@@ -1,12 +1,14 @@
 import { bus } from '@/kernel/bus';
 import { helpIn } from '@/world/helper';
 import { mail } from '@/world/comms';
-import { companyFor, impostor, kindOf, lineOf, makePaper } from '@/world/papers';
+import { roleInMail, roleLine } from '@/world/inname';
+import { companyById, companyFor, impostor, kindOf, lineOf, makePaper } from '@/world/papers';
 import { attach, createDraft, getMail, saveDraft, send } from './compose';
 import { reportSpam } from './actions';
 import { messageOf } from './requests';
 import { isAutomatic } from './receive';
 import { splitText } from './quote';
+import { googleAccounts } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Email, EmailAttachment } from '@/contracts/comms';
 import type { Talk } from '@/world/helper';
@@ -26,9 +28,11 @@ async function read(ref: string): Promise<Talk | undefined> {
   if (ref.startsWith('draft:')) {
     const draft = getMail(ref.slice(6));
     const to = draft?.to[0];
+    const role = draft && roleInMail(draft);
     return (
       draft && {
         app: 'gmail',
+        companyId: role?.companyId,
         ref,
         with: to?.name || to?.email || 'somebody',
         address: to?.email,
@@ -36,8 +40,12 @@ async function read(ref: string): Promise<Talk | undefined> {
         subject: draft.subject || undefined,
         lines: [],
         stamp: 'new',
-        place:
-          'The first mail about this to them: a greeting, what it is about, what is wanted, a name at the end.',
+        place: [
+          role && roleLine(role, true),
+          'The first mail about this to them: a greeting, what it is about, what is wanted, a name at the end.'
+        ]
+          .filter(Boolean)
+          .join(' '),
         papers: true
       }
     );
@@ -46,7 +54,9 @@ async function read(ref: string): Promise<Talk | undefined> {
   const newest = all.findLast((m) => !isMine(m));
   if (!newest) return undefined;
   const message = await messageOf(newest);
+  const role = roleInMail(newest);
   return {
+    companyId: role?.companyId,
     app: 'gmail',
     ref,
     with: nameOf(newest),
@@ -61,8 +71,12 @@ async function read(ref: string): Promise<Talk | undefined> {
       files: m.attachments?.map(({ name }) => name)
     })),
     stamp: all.at(-1)!.id,
-    place:
-      'An email. Short paragraphs, a greeting and the name at the end only when that is how they write mail. No subject line.',
+    place: [
+      role && roleLine(role, true),
+      'An email. Short paragraphs, a greeting and the name at the end only when that is how they write mail. No subject line.'
+    ]
+      .filter(Boolean)
+      .join(' '),
     papers: true,
     warning:
       impostor(message) ??
@@ -90,14 +104,15 @@ export async function attachPapers(
   kinds: string[]
 ): Promise<{ added: EmailAttachment[]; problem?: string }> {
   const draft = getMail(draftId);
-  const company = companyFor(`${draft?.subject}\n${draft?.text}`);
+  const role = draft && roleInMail(draft);
+  const company = role ? companyById(role.companyId) : companyFor(`${draft?.subject}\n${draft?.text}`);
   if (!draft || !company || !kinds.length) return { added: [] };
   const before = draft.attachments ?? [];
   const files: { url: string; name: string; mime: string }[] = [];
   let problem: string | undefined;
   for (const kind of kinds) {
     try {
-      const known = kindOf(kind);
+      const known = kindOf(kind, company);
       const line = known && lineOf(company, known);
       const paper = (line?.state === 'ready' && line.paper) || (await makePaper(company.id, { kind }));
       const name = `${paper.title}.pdf`.replace(/[\\/:]/g, ' ');
@@ -121,7 +136,9 @@ export const startHelping = (): Unsubscribe =>
     send: async (ref, text, papers) => {
       const newest = inThread(ref).findLast((m) => !isMine(m));
       if (!newest) return 'This conversation is gone.';
-      const draft = createDraft({ answers: { mailId: newest.id, kind: 'reply' }, text });
+      // From the mailbox it came to, whichever one is open at the moment.
+      const account = googleAccounts().find(({ id }) => id === newest.accountId);
+      const draft = createDraft({ answers: { mailId: newest.id, kind: 'reply' }, text }, account);
       if (!draft) return 'Sign in to Gmail first.';
       if (papers.length) {
         const { problem } = await attachPapers(draft.id, papers);

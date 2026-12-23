@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { compact } from '@/ui/format';
-import { usePost, useXAccount } from '../../engine';
-import { posts } from '../../engine/state';
+import { usePost, useQuotes, useXAccount } from '../../engine';
+import { posts, xNotifications } from '../../engine/state';
 import { useNav } from '../core/nav';
 import { to } from '../core/routes';
 import { Empty, Loading, PageHeader, XTabs } from '../parts/page';
 import { UserCell } from '../parts/user';
 import { PostList } from '../post/post-list';
+import { MoreReplies } from './post-page';
 import type { Id } from '@/contracts/common';
 import type { XPost } from '../../engine';
 
@@ -29,7 +30,7 @@ export function Engagements({
         tab={tab}
         onTab={(next) => navigate(`${to.post(handle, id)}/${next}`, { replace: true })}
       />
-      {post ? <EngagementList post={post} tab={tab} /> : <Loading />}
+      {!post ? <Loading /> : tab === 'quotes' ? <Quotes post={post} /> : <Reposts post={post} />}
     </>
   );
 }
@@ -64,29 +65,39 @@ function Reposter({ id }: { id: Id }): React.JSX.Element | null {
   return account ? <UserCell account={account} /> : null;
 }
 
-function EngagementList({ post, tab }: { post: XPost; tab: 'quotes' | 'reposts' }): React.JSX.Element {
-  const byId = posts.use((s) => s.byId);
-  const now = useNow(10 * SECOND);
-  const found = useMemo(
-    () =>
-      Object.values(byId)
-        .filter(
-          (p) =>
-            p.createdAt <= now &&
-            (tab === 'quotes' ? p.quoteId : p.repostOfId) === post.id &&
-            p.status === 'live'
-        )
-        .sort((a, b) => b.createdAt - a.createdAt),
-    [byId, now, post.id, tab]
+function Quotes({ post }: { post: XPost }): React.JSX.Element {
+  const { ids, left, busy, trouble, show } = useQuotes(post.id);
+  if (!ids.length && !left)
+    return <Empty title='No Quotes yet'>You’ll find a list of everyone who quoted this post here.</Empty>;
+  if (!ids.length && !trouble) return <Loading />;
+  return (
+    <>
+      {ids.length > 0 && <PostList ids={ids} />}
+      {(left || busy) && <MoreReplies busy={busy} trouble={trouble} show={show} what='quotes' />}
+    </>
   );
-  const total = tab === 'quotes' ? post.metrics.quotes : post.metrics.reposts;
+}
+
+function Reposts({ post }: { post: XPost }): React.JSX.Element {
+  const byId = posts.use((s) => s.byId);
+  // Those the player was told about have a name.
+  const told = xNotifications.use((s) =>
+    s.items.filter((n) => n.kind === 'repost' && n.postId === post.id).flatMap(({ actorIds }) => actorIds)
+  );
+  const now = useNow(10 * SECOND);
+  const found = useMemo(() => {
+    const own = Object.values(byId)
+      .filter((p) => p.createdAt <= now && p.repostOfId === post.id && p.status === 'live')
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(({ authorId }) => authorId);
+    return [...new Set([...own, ...told])];
+  }, [byId, now, post.id, told]);
+  const total = post.metrics.reposts;
   if (found.length)
-    return tab === 'quotes' ? (
-      <PostList ids={found.map(({ id }) => id)} />
-    ) : (
+    return (
       <>
-        {found.map((p) => (
-          <Reposter key={p.id} id={p.authorId} />
+        {found.map((id) => (
+          <Reposter key={id} id={id} />
         ))}
         {total > found.length && (
           <p className='px-4 py-6 text-center text-(--x-dim)'>
@@ -97,15 +108,11 @@ function EngagementList({ post, tab }: { post: XPost; tab: 'quotes' | 'reposts' 
     );
   if (total > 0)
     return (
-      <Empty title={`${compact(total)} ${tab === 'quotes' ? 'quotes' : 'reposts'}`}>
+      <Empty title={`${compact(total)} reposts`}>
         {post.provenance === 'mirrored'
           ? 'X only shows who they are to people who are logged in there.'
           : 'None of them are from accounts you can see here.'}
       </Empty>
     );
-  return tab === 'quotes' ? (
-    <Empty title='No Quotes yet'>You’ll find a list of everyone who quoted this post here.</Empty>
-  ) : (
-    <Empty title='No Reposts yet'>You’ll find a list of everyone who reposted this post here.</Empty>
-  );
+  return <Empty title='No Reposts yet'>You’ll find a list of everyone who reposted this post here.</Empty>;
 }

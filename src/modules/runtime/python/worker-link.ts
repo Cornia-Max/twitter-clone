@@ -28,6 +28,9 @@ export class WorkerLink {
   progress = 'Starting Python';
   /** Nothing but whole programs ran here, so it can run another one. */
   clean = true;
+  /** Settles once it is known whether the last program left something behind; `clean` tells. */
+  examined: Promise<void> = Promise.resolve();
+  private checked?: () => void;
   host?: Host;
   onProgress?: () => void;
   onDeath?: (reason: string) => void;
@@ -41,6 +44,7 @@ export class WorkerLink {
   private answers = new Map<number, (value?: string) => void>();
   private output?: (o: PythonOutput) => void;
   private readLine?: PythonExecOptions['readLine'];
+  private onCatch?: PythonExecOptions['onCatch'];
   private cleanups = new Map<() => void, 'interrupt' | 'exit'>();
   private ids = 0;
   private file?: string;
@@ -103,6 +107,9 @@ export class WorkerLink {
         if ((message.heap ?? 0) > 6e8) this.clean = false;
         void this.finish(message.id, message.result);
         return;
+      case 'checked':
+        if (message.used) this.clean = false;
+        return this.checked?.();
       case 'answer':
         this.answers.get(message.id)?.(message.value);
         this.answers.delete(message.id);
@@ -125,6 +132,7 @@ export class WorkerLink {
       host,
       sessionId: this.id,
       readLine: this.readLine,
+      onCatch: this.onCatch,
       onEnd: (kind, cleanup) => {
         this.cleanups.set(cleanup, kind);
         return () => void this.cleanups.delete(cleanup);
@@ -178,21 +186,23 @@ export class WorkerLink {
 
   async run(
     request: RunRequest,
-    { onOutput, readLine }: Pick<PythonExecOptions, 'onOutput' | 'readLine'>
+    { onOutput, readLine, onCatch }: Pick<PythonExecOptions, 'onOutput' | 'readLine' | 'onCatch'>
   ): Promise<PythonResult> {
-    if (!request.fresh) this.clean = false;
+    if (request.fresh) this.examined = new Promise((resolve) => (this.checked = resolve));
+    else this.clean = false;
     await this.disk?.settled();
     const room = (await this.host?.disks())?.map(({ at, size, used }) => ({ at, free: size - used })) ?? [];
     if (this.dead) return { ok: false, error: this.dead };
     this.output = onOutput;
     this.readLine = readLine;
+    this.onCatch = onCatch;
     this.file = request.filename;
     const id = ++this.ids;
     const result = await new Promise<PythonResult>((resolve) => {
       this.runs.set(id, resolve);
       this.send({ type: 'run', id, now: clock.now(), request, room });
     });
-    this.output = this.readLine = undefined;
+    this.output = this.readLine = this.onCatch = undefined;
     if (request.fresh) this.runCleanups('exit');
     return result;
   }
@@ -235,10 +245,10 @@ export class WorkerLink {
     this.send({ type: 'ask', id: ++this.ids, method: 'packages', args: [JSON.stringify(packages)] });
   }
 
-  interrupt(): void {
+  interrupt(signal?: number): void {
     if (!this.runs.size) return;
-    this.runCleanups('interrupt');
-    this.send({ type: 'interrupt' });
+    if (!signal) this.runCleanups('interrupt');
+    this.send({ type: 'interrupt', signal });
   }
 
   private die(reason: string): void {
@@ -253,6 +263,7 @@ export class WorkerLink {
     this.bound.reject(new Error(this.dead));
     for (const resolve of this.runs.values()) resolve({ ok: false, error: this.dead });
     for (const resolve of this.answers.values()) resolve();
+    this.checked?.();
     this.runs.clear();
     this.answers.clear();
     this.onDeath?.(this.dead);

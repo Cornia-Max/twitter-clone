@@ -23,6 +23,7 @@ import { worldBrief } from '@/world/brief';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { deliverEmail, mail, notify, playerEmail, receiveSms, sendEmail, sendSms } from '@/world/comms';
 import { customerFile, ownHost } from '@/world/desks';
+import { companyAddress, mailboxIdOf } from '@/world/inname';
 import { recall, record } from '@/world/journal';
 import { knownBy } from '@/world/lookup';
 import { charge, usd } from '@/world/money';
@@ -123,6 +124,7 @@ async function workOut(actor: Actor, talk: Talk): Promise<void> {
 
 /** Asked before every answer. Costs something only when there is a proposal they have not thought about yet. */
 async function think(actor: Actor, transcript: TranscriptLine[]): Promise<void> {
+  if (tryService('law')?.roleOf?.(actor.id)) return;
   const known = talkWith(actor.id);
   const last = transcript.filter(({ from }) => from === 'player').at(-1);
   // The subject of an answer only repeats what the talk was once about.
@@ -242,7 +244,8 @@ function onRecord(actorId: Id): string {
 function whereItStands(actorId: Id): string {
   const actor = getActor(actorId);
   const talk = talkWith(actorId);
-  if (!actor || !talk) return '';
+  // One's own lawyer, or the other side's, is spoken to about the case.
+  if (!actor || !talk || tryService('law')?.roleOf?.(actorId)) return '';
   const signed = onRecord(actorId);
   if (agreementsOf(actorId).some(({ status }) => status === 'signed'))
     return `\n${signed}\nSomething new between the two of them needs a contract of its own (send_contract); it reaches the player in the same minute, and there are no invoices, forms or accounts to set up besides it.`;
@@ -332,7 +335,7 @@ function keepWord(actorId: Id, answer: string[], at: Ms): void {
 
 function partnerPowers(actor: Actor): Power[] {
   const talk = talkWith(actor.id);
-  if (!talk || talk.over || !actor.simulatable) return [];
+  if (!talk || talk.over || !actor.simulatable || tryService('law')?.roleOf?.(actor.id)) return [];
   const bound = agreementsOf(actor.id).some(({ status }) => status === 'signed');
   const list: Power[] = [];
   if (!bound)
@@ -495,6 +498,7 @@ function writeBack(actor: Actor, talk: Talk, text: string, at: Ms): void {
   const before = mail.get().items.filter((m) => m.threadId === threadId && !!threadId);
   const theirs = before.find((m) => m.provenance !== 'player')?.from;
   deliverEmail({
+    to: (talk.companyId && companyAddress(talk.companyId)) || undefined,
     from: theirs ?? { name: actor.name, email: writesFrom(actor) },
     actorId: actor.id,
     subject: before[0] ? `Re: ${before[0].subject.replace(/^(re|fwd?):\s*/i, '')}` : 'Working together',
@@ -1144,7 +1148,10 @@ async function propose({
   };
   try {
     if (way === 'email') {
+      // For a company they run, the player writes from its own mailbox.
+      const from = companyId ? companyAddress(companyId) : null;
       const sent = sendEmail({
+        ...(companyId && from && { from, accountId: mailboxIdOf(companyId) }),
         to: [{ name: actor.name, email: how.detail }],
         subject: subject?.trim() || `Working together: ${partyName(companyId)}`,
         text: words
@@ -1426,7 +1433,13 @@ export const partners: PartnersDesk = {
 /** Somebody proposes something by themselves: from then on it stands in the same list as what the player began. */
 function onInbound(actorId: Id | undefined, text: string, channel: Channel, at: Ms): void {
   const actor = actorId ? getActor(actorId) : undefined;
-  if (!actor?.simulatable || talkWith(actor.id) || !TOGETHER.test(text)) return;
+  if (
+    !actor?.simulatable ||
+    talkWith(actor.id) ||
+    !TOGETHER.test(text) ||
+    tryService('law')?.roleOf?.(actor.id)
+  )
+    return;
   if (!/\b(you|your|we|us)\b/i.test(text) || activeEmployees().some((e) => e.actorId === actor.id)) return;
   open({
     actorId: actor.id,

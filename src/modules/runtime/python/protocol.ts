@@ -36,7 +36,7 @@ export interface MachineInfo {
   };
 }
 
-export type RunRequest = Omit<PythonExecOptions, 'onOutput' | 'readLine'> & {
+export type RunRequest = Omit<PythonExecOptions, 'onOutput' | 'readLine' | 'onCatch'> & {
   code: string;
   interactive: boolean;
 };
@@ -54,13 +54,16 @@ export type ToWorker =
     }
   | { type: 'reply'; id: number; reply: string }
   | { type: 'files'; entries: FileEntry[] }
-  | { type: 'interrupt' };
+  /** `signal`: another one than Ctrl-C sends, which the program said it handles. */
+  | { type: 'interrupt'; signal?: number };
 
 export type FromWorker =
   | { type: 'booted'; jspi: boolean }
   | { type: 'bound' }
   | { type: 'progress'; text: string }
   | { type: 'out'; outputs: PythonOutput[] }
+  /** After a whole program: did it change a library, so that the next one would find it changed? */
+  | { type: 'checked'; used: boolean }
   /** `heap`: bytes of the interpreter's memory, which never shrinks. */
   | { type: 'done'; id: number; result: PythonResult & { fatal?: boolean }; heap?: number }
   | { type: 'answer'; id: number; value?: string }

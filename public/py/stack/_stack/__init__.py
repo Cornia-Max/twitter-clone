@@ -14,7 +14,15 @@ import warnings
 
 #: module -> module of this package whose `adjust(module)` runs after it was executed
 ADJUST = {
+    'anyio._backends._asyncio': 'anyio_threads',
+    'anyio.from_thread': 'anyio_threads',
     'torch': 'torch_extra',
+    'pyarrow': 'arrow_files',
+    'pyarrow.fs': 'arrow_files',
+    'pyarrow.csv': 'arrow_files',
+    'pyarrow.json': 'arrow_files',
+    'pyarrow.feather': 'arrow_files',
+    'pyarrow.dataset': 'arrow_files',
     'safetensors': 'weights',
     'safetensors.torch': 'weights',
     'dill._dill': 'hf_datasets',
@@ -30,13 +38,14 @@ ADJUST = {
     'datasets.utils.py_utils': 'processes',
     'datasets.utils._dill': 'hf_datasets',
     'tensorboard': 'summary_writer',
+    'torchvision': 'vision',
     'transformers.cli.chat': 'chat',
     'transformers.integrations.hub_kernels': 'hf_transformers',
     'transformers.trainer': 'hf_transformers',
     'transformers.trainer_callback': 'hf_transformers',
 }
 #: module -> module of this package whose `prepare()` runs before it is executed
-PREPARE = {'bitsandbytes': 'bnb'}
+PREPARE = {'bitsandbytes': 'bnb', 'torchvision': 'vision'}
 
 
 def _adjust(module):

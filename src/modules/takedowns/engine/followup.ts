@@ -1,13 +1,17 @@
 import { z } from 'zod';
 import { brain } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
-import { onTask, waitedFor } from '@/kernel/scheduler';
+import { bus } from '@/kernel/bus';
+import { chaos } from '@/kernel/rng';
+import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { recall } from '@/world/journal';
 import { settleIfChanged } from './flow';
+import { freshPart } from './intake';
 import { ask, followLater, isRetry, mailPlayer, mayAct, submitFor } from './people';
-import { caseById, move, takedowns } from './state';
+import { allCases, caseById, isOver, move, takedowns } from './state';
+import type { Email } from '@/contracts/comms';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { TakedownCase } from '@/contracts/takedowns';
 
@@ -19,8 +23,8 @@ declare module '@/kernel/scheduler' {
 }
 
 const FOLLOW = `You are ONE rights holder. Some days ago you wrote to the player because something they published uses your work, and it is still online unchanged. Decide what you do now, as you really would, from what was said since.
-let_go: it is not worth more time; most small matters end here. remind: one more short email with a date. notice: a formal takedown notice to the company that hosts it; ordinary for a company whose request was refused or ignored, costs nothing and needs no lawyer.
-wait: something is agreed or still being talked about. When the player gave an answer you can live with, let it go. Nobody claims more than what was found. Write plainly, no placeholders, never in the name of a real person.`;
+let_go: it is not worth more time; most small matters end here. remind: one more short email with a date, for somebody who has not answered at all. notice: a formal takedown notice to the company that hosts it; ordinary for a company whose request was refused or ignored, costs nothing and needs no lawyer.
+wait: something is agreed or still being talked about, or the date you gave them yourself is not over yet. Whoever has said no outright gets no third letter: it is a notice now, or it is not worth it. When the player gave an answer you can live with, let it go. Nobody claims more than what was found. Write plainly, no placeholders, never in the name of a real person.`;
 const Follow = z.object({
   decision: z.enum(['let_go', 'wait', 'remind', 'notice']),
   subject: z.string(),
@@ -56,7 +60,7 @@ async function followsUp(id: Id, at: Ms, late: Ms): Promise<void | { retryIn: Ms
     () =>
       brain.json({
         task: 'takedowns.follow',
-        lane: 'ambient',
+        lane: 'react',
         system: FOLLOW,
         schema: Follow,
         prompt: [
@@ -71,7 +75,8 @@ async function followsUp(id: Id, at: Ms, late: Ms): Promise<void | { retryIn: Ms
           .filter(Boolean)
           .join('\n')
       }),
-    late
+    late,
+    'react'
   );
   if (!answer) return;
   if (isRetry(answer)) return answer;
@@ -96,6 +101,25 @@ async function followsUp(id: Id, at: Ms, late: Ms): Promise<void | { retryIn: Ms
   mailPlayer(actor, answer.subject || `About ${item.material.title}`, answer.email, now);
 }
 
+/** What the player writes to the other side belongs to the case, and nobody waits two weeks after a clear answer. */
+function answered({ to, text, at }: Email): void {
+  const addresses = new Set(to.map(({ email }) => email.toLowerCase()));
+  for (const { id, stage, playerIs, claimant, uploader } of allCases()) {
+    const other = playerIs === 'uploader' ? claimant : uploader;
+    if (isOver(stage) || !playerIs || playerIs === 'host' || !addresses.has(other.email?.toLowerCase() ?? ''))
+      continue;
+    move(id, {}, { at, by: playerIs, title: 'Wrote back', text: freshPart(text).slice(0, 1200) });
+    if (stage === 'letter')
+      schedule(
+        'takedowns.follow',
+        { id },
+        { at: at + (1 + 2 * chaos.next()) * DAY, key: `takedowns.follow:${id}` }
+      );
+    return;
+  }
+}
+
 export const startFollowUps = (): Unsubscribe[] => [
+  bus.on('mail.sent', answered),
   onTask('takedowns.follow', ({ id }, task) => followsUp(id, task.at, waitedFor(task)))
 ];

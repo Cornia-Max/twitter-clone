@@ -7,7 +7,7 @@ import { openApp, openUrl, toast } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
 import { SimMark } from '@/ui/sim-mark';
 import { useActor } from '@/world/actors';
-import { closeOwed, dueToPlayer, isOpen, payClaim, useAgreement } from '@/world/agreements';
+import { closeOwed, dueToPlayer, isOpen, payClaim, paysFromBooks, useAgreement } from '@/world/agreements';
 import { usd } from '@/world/money';
 import {
   acceptSettlement,
@@ -342,6 +342,7 @@ export function Detail({
           open={dialog === 'claim'}
           heading={claim.reason}
           amountCents={claim.settleForCents ?? claim.amountCents}
+          books={paysFromBooks(agreement)}
           onClose={close}
           pay={(source) => payClaim(id, source)}
         />

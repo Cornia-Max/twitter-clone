@@ -69,8 +69,9 @@ export interface Reuse {
 
 /** What was broken, in words. Empty: the licence allows what was done. Without a licence nothing is allowed. */
 export function brokenBy({ original, own, credited, commercial }: Reuse): string[] {
-  if (!original || original.conditions.includes('reserved'))
-    return ['the original has no licence that allows copying it'];
+  if (!original) return ['the original has no licence, so nobody may copy it without asking'];
+  if (original.conditions.includes('reserved'))
+    return ['the original says "all rights reserved": nobody may copy it without asking'];
   const asked = original.conditions;
   return [
     asked.includes('attribution') &&

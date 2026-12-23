@@ -1,16 +1,24 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
 import { bus } from '@/kernel/bus';
+import { runDueTasks } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
 import { headlines } from '../headlines';
 import { findOrg, orgActor } from '../orgs';
 import { gripOf } from './grips';
+import { appeal, startRules } from './rules';
 import { describe as say, lift, pull, settle } from './hold';
 import { heldOutages } from './index';
 import { hasGrip, meantBy, neighbours, reachOver } from './reach';
 import { fightBetween, heldUp, levers } from './state';
 import type { GripId, Hold } from './types';
 
-vi.mock('@/brain', async (original) => ({ ...(await original<object>()), brainAvailable: () => false }));
+const answers = vi.hoisted(() => ({ next: undefined as unknown }));
+vi.mock('@/brain', async (original) => ({
+  ...(await original<object>()),
+  brainAvailable: () => false,
+  brain: { json: () => Promise.resolve(answers.next) }
+}));
 
 const idOf = (domain: string): string => orgActor(findOrg(domain)!).id;
 const google = (): string => idOf('google.com');
@@ -117,4 +125,42 @@ test('every way of every grip can be said in a sentence', () => {
   for (const { grip, target } of reachOver(google(), anthropic()))
     for (const { id } of gripOf(grip).modes)
       expect(say({ grip, mode: id, thing: target.thing })).toMatch(/^[A-Z].+ for .+: .{8,}/);
+});
+
+test('a site that breaks a rule gets the warning, also when it could not be read at first, and loses it by an appeal', async () => {
+  let page = 'Address: shop.vercel.app\nThe page shows nothing.';
+  provide('web', { read: async () => page } as never);
+  const stops = startRules();
+  bus.emit('site.deployed', {
+    project: { domains: [], defaultHost: 'shop.vercel.app' },
+    deployment: { target: 'production' }
+  } as never);
+  const pass = async (ms = 3 * DAY): Promise<void> => {
+    clock.advance(ms);
+    runDueTasks(clock.now());
+    await new Promise((done) => setTimeout(done, 20));
+  };
+  answers.next = {
+    breaks: true,
+    name: 'Deceptive pages',
+    what: 'It poses as a bank.',
+    said: 'Deceptive site.'
+  };
+  await pass(2 * HOUR);
+  expect(heldUp('safe_browsing', 'shop.vercel.app')).toBeUndefined();
+  page = 'Text of the front page:\nVerify your account now: enter your password';
+  await pass(2 * HOUR);
+  const one = heldUp('safe_browsing', 'shop.vercel.app')!;
+  expect(one.rule?.name).toBe('Deceptive pages');
+  expect(appeal(one.id, 'no').ok).toBe(false);
+  answers.next = { clean: false, text: 'It is still there.' };
+  expect(appeal(one.id, 'It is only a joke, please.').ok).toBe(true);
+  expect(appeal(one.id, 'And once more, please.').ok).toBe(false);
+  await pass();
+  expect(heldUp('safe_browsing', 'shop.vercel.app')?.appeals?.[0].decided?.granted).toBe(false);
+  answers.next = { clean: true, text: 'It is gone.' };
+  expect(appeal(one.id, 'The page is gone now.').ok).toBe(true);
+  await pass();
+  expect(heldUp('safe_browsing', 'shop.vercel.app')).toBeUndefined();
+  stops.forEach((stop) => stop());
 });

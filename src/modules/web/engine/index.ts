@@ -27,6 +27,7 @@ import {
 } from './domains';
 import { envFor } from './env';
 import { hiddenBehind } from './front';
+import { currentScope } from '../ui/vercel/engine/state';
 import { hostedProject, hostedProjects, proceedTo, takeDown } from './hosted/hook';
 import { mailTrouble, mailTrusted } from './hosted/mailboxes';
 import { inspect } from './probe';
@@ -73,6 +74,7 @@ export const webService: WebService = {
     return type === 'A' ? hidden.map((value) => ({ name: host, type: 'A', value, ttl: 300 })) : [];
   },
   proceedTo,
+  vercelTeam: () => currentScope()?.slug ?? null,
   mailTrouble,
   mailTrusted,
   acceptsMail,

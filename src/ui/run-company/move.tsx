@@ -2,15 +2,17 @@ import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { MapPinned } from 'lucide-react';
 import { openApp, openUrl, toast } from '@/os/api';
-import { answerMove, headOffice, moveTo, officeKnown, sameTown, townName } from '@/world/head-office';
+import { answerMove, headOffice, moveTo, officeKnown, sameTown, townName, useMovedTo } from '@/world/offices';
 import { usePlayer } from '@/world/player';
 import { useSeats } from '@/world/seats';
 import type { Id } from '@/contracts/common';
-import type { HeadOffice } from '@/world/head-office';
+import type { OfficeNow } from '@/world/offices';
 
 /** Where a company really is. Null while nobody has found out, or when nobody can. */
-export function useHeadOffice(companyId: Id): HeadOffice | null {
-  const [found, setFound] = useState<{ id: Id; office: HeadOffice | null }>();
+export function useHeadOffice(companyId: Id): OfficeNow | null {
+  const [found, setFound] = useState<{ id: Id; office: OfficeNow | null }>();
+  // Asked again as soon as it moves.
+  const moved = useMovedTo(companyId);
   const known = officeKnown(companyId);
   useEffect(() => {
     let gone = false;
@@ -18,7 +20,7 @@ export function useHeadOffice(companyId: Id): HeadOffice | null {
       .catch(() => null)
       .then((office) => gone || setFound({ id: companyId, office }));
     return () => void (gone = true);
-  }, [companyId]);
+  }, [companyId, moved]);
   return known ?? (found?.id === companyId ? found.office : null);
 }
 
@@ -55,9 +57,13 @@ export function MoveCard({
           <p className='mt-1.5 text-[14px] leading-5 text-[#5a616d] dark:text-[#a2a9b5]'>
             If you move, your home, clock, weather, bills, neighbours and local news are those of {there}, and
             the office is down the road. You can move again in Settings, Location.{' '}
-            <button type='button' className='underline' onClick={() => openUrl(office.url)}>
-              Head office: {office.from}
-            </button>
+            {office.url && (
+              <button type='button' className='underline' onClick={() => openUrl(office.url)}>
+                {office.since
+                  ? `It moved there in this world. In reality: ${office.real ? townName(office.real.place) : 'see here'}`
+                  : `Head office: ${office.from}`}
+              </button>
+            )}
           </p>
         </div>
       </div>

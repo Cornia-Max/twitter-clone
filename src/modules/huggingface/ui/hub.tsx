@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useMe } from '../engine/me';
+import { tryService } from '@/kernel/services';
+import { openUrl } from '@/os/api';
+import { orgNamed, useMe } from '../engine/me';
 import { NavContext } from './kit';
 import { Footer, Header, NotFound, SmallFooter } from './frame';
 import { Browse } from './browse';
 import { Collections, CollectionPage } from './collections';
 import { Home, Landing } from './home';
 import { Live } from './live';
+import { ArticlePage, hasArticle } from './org';
 import { PaperPage, Papers } from './papers';
 import { Profile } from './profile';
 import { Spaces } from './spaces';
 import { Confirmed, Join, Login } from './account/auth';
 import { OrgMembers } from './account/members';
+import { RealMembers } from './org';
 import { NewOrg, NewRepo } from './account/new';
 import { Inbox, Pro, Settings } from './account/settings';
-import { Endpoints } from './endpoints';
+import { Endpoints } from './endpoints/index';
 import { RepoPage } from './repo/page';
 import type { ReactNode } from 'react';
 import type { SurfaceProps } from '@/contracts/module';
@@ -68,6 +72,17 @@ function route(pathname: string, query: URLSearchParams, signedIn: boolean): Scr
         node: second && third ? <CollectionPage slug={`${second}/${third}`} /> : <Collections />,
         small: true
       };
+    case 'customer': {
+      const area = tryService('customerArea');
+      const url = `https://huggingface.co${pathname}`;
+      if (area?.at(url))
+        return {
+          full: true,
+          bare: true,
+          node: <area.view url={url} onTitle={() => undefined} onNavigate={openUrl} />
+        };
+      break;
+    }
     case 'join':
       return second ? live : { node: <Join /> };
     case 'login':
@@ -89,9 +104,18 @@ function route(pathname: string, query: URLSearchParams, signedIn: boolean): Scr
       return { node: <Pro /> };
     case 'organizations':
       if (second === 'new') return { node: <NewOrg /> };
-      if (second && third === 'members') return { node: <OrgMembers key={second} name={second} /> };
+      if (second && third === 'members')
+        return {
+          node: orgNamed(second) ? (
+            <OrgMembers key={second} name={second} />
+          ) : (
+            <RealMembers key={second} name={second} />
+          )
+        };
       return second && third !== 'activity' ? { node: <Profile key={second} name={second} /> } : live;
   }
+  if (first === 'blog' && second && third && hasArticle(second, third))
+    return { node: <ArticlePage key={third} owner={second} slug={third} />, small: true };
   if (PAGES.has(first)) return live;
   if (
     !second ||
@@ -113,7 +137,9 @@ export default function Hub({ path, host, surface, navigate, back }: SurfaceProp
     [pathname, search, navigate, back, host, surface]
   );
   const endpoints = host === 'endpoints.huggingface.co';
-  const screen: Screen = endpoints ? { node: <Endpoints /> } : route(pathname, nav.query, !!account);
+  const screen: Screen = endpoints
+    ? { node: <Endpoints />, bare: true }
+    : route(pathname, nav.query, !!account);
 
   useEffect(() => {
     if (hash) return;

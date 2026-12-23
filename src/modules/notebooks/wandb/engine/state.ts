@@ -1,7 +1,14 @@
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
-import { accountsOf, createAccount, switchAccount, updateAccount, useAccount } from '@/world/accounts';
+import {
+  accountsOf,
+  createAccount,
+  currentAccount,
+  switchAccount,
+  updateAccount,
+  useAccount
+} from '@/world/accounts';
 import { NO_VIEW } from './series';
 import type { Id, Ms } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
@@ -21,13 +28,14 @@ export interface RunNote {
   notes?: string;
   tags?: string[];
   color?: string;
-  deleted?: boolean;
 }
 export interface ApiKey {
   id: Id;
   name: string;
   key: string;
   createdAt: Ms;
+  /** Whose key it is; before there could be two accounts it was not said. */
+  accountId?: Id;
 }
 
 export const wandb = createSlice(
@@ -92,7 +100,8 @@ export function createKey(name: string): ApiKey {
     id: newId('key'),
     name: name.trim() || 'API key',
     key: `wandb_v1_${secret}`,
-    createdAt: clock.now()
+    createdAt: clock.now(),
+    accountId: currentAccount(SERVICE)?.id
   };
   wandbKeys.set((s) => void s.items.unshift(key));
   return key;

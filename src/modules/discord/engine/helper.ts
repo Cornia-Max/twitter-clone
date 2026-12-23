@@ -6,7 +6,7 @@ import { dmName } from './dms';
 import { plainText } from './markdown';
 import { lengthLimit, send, whyNotSend } from './messages';
 import { nameIn } from './people';
-import { channelOf, messagesIn, myId, serverOf } from './state';
+import { channelOf, messages, messagesIn, myId, serverOf } from './state';
 import type { Unsubscribe } from '@/contracts/common';
 
 const WHY: Record<string, string> = {
@@ -62,6 +62,19 @@ export const startHelping = (): Unsubscribe =>
       if (problem) return WHY[problem.kind] ?? 'It could not be sent.';
       return send(ref, { text }) ? undefined : 'It could not be sent.';
     },
+    // In a server people talk to each other. Whoever writes directly wants an answer.
+    waiting: (since) =>
+      Object.entries(messages.get().byChannel)
+        .flatMap(([id, all]) => {
+          const last = all.at(-1);
+          const direct = channelOf(id) && !channelOf(id)!.serverId;
+          return direct && last && last.at >= since && last.kind === 'text' && last.authorId !== myId()
+            ? [{ id, at: last.at }]
+            : [];
+        })
+        .sort((a, b) => b.at - a.at)
+        .slice(0, 6)
+        .map(({ id }) => id),
     path: (ref) => `/channels/${channelOf(ref)?.serverId ?? '@me'}/${ref}`,
     listen: (arrived) =>
       bus.on('discord.message', (m) => {

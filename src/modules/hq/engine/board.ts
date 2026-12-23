@@ -8,6 +8,7 @@ import { getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { deliverEmail, notify } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
+import { companyAddress } from '@/world/inname';
 import { recall, record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
@@ -186,6 +187,7 @@ function writes(firm: Firm, memberId: Id, subject: string, text: string, at: Ms)
   put(boardThread(firm, memberId).id, memberId, text, at);
   if (member?.handles.email)
     deliverEmail({
+      to: companyAddress(firm.id) ?? undefined,
       from: { name: member.name, email: member.handles.email },
       actorId: memberId,
       subject,

@@ -53,6 +53,9 @@ export interface PythonExecOptions {
   argv?: string[];
   cwd?: string;
   env?: Record<string, string>;
+  /** The program's own process on its machine and the one that started it. */
+  pid?: number;
+  ppid?: number;
   /** Set when the output goes to a terminal of this size: isatty(), coloured tracebacks, width of progress bars. */
   tty?: { cols: number; rows: number };
   onOutput: (o: PythonOutput) => void;
@@ -94,7 +97,15 @@ export interface PythonSession {
 }
 
 export interface RuntimeService {
-  openShell(opts: { machineId?: Id; volume: string; cwd: string; user: string; host: string }): ShellSession;
+  openShell(opts: {
+    machineId?: Id;
+    volume: string;
+    cwd: string;
+    user: string;
+    host: string;
+    /** The process that starts it: $PPID. */
+    parent?: number;
+  }): ShellSession;
   openPython(opts: { machineId?: Id; volume: string; cwd: string }): PythonSession;
 }
 

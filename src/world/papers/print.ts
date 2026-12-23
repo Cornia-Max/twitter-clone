@@ -40,6 +40,11 @@ export interface PaperDoc {
   signatures?: Signature[];
   /** Across the page, above the text, with what stands in it for whoever cannot see it. */
   picture?: Picture & { words: string };
+  /**
+   * The paper speaks for an organisation that was not founded in this game. Then it has the plain look of the game, no
+   * logo, and says on every page, across the whole page, that it is simulated.
+   */
+  game?: string;
 }
 
 const PAGE = { width: 612, height: 792, margin: 62 };
@@ -121,7 +126,39 @@ function wrap(text: string, size: number, width: number, bold = false): string[]
 /** What is printed under every page. Readers inside of this world do not see it, see `inWorld`. */
 export const FOOTER = 'Made in Mirrorworld, a simulation. No legal effect, not issued by any real authority.';
 
-export function printPaper(doc: PaperDoc): Uint8Array {
+/** Stands across every page of a paper of an organisation that was not founded in this game. */
+export const MARK = 'SIMULATED';
+/** At its head and at its foot. */
+export const GAME = 'Mirrorworld, a game';
+/** Three times from the lower left to the upper right, so that no part of a page is without it. */
+const ACROSS: { size: number; aside: number }[] = [
+  { size: 118, aside: 0 },
+  { size: 78, aside: 215 },
+  { size: 78, aside: -215 }
+];
+function across(): string[] {
+  const angle = Math.atan2(PAGE.height, PAGE.width);
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  return ACROSS.map(({ size, aside }) => {
+    const long = widthOf(MARK, size, true);
+    const x = PAGE.width / 2 - (long / 2) * cos - (aside - size * 0.36) * sin;
+    const y = PAGE.height / 2 - (long / 2) * sin + (aside - size * 0.36) * cos;
+    const place = [cos, sin, -sin, cos].map((n) => n.toFixed(4)).join(' ');
+    return `q /G1 gs BT /F2 ${size} Tf ${rgb('#c2261b')} rg ${place} ${x.toFixed(1)} ${y.toFixed(1)} Tm (${MARK}) Tj ET Q`;
+  });
+}
+
+export function printPaper(given: PaperDoc): Uint8Array {
+  const doc: PaperDoc = given.game
+    ? {
+        ...given,
+        from: {
+          name: given.game,
+          lines: ['Simulated paper', 'Not a document of the real organisation'],
+          colour: '#4a5060'
+        }
+      }
+    : given;
   const pages: string[][] = [];
   let y = 0;
   const put = (operators: string): void => void pages.at(-1)!.push(operators);
@@ -222,7 +259,7 @@ export function printPaper(doc: PaperDoc): Uint8Array {
       else paragraph(clean);
     }
     for (const [label, value] of rows ?? []) {
-      const lines = wrap(value, 10, FULL - 178);
+      const lines = wrap(value, 10, FULL - 178, true);
       const names = wrap(label, 9, 166);
       const height = Math.max(lines.length * 14, names.length * 12) + 7;
       room(height);
@@ -301,11 +338,18 @@ export function printPaper(doc: PaperDoc): Uint8Array {
 
   pages.forEach((page, i) => {
     page.push(
-      `BT /F1 7 Tf 0.45 0.48 0.53 rg ${LEFT} 34 Td (${escaped(FOOTER)}) Tj ET`,
+      `BT /F1 7 Tf 0.45 0.48 0.53 rg ${LEFT} 34 Td (${escaped(doc.game ? `${GAME}. ${FOOTER}` : FOOTER)}) Tj ET`,
       `BT /F1 7 Tf 0.45 0.48 0.53 rg ${RIGHT - 40} 34 Td (${i + 1} / ${pages.length}) Tj ET`
     );
   });
-  return assemble(pages, pictures, doc.title);
+  // On top of everything, in the drawing of the page itself: nothing can be taken away without it.
+  if (doc.game)
+    for (const page of pages)
+      page.push(
+        `BT /F2 9 Tf ${rgb('#c2261b')} rg ${LEFT} ${PAGE.height - 26} Td (${escaped(`${GAME}. ${MARK}.`)}) Tj ET`,
+        ...across()
+      );
+  return assemble(pages, pictures, doc.game ? `${MARK}: ${doc.title}` : doc.title);
 }
 
 /** The path of the signature pad, moved onto the page. */
@@ -370,7 +414,7 @@ function assemble(
     : '';
   pages.forEach((page, i) => {
     object(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.width} ${PAGE.height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>${images} >> /Contents ${firstPage + i * 2 + 1} 0 R >>`
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.width} ${PAGE.height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> /ExtGState << /G1 << /ca 0.17 >> >>${images} >> /Contents ${firstPage + i * 2 + 1} 0 R >>`
     );
     const stream = page.join('\n');
     object(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);

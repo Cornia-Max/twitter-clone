@@ -233,11 +233,13 @@ export function startSettlements(): Unsubscribe[] {
       }
     }),
     bus.on('case.changed', ({ case: file, event }) => {
-      // A settlement nobody signed is pointless once the court has decided.
-      if (event !== 'closed' || file.outcome?.result === 'settled') return;
-      for (const { agreementId } of file.offers)
-        if (agreementId && getAgreement(agreementId)?.status === 'offered')
-          withdrawAgreement(agreementId, 'The case is over');
+      if (file.outcome?.result === 'settled') return;
+      const decidedAt = file.judgment?.at ?? 0;
+      // What nobody signed is pointless once the court has decided; afterwards one can still settle the appeal.
+      for (const { agreementId, at } of file.offers)
+        if (agreementId && (event === 'closed' || at < decidedAt))
+          if (getAgreement(agreementId)?.status === 'offered')
+            withdrawAgreement(agreementId, decidedAt ? 'The court has decided' : 'The case is over');
     })
   ];
 }

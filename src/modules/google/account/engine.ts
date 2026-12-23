@@ -28,6 +28,10 @@ export interface GoogleProfile {
   removed?: boolean;
   organisation?: string;
   workspaceId?: Id;
+  /** The account belongs to a company the player runs (src/world/inname). */
+  companyId?: Id;
+  /** Its IT chose the password. Google asks for another one at the first sign-in. */
+  firstPassword?: boolean;
 }
 export const profileOf = (account: SimAccount): GoogleProfile => (account.data ?? {}) as GoogleProfile;
 export const setProfile = (id: Id, patch: GoogleProfile): void =>
@@ -53,7 +57,7 @@ export const passwordMatches = async (account: SimAccount, password: string): Pr
 
 export async function changePassword(account: SimAccount, password: string): Promise<void> {
   updateAccount(account.id, { passwordHash: await hashPassword(password, account.id) });
-  setProfile(account.id, { passwordChangedAt: clock.now() });
+  setProfile(account.id, { passwordChangedAt: clock.now(), firstPassword: false });
   recordEvent(account.id, 'Password changed', clock.now());
   securityMail(
     account,

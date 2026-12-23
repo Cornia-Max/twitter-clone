@@ -63,7 +63,8 @@ function Chat({ one, busy }: { one: Field; busy: boolean }): React.JSX.Element {
   const said = (one.value ?? []) as { role: string; content: string }[];
   const box = useRef<HTMLDivElement>(null);
   const last = said.at(-1)?.content;
-  useEffect(() => box.current?.scrollTo({ top: box.current.scrollHeight }), [last, busy]);
+  // New browsers return a promise here, which React would take for a clean-up.
+  useEffect(() => void box.current?.scrollTo({ top: box.current.scrollHeight }), [last, busy]);
   return (
     <div
       ref={box}

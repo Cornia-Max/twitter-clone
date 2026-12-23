@@ -16,7 +16,12 @@ import {
   commentFields,
   COMMENTING,
   furnish,
+  facing,
+  madeText,
   Newcomers,
+  onePointEach,
+  Points,
+  pointsMade,
   sceneOf,
   sceneText,
   select,
@@ -29,7 +34,7 @@ import { addWave, crowdBeyond } from './metrics';
 import { AUTOMATED, fileReport } from './moderation';
 import { RULES } from './moderation-rules';
 import { seePictures } from './pictures';
-import { ancestorsOf, patchPost, postLine, readersOf, storedPost } from './posts';
+import { ancestorsOf, besides, patchPost, postLine, readersOf, storedPost } from './posts';
 import { addPulse, pulseWeight, standingOf } from './reputation';
 import { planCrowd } from './waves';
 import type { Actor } from '@/contracts/actors';
@@ -135,6 +140,7 @@ async function judge(postId: Id, at: Ms): Promise<void> {
     severity: z.number().describe('0 to 3: 0 fine, 1 borderline, 2 clear violation, 3 severe'),
     misleading: z.boolean(),
     note: z.string().nullable(),
+    points: Points,
     newcomers: Newcomers,
     replies: z
       .array(z.object({ ...commentFields(handles), kind: z.enum(['reply', 'quote']), feeling: z.number() }))
@@ -151,6 +157,9 @@ async function judge(postId: Id, at: Ms): Promise<void> {
 
   await seePictures([post, above.at(-1), quoted]);
   const scene = await sceneOf(post, author);
+  // Whoever took part in the thread has said what they said there.
+  const elsewhere = post.replyToId ? besides(post).slice(-20) : [];
+  const made = pointsMade(elsewhere);
   const strangers = standing.followers > 1500 || standing.buzz > 0.2 ? 3 : 1;
   const situation = post.replyToId
     ? `It is a reply. The conversation above it:\n${above.map((p, i) => `${i + 1}. ${postLine(p, { limit: 400, numbers: i === 0 })}`).join('\n')}`
@@ -168,9 +177,12 @@ Who can reply: ${post.whoCanReply}. ${wishes(room, strangers, scene)}
 <post>
 ${postLine(post, { limit: 4000 })}
 </post>
+${elsewhere.length ? `<elsewhere_in_the_thread>\n${elsewhere.map((p) => postLine(p, { limit: 110 })).join('\n')}\n</elsewhere_in_the_thread>` : ''}
+${madeText(made)}
 <people>
 ${audience.lines}
-</people>`;
+</people>
+${facing(post)}`;
 
   const facts = await lookUp({
     who: { name: 'People on X', about: 'those who come across this post and may answer it', isPublic: true },
@@ -218,10 +230,12 @@ ${audience.lines}
   const fresh = settle(verdict.newcomers.slice(0, strangers));
   for (const [ref, { actor }] of fresh) people.set(ref, actor);
   const replies = select(
-    verdict.replies.slice(0, room + 2).map((reply) => {
+    onePointEach(verdict.replies.slice(0, room + 2), made).map((reply) => {
       const actor = people.get(reply.by);
       return actor && (reply.kind === 'quote' || mayReply(actor)) ? reply : { ...reply, text: '', what: '' };
-    })
+    }),
+    [],
+    elsewhere
   );
   const extras = await furnish(replies, scene);
   const written = addReplies({

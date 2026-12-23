@@ -53,11 +53,41 @@ const MANY = [
   'manylinux_2_28_x86_64',
   'manylinux2014_x86_64.manylinux_2_17_x86_64',
   'manylinux_2_17_x86_64.manylinux2014_x86_64',
-  'manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64'
+  'manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64',
+  'manylinux1_x86_64.manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_5_x86_64',
+  'manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64',
+  'manylinux_2_26_x86_64.manylinux_2_28_x86_64',
+  'manylinux2014_x86_64',
+  'manylinux_2_27_x86_64'
 ];
 
-/** The end of a file, and its address and size. */
+/** What others write who make their files by hand. */
+const RARE = [
+  ...[17, 18, 24, 25, 26, 31, 34, 35].map((glibc) => `manylinux_2_${glibc}_x86_64`),
+  'manylinux1_x86_64',
+  'manylinux2010_x86_64',
+  'manylinux_2_12_x86_64.manylinux2010_x86_64',
+  'manylinux_2_5_x86_64.manylinux1_x86_64',
+  'linux_x86_64'
+];
+
+/** One `pip install` asks for hundreds of names. Those beyond this many wait here, not at the limit of the host. */
+const AT_ONCE = 40;
+let asking = 0;
+const queue: (() => void)[] = [];
 async function tail(url: string): Promise<Part | null> {
+  if (asking >= AT_ONCE) await new Promise<void>((go) => queue.push(go));
+  asking++;
+  try {
+    return await end(url);
+  } finally {
+    asking--;
+    queue.shift()?.();
+  }
+}
+
+/** The end of a file, and its address and size. */
+async function end(url: string): Promise<Part | null> {
   const ask = (range: Record<string, string>): ReturnType<typeof request> =>
     request(url, { permit, headers: { 'accept-encoding': 'identity', ...range }, maxBytes: 65_536 });
   let answer = await ask({ range: 'bytes=-65536' });
@@ -91,11 +121,11 @@ async function slice(file: Part, from: number, length: number): Promise<Buffer> 
 
 /** The modules and the commands a wheel installs, read from the archive's own list without fetching all of it. */
 export async function contents(file: Part): Promise<Pick<PypiRelease, 'modules' | 'scripts'>> {
-  const end = file.bytes.lastIndexOf(Buffer.from('PK\x05\x06', 'latin1'));
-  if (end < 0) return {};
-  const size = file.bytes.readUInt32LE(end + 12);
+  const last = file.bytes.lastIndexOf(Buffer.from('PK\x05\x06', 'latin1'));
+  if (last < 0) return {};
+  const size = file.bytes.readUInt32LE(last + 12);
   if (size > 6_000_000) return {};
-  const list = await slice(file, file.bytes.readUInt32LE(end + 16), size);
+  const list = await slice(file, file.bytes.readUInt32LE(last + 16), size);
   const modules = new Set<string>();
   let scripts: Record<string, string> = {};
   for (let at = 0; at + 46 <= list.length && list.readUInt32LE(at) === 0x02014b50;) {
@@ -209,12 +239,16 @@ export async function pypiRelease(
     const found = await Promise.all(urls.map((url) => tail(url)));
     return found.find(Boolean) ?? null;
   };
+  const libraries = (): ReturnType<typeof first> => first(built('py3', 'none'));
   const wheel =
+    (/^nvidia-/.test(name) ? await libraries() : null) ??
     (await tail(usual)) ??
     (await first(pure)) ??
     (await first(built('cp314', 'cp314'))) ??
-    (await first(built('py3', 'none', [...MANY, 'manylinux_2_24_x86_64']))) ??
-    (await first(['cp38', 'cp39', 'cp310'].flatMap((python) => built(python, 'abi3', MANY.slice(0, 4))))) ??
+    (await libraries()) ??
+    (await first(['cp38', 'cp39', 'cp310'].flatMap((python) => built(python, 'abi3')))) ??
+    (await first(['cp37', 'cp311', 'cp312'].flatMap((python) => built(python, 'abi3')))) ??
+    (await first([...built('py3', 'none', RARE), ...built('cp314', 'cp314', RARE)])) ??
     (anyPython ? await first(['cp313', 'cp312'].flatMap((python) => built(python, python))) : null);
   if (!wheel) {
     const own = await properName(name).catch(() => name);

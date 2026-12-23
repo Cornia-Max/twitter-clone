@@ -217,7 +217,11 @@ export function Home(): React.JSX.Element {
   const items: Item[] = [
     ...liveRepos()
       .filter(
-        (repo) => canSee(repo) && !repo.private && now - (repo.publishedAt ?? repo.createdAt) < 30 * DAY
+        (repo) =>
+          canSee(repo) &&
+          !repo.private &&
+          !repo.disabled &&
+          now - (repo.publishedAt ?? repo.createdAt) < 30 * DAY
       )
       .filter((repo) => repo.by !== 'fictional' || follows[repo.owner.toLowerCase()])
       .map((repo): Item => ({

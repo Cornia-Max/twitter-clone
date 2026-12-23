@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { bracketsIn, fit, gapsIn, inEnglish, mostMoney, openGap, rememberGaps, withGaps } from './check';
+import {
+  asGuess,
+  bracketsIn,
+  fit,
+  gapsIn,
+  inEnglish,
+  mostMoney,
+  openGap,
+  pastIn,
+  rememberGaps,
+  withGaps,
+  withoutTheirs
+} from './check';
+import { helper } from './state';
 
 describe('withGaps', () => {
   const said = 'We can do 12 nodes at $18,400 a month, delivery on March 3, call at 3 pm on Tuesday.';
@@ -68,4 +81,51 @@ it('knows who needs a translation', () => {
   expect(inEnglish('¿Me puedes mandar la factura hoy por la tarde?')).toBe(false);
   expect(inEnglish('请今天付款 thanks')).toBe(false);
   expect(inEnglish('No.')).toBe(true);
+});
+
+describe('days and times', () => {
+  // A Tuesday in the afternoon.
+  const now = Date.UTC(2026, 11, 22, 20, 0);
+  const same = (draft: string, said: string): void => expect(withGaps(draft, said, '', now)).toBe(draft);
+  it('takes different spellings of a time for the same', () => {
+    same('2pm is fine.', "Shall we say 2 o'clock?");
+    same('Somewhere between 9 and 11 am.', 'I can come between 9 and 11.');
+    same('At 4 pm then.', 'Are you there at 4 today?');
+    same('Fine, 12 pm.', 'See you at noon.');
+    expect(withGaps('Fine, 3 pm.', 'See you at noon.', '', now)).toBe('Fine, [time].');
+  });
+  it('works out weekdays from dates and dates from weekdays', () => {
+    same('Thursday works.', 'Can you do December 24?');
+    same('December 24 works.', 'Can you do Thursday?');
+    same('From April 1 on, the same rent.', 'The lease runs out on March 31.');
+    same('Wednesday it is.', 'Tomorrow?');
+    expect(withGaps('Friday works.', 'Can you do December 24?', '', now)).toBe('[day] works.');
+  });
+  it('knows a way to speak', () => {
+    same("I'm 100% fine.", 'How are you?');
+    expect(withGaps('I give you 15% off.', 'How are you?', '', now)).toBe('I give you [percent] off.');
+  });
+  it('sees that a time of today is over', () => {
+    expect(pastIn('I will be at the office at 4 today.', Date.UTC(2026, 11, 22, 19, 40))).toBeTruthy();
+    expect(pastIn('I will be at the office at 4 today.', Date.UTC(2026, 11, 22, 9, 0))).toBeUndefined();
+    expect(pastIn('I will be there at 4 on Friday.', Date.UTC(2026, 11, 22, 19, 40))).toBeUndefined();
+  });
+});
+
+describe('gaps are for what only the player knows', () => {
+  it('leaves to the other side what they are asked for', () => {
+    expect(
+      withoutTheirs('Yes. Please send [topic and agenda], [who books the flights] and [nights of hotel].')
+    ).toBe('Yes. Please send topic and agenda, who books the flights and nights of hotel.');
+    expect(withoutTheirs('Tell me the [delivery date and the carrier].')).not.toContain('[');
+    expect(withoutTheirs('We start on [start date].')).toContain('[start date]');
+    expect(withoutTheirs('I can send [amount] now.')).toContain('[amount]');
+  });
+  it('keeps the first guess for a gap', () => {
+    const text = asGuess("I'm eating fine, just tired from work. I call you tonight.", [
+      { words: "I'm eating fine, just tired from work.", gap: 'how you are' }
+    ]);
+    expect(text).toBe('[how you are]. I call you tonight.');
+    expect(helper.get().guesses['[how you are]']).toBe("I'm eating fine, just tired from work");
+  });
 });

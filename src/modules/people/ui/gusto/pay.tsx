@@ -11,6 +11,7 @@ import {
   bankDay,
   changeSetup,
   draftRows,
+  isUnpaid,
   nextRun,
   submitRun,
   totalsOf,
@@ -18,7 +19,7 @@ import {
 } from '../../engine/payroll';
 import { whenText } from '../../engine/situation';
 import { employeeById, payroll, staff } from '../../engine/state';
-import { dayText, parseDay } from '../../engine/worktime';
+import { dayAt, dayText, parseDay } from '../../engine/worktime';
 import { UpNext } from './home';
 import {
   amount,
@@ -52,7 +53,7 @@ const KIND: Record<PayrollRun['kind'], string> = {
   offcycle: 'Bonus'
 };
 export function StatusPill({ run }: { run: PayrollRun }): React.JSX.Element {
-  if (run.owedSince) return <Pill tone='bad'>Not paid</Pill>;
+  if (isUnpaid(run)) return <Pill tone='bad'>Not paid</Pill>;
   return {
     open: <Pill tone='blue'>Open</Pill>,
     processing: <Pill tone='warn'>On its way</Pill>,
@@ -514,7 +515,7 @@ const journal = (run: PayrollRun): string =>
     ])
   ]);
 function Receipt({ run, onRetry }: { run: PayrollRun; onRetry: () => void }): React.JSX.Element {
-  const late = !!run.owedSince || run.status === 'failed';
+  const late = isUnpaid(run) || run.status === 'failed';
   const now = useNow(MINUTE);
   const days = run.owedSince ? Math.floor((now - run.owedSince) / 86_400_000) : 0;
   return (
@@ -540,15 +541,21 @@ function Receipt({ run, onRetry }: { run: PayrollRun; onRetry: () => void }): Re
               {run.status === 'failed' ? 'Your bank returned the debit.' : 'This payday was missed.'}
             </b>{' '}
             {plural(run.rows.length, 'person has', 'people have')} not been paid
-            {days > 0 ? ` for ${plural(days, 'day')}` : ''}. Wages that stay unpaid end with the labor
-            commissioner.
+            {days > 0 ? ` for ${plural(days, 'day')}` : ''}.{' '}
+            {run.rows.some((row) => !row.contractor)
+              ? 'Wages that stay unpaid end with the labor commissioner.'
+              : 'Contractors who are not paid stop working, and then go to court.'}
           </Note>
         )}
-        {run.status === 'processing' && !run.owedSince && (
+        {run.status === 'processing' && (
           <Note>
             <span className='flex items-center gap-2'>
               <CircleCheck size={22} className='shrink-0 text-(--g-teal)' /> Payroll is submitted. The money
-              lands on {dayText(bankDay(parseDay(run.payday)!), { weekday: true })}.
+              lands on{' '}
+              {dayText(run.arrivesAt ? dayAt(run.arrivesAt) : bankDay(parseDay(run.payday)!), {
+                weekday: true
+              })}
+              .
             </span>
           </Note>
         )}
@@ -640,7 +647,7 @@ export function Payslip({ runId, employeeId }: { runId: string; employeeId: stri
         </div>
         <p className='mt-5 text-[15px] text-(--g-soft)'>Net pay</p>
         <p className='text-[32px] leading-10 font-semibold'>{full(row.netCents)}</p>
-        {run.owedSince && <Pill tone='bad'>Not paid yet</Pill>}
+        {isUnpaid(run) && <Pill tone='bad'>Not paid yet</Pill>}
         <div className='mt-5 grid gap-x-10 gap-y-6 @2xl:grid-cols-2'>
           {lines.map(
             ([title, list]) =>

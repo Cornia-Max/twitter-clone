@@ -2,6 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { SquareTerminal } from 'lucide-react';
 import { DAY, HOUR, MINUTE, SECOND, useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { openApp, toast } from '@/os/api';
 import { LineChart } from '@/ui/charts';
 import { CopyButton } from '@/ui/code-block';
@@ -31,6 +32,7 @@ import { kw, MONTH_HOURS } from './logic';
 import { PayoutSelect } from './pay';
 import { AvailabilityBars } from './site';
 import { WorkList } from './work';
+import type {} from '@/contracts/crime';
 import type { OwnedNode, TelemetryMetric } from '@/contracts/compute';
 
 const SPANS = { '1h': HOUR, '6h': 6 * HOUR, '24h': DAY, '7d': 7 * DAY };
@@ -293,6 +295,7 @@ export function NodePage({ node, go }: { node: OwnedNode; go: (to: string) => vo
   const work = useWorkOrders({ machineId: node.id });
   const history = useStatusHistory(node.id);
   const [span, setSpan] = useState<Span>('6h');
+  const Copies = tryService('crime')?.Copies;
   const [asking, setAsking] = useState<'off' | 'cycle' | 'remove' | null>(null);
   const [renting, setRenting] = useState(false);
   const model = datacenter.catalogue().find((m) => m.id === node.modelId);
@@ -496,6 +499,11 @@ export function NodePage({ node, go }: { node: OwnedNode; go: (to: string) => vo
       <Panel title='Availability'>
         <AvailabilityBars nodes={[node]} now={now} />
       </Panel>
+      {Copies && (
+        <Panel title='Copy and encryption'>
+          <Copies node={node} />
+        </Panel>
+      )}
       <Rental node={node} onList={() => setRenting(true)} />
       <Panel title='Access'>
         <div className='flex items-center rounded-[2px] bg-[#0b0c0e] pl-3'>

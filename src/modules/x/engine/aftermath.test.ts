@@ -177,7 +177,7 @@ describe('questions Claude does not answer', () => {
   it('does not pay again for a refused thread or profile while it stays open', async () => {
     const account = accountOfActor(allPeople()[4]);
     const post = writtenPost({ author: account, text: 'something', at: clock.now() - HOUR });
-    putPosts([post]);
+    putPosts([{ ...post, metrics: { ...post.metrics, replies: 5 } }]);
     const asked = vi.fn(refuse);
     world.answer = asked;
     for (let i = 0; i < 4; i++) {
@@ -280,7 +280,7 @@ describe('the store when it is full', () => {
       text: 'old',
       at: clock.now() - 9 * DAY
     });
-    putPosts([post]);
+    putPosts([{ ...post, metrics: { ...post.metrics, replies: 5 } }]);
     world.answer = ({ prompt }) => ({
       newcomers: [],
       replies: handlesIn(prompt)

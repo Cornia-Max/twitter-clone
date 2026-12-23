@@ -304,13 +304,35 @@ function lastExecuted(cells: Cell[]): string {
   return at ? fullDate(at) : '';
 }
 
+/** A notebook has the same id in Colab as its file has in Drive. */
+function sharedLink(path: string): { link: string; open: boolean } | null {
+  const service = tryService('googleDrive');
+  const address = service?.addressOf(path);
+  return service && address
+    ? {
+        link: `https://colab.research.google.com/drive/${/\/d\/([\w-]+)/.exec(address)?.[1]}?usp=sharing`,
+        open: Boolean(service.fileAt(address)?.open)
+      }
+    : null;
+}
+
 export function ShareDialog(): React.JSX.Element {
   const { doc, view, commands } = useNotebook();
   const title = useDoc((s) => s.title);
   const account = useAccount('google');
   const close = useClose();
-  const link = linkOf(doc.key);
-  const mine = drivePath(doc.key) !== null;
+  const path = drivePath(doc.key);
+  const mine = path !== null;
+  const [shared, setShared] = useState(() => (path ? sharedLink(path) : null));
+  const open = shared?.open;
+  const link = shared?.link ?? linkOf(doc.key);
+  const setOpen = (on: boolean): void => {
+    const service = tryService('googleDrive');
+    if (!path || !service) return;
+    if (on) service.share(path);
+    else service.restrict(path);
+    setShared(sharedLink(path));
+  };
   return (
     <Frame title={`Share “${title}”`} buttons={<Pill onClick={close}>Done</Pill>}>
       {mine ? (
@@ -321,9 +343,19 @@ export function ShareDialog(): React.JSX.Element {
             <span className='block text-xs text-(--c-quiet)'>{account?.email} · Owner</span>
           </p>
           <h3 className='mt-5 text-base'>General access</h3>
-          <Note className='mt-1'>
-            Restricted. Only you can open the link. To let others see it, download the file and publish it,
-            for example in a GitHub repository.
+          <select
+            aria-label='General access'
+            value={open ? 'open' : 'closed'}
+            onChange={(event) => setOpen(event.target.value === 'open')}
+            className={cn(FIELD, 'mt-2 w-60')}
+          >
+            <option value='closed'>Restricted</option>
+            <option value='open'>Anyone with the link</option>
+          </select>
+          <Note className='mt-2'>
+            {open
+              ? 'Anyone on the internet with the link can view, with the outputs as they are in Drive.'
+              : 'Only you can open the file with the link.'}
           </Note>
         </>
       ) : (
@@ -451,101 +483,6 @@ export function ShortcutsDialog(): React.JSX.Element {
         ))}
       </dl>
       {!shown.length && <Note className='py-3'>No shortcut matches.</Note>}
-    </Frame>
-  );
-}
-
-export function RevisionsDialog(): React.JSX.Element {
-  const { doc, view } = useNotebook();
-  const close = useClose();
-  const path = drivePath(doc.key) ?? '';
-  const [list, setList] = useState<{ path: string; at: number; size: number }[] | null>(null);
-  const [chosen, setChosen] = useState(0);
-  const [cells, setCells] = useState<Cell[] | null>(null);
-  const current = useDoc((s) => s.cells);
-  useEffect(() => void revisionsOf(path).then(setList), [path]);
-  const item = list?.[chosen];
-  useEffect(() => {
-    if (!item) return;
-    let alive = true;
-    void vfs.readText(REVISIONS, item.path).then((text) => alive && setCells(parseNotebook(text).cells));
-    return () => {
-      alive = false;
-    };
-  }, [item]);
-  const now = new Map(current.map((cell) => [cell.id, cell.source]));
-  return (
-    <Frame
-      title='Revision history'
-      className='h-[640px] w-[900px]'
-      buttons={
-        <>
-          <Pill tone='text' onClick={close}>
-            Cancel
-          </Pill>
-          <Pill
-            disabled={!item}
-            onClick={() =>
-              item &&
-              void vfs.readText(REVISIONS, item.path).then((text) => {
-                doc.restore(text);
-                close();
-                view.snack('Version restored', { label: 'Undo', run: () => doc.undo() });
-              })
-            }
-          >
-            Restore
-          </Pill>
-        </>
-      }
-    >
-      {list?.length === 0 && (
-        <Note>
-          No versions yet. One is kept when you save with Ctrl+S, and every ten minutes while you work.
-        </Note>
-      )}
-      {list && list.length > 0 && (
-        <div className='flex flex-col gap-4 @2xl:flex-row'>
-          <ul className='max-h-40 shrink-0 overflow-y-auto @2xl:max-h-none @2xl:w-56'>
-            {list.map((revision, i) => (
-              <li key={revision.path}>
-                <button
-                  type='button'
-                  onClick={() => setChosen(i)}
-                  className={cn(
-                    'w-full rounded-lg px-3 py-2 text-left text-sm',
-                    i === chosen ? 'bg-(--c-rail) text-(--c-on-rail)' : 'hover:bg-(--c-hover)',
-                    FOCUS
-                  )}
-                >
-                  {fullDate(revision.at)}
-                  <span className='block text-xs opacity-75'>{bytes(revision.size)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className='min-w-0 flex-1'>
-            <Note className='mb-2 text-xs'>
-              Cells with a coloured edge differ from the notebook as it is now.
-            </Note>
-            {cells?.map((cell) => (
-              <pre
-                key={cell.id}
-                className={cn(
-                  'mb-2 overflow-x-auto rounded border-l-4 bg-(--c-bar) p-2 font-mono text-xs whitespace-pre-wrap',
-                  now.get(cell.id) === cell.source
-                    ? 'border-transparent'
-                    : now.has(cell.id)
-                      ? 'border-[#f9ab00]'
-                      : 'border-(--c-ok)'
-                )}
-              >
-                {cell.source || ' '}
-              </pre>
-            ))}
-          </div>
-        </div>
-      )}
     </Frame>
   );
 }

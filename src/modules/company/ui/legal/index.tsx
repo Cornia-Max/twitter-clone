@@ -6,7 +6,7 @@ import { BrainError } from '@/brain';
 import { openApp } from '@/os/api';
 import { Spinner } from '@/ui/spinner';
 import { usd } from '@/world/money';
-import { cabinet, dropOrder, GROUPS, KINDS, lineOf, planPaper, requests, waitText } from '@/world/papers';
+import { cabinet, dropOrder, GROUPS, kindsFor, isOrganisation, lineOf, planPaper, requests, waitText } from '@/world/papers';
 import { closeEar, earState, openEar, takeWords } from '@/world/voice/ear';
 import { desk } from '../../engine/state';
 import { faceOf } from '../face';
@@ -83,7 +83,8 @@ export function Legal({
   const [listening, setListening] = useState(false);
   const { words, status } = earState.use((s) => ({ words: s.words, status: s.status }));
 
-  const lines = KINDS.map((kind) => lineOf(company, kind));
+  const kinds = kindsFor(company);
+  const lines = kinds.map((kind) => lineOf(company, kind));
   const waiting = Object.values(asked)
     .filter(({ companyId, none, done, warning }) => companyId === company.id && !none && !done && !warning)
     .sort((a, b) => b.at - a.at)
@@ -94,7 +95,7 @@ export function Legal({
   const deals = Object.values(items)
     .filter(
       ({ companyId, kind }) =>
-        companyId === company.id && KINDS.some(({ id, group }) => id === kind && group === 'deals')
+        companyId === company.id && kinds.some(({ id, group }) => id === kind && group === 'deals')
     )
     .sort((a, b) => b.at - a.at);
   const underway = Object.values(orders)
@@ -167,6 +168,11 @@ export function Legal({
         <div className='mx-auto max-w-[640px] space-y-3 pb-10'>
           <h1 className='px-6 pt-1 pb-1 text-[32px] leading-9 font-semibold tracking-[-0.03em]'>Legal</h1>
 
+          {isOrganisation(company) && (
+            <p className={cn('px-6 pb-1 text-[14px] leading-5', QUIET)}>
+              Papers of {company.name} for this game. Every page is marked as simulated.
+            </p>
+          )}
           <form
             className={cn('mx-3 rounded-[28px] p-2.5', SURFACE)}
             onSubmit={(event) => {

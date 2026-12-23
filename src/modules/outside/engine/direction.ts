@@ -26,7 +26,8 @@ export function directionOf(scene: Scene): Direction | undefined {
   const so: SceneSoFar = {
     ...(scene.door && { door: scene.door }),
     turns: scene.turns,
-    said: scene.lines.filter(({ by }) => by === 'player').length
+    said: scene.lines.filter(({ by }) => by === 'player').length,
+    words: scene.lines.flatMap(({ name, say }) => (say ? `${name}: ${say}` : []))
   };
   const all = visitsIn(scene).flatMap((visit) => directors.get(visit.kind)?.(visit, so) ?? []);
   if (!all.length) return undefined;

@@ -1,24 +1,55 @@
-import { hash } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { witnessed } from '@/world/hands';
-import { getHub } from '../data/client';
+import { getHub, peekReal } from '../data/client';
 import { apiOf, time } from '../data/api';
 import { canWrite, verify } from './tokens';
-import { accountNamed, asPerson, me, myOrgs, owns } from './me';
-import { canSee, commit, createRepo, oldText, readFile, settled, toHubRepo, uploadFolder } from './repos';
+import { accountNamed, asPerson, LOCKED, lockOf, me, myOrgs, owns } from './me';
+import {
+  createBranch,
+  createTag,
+  deleteBranch,
+  deleteTag,
+  historyOf,
+  MAIN,
+  onBranch,
+  resolveRevision
+} from './branches';
+import { hashOf } from './pulls';
+import { send, uploadFolder } from './push';
+import {
+  canSee,
+  createRepo,
+  deleteRepo,
+  moveRepo,
+  oldText,
+  readFile,
+  setGated,
+  settled,
+  setVisibility,
+  toHubRepo
+} from './repos';
 import { gradio } from './running';
-import { commits, findRepo, hub, keyOf, liveRepos, pathOf } from './state';
-import { asDiscussion } from './threads';
+import { lookUpAs } from './endpoints/kinds';
+import { providersFor } from './endpoints/router';
+import { serve } from './endpoints/runner';
+import { changeOf, differs } from './changes';
+import { pushReal, realKey, realName, realTarget, uploadReal } from './real';
+import { findRepo, hub, keyOf, liveRepos } from './state';
+import { awaitAnswer, merge } from './community';
+import { addEvent, asDiscussion, openThread, setStatus } from './threads';
 import { threadsOf } from './dossier';
-import type { HubRepo, HubService, RepoType } from '@/contracts/hub';
-import type { RepoInfo, TreeEntry } from '../data/api';
+import type { HubDone, HubFile, HubRepo, HubRevision, HubService, RepoType } from '@/contracts/hub';
+import type { RepoRecord, Thread } from './types';
+import type { ApiDiscussionPage, RepoInfo, TreeEntry } from '../data/api';
+import type { Eyes } from './changes';
 
 /** A real repo in our words, file sizes included. */
-async function realRepo(id: string, type: RepoType): Promise<HubRepo | null> {
+async function realRepo(id: string, type: RepoType, account = me()): Promise<HubRepo | null> {
+  const eyes: Eyes = (owner) => owns(owner, account);
   if (!/^[\w.-]+(\/[\w.-]+)?$/.test(id)) return null;
   const [info, tree] = await Promise.all([
-    getHub<RepoInfo>(apiOf(type, id)),
-    getHub<TreeEntry[]>(`${apiOf(type, id)}/tree/main?recursive=true`)
+    getHub<RepoInfo>(apiOf(type, id), false, eyes),
+    getHub<TreeEntry[]>(`${apiOf(type, id)}/tree/main?recursive=true`, false, eyes)
   ]);
   const { data } = info;
   if (!data) {
@@ -44,7 +75,7 @@ async function realRepo(id: string, type: RepoType): Promise<HubRepo | null> {
     type,
     owner: data.author ?? data.id.split('/')[0],
     provenance: 'mirrored',
-    private: false,
+    private: !!changeOf(type, id)?.private,
     gated: !!data.gated,
     likes: (data.likes ?? 0) + (hub.get().likes[keyOf(type, data.id)] ? 1 : 0),
     downloads: data.downloads ?? 0,
@@ -73,10 +104,93 @@ export function accessOf(
   account = me()
 ): ReturnType<HubService['access']> {
   const repo = findRepo(type, id);
-  if (repo ? !repo.gated || owns(repo.owner, account) : !gated) return 'granted';
-  const asked = hub.get().gates.find(({ key, actorId }) => key === keyOf(type, id) && !actorId);
+  if (repo ? !repo.gated || owns(repo.owner, account) : !gated || owns(id.split('/')[0], account))
+    return 'granted';
+  const asked = hub.get().gates.find(({ key, actorId }) => key === realKey(type, id) && !actorId);
   if (!asked || !account) return 'required';
   return asked.status === 'accepted' ? 'granted' : asked.status;
+}
+
+/** The repo at a branch, a tag or a commit, worked out backwards from what stands there today. */
+export async function revisionOf(
+  repo: RepoRecord,
+  revision: string
+): Promise<
+  (Omit<HubRevision, 'files'> & { sizes: HubFile[]; volume: string; touched: Map<string, string> }) | null
+> {
+  const found = resolveRevision(repo, revision);
+  const line = found && onBranch(repo, found.branch);
+  const past = found ? historyOf(repo.key, found.branch) : [];
+  const until = past.findIndex(({ sha }) => sha === found?.sha);
+  if (!line || until < 0) return null;
+  const files = new Map<string, HubFile>(
+    line.files.map(({ path, size, lfs }) => [path, { path, size, lfs }])
+  );
+  const texts: Record<string, string> = {};
+  for (const { changes } of past.slice(0, until))
+    for (const { path, kind, from, before, sizeBefore } of [...changes].reverse()) {
+      const now = files.get(path);
+      if (kind === 'added' || kind === 'renamed') files.delete(path);
+      if (kind === 'renamed' && from && now) {
+        files.set(from, { ...now, path: from });
+        texts[from] = texts[path] ?? (await readFile(line, path).catch(() => ''));
+      }
+      if (kind !== 'modified' && kind !== 'deleted') continue;
+      if (before === undefined) files.set(path, { path, size: sizeBefore, lfs: now?.lfs, lost: true });
+      else {
+        texts[path] = await oldText(repo, before);
+        files.set(path, { path, size: new TextEncoder().encode(texts[path]).length });
+      }
+    }
+  const touched = new Map<string, string>();
+  for (const { sha, changes } of past.slice(until).reverse())
+    for (const { path } of changes) touched.set(path, sha);
+  const { sha, title, author, at } = past[until];
+  return {
+    sha,
+    title,
+    author: author.name,
+    at,
+    sizes: [...files.values()],
+    texts,
+    touched,
+    volume: line.volume
+  };
+}
+
+/** Also under a name the repo had before. */
+const threadsAt = (id: string, type: RepoType): Thread[] =>
+  threadsOf(findRepo(type, id)?.key ?? realKey(type, id));
+const NO_THREAD = { ok: false as const, error: '404 No discussion with this number exists in this world.' };
+
+/** A repo this account may change. */
+function ownRepo(
+  id: string,
+  type: RepoType,
+  account: ReturnType<typeof me>
+): RepoRecord | { ok: false; error: string } {
+  const repo = findRepo(type, id);
+  if (!repo || !canSee(repo, account)) return { ok: false, error: '404 Repository not found' };
+  return owns(repo.owner, account)
+    ? repo
+    : { ok: false, error: `403 You don't have write access to ${repo.id}.` };
+}
+
+function proposed(repo: RepoRecord, thread: Thread): HubRevision {
+  const texts = Object.fromEntries((thread.patch ?? []).map(({ path, after }) => [path, after]));
+  const files = new Map<string, HubFile>(
+    repo.files.map(({ path, size, lfs }) => [path, { path, size, lfs }])
+  );
+  for (const [path, text] of Object.entries(texts))
+    files.set(path, { path, size: new TextEncoder().encode(text).length });
+  return {
+    sha: hashOf(thread),
+    title: thread.title,
+    author: thread.author.name,
+    at: thread.createdAt,
+    files: [...files.values()],
+    texts
+  };
 }
 
 /** The Hub as one account sees it. `who` is asked at every call: signing out counts from that moment. */
@@ -96,7 +210,26 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
       await settled(own.key);
       return toHubRepo(findRepo(type, id) ?? own);
     }
-    return realRepo(id, type);
+    return realRepo(id, type, who());
+  },
+  changed: (id, type) => {
+    const change = changeOf(type, id);
+    if (!differs(change) || !change) return null;
+    return {
+      gone:
+        !!change.deletedAt ||
+        (!!change.private && !owns(realName(change.key).split('/')[0], who())) ||
+        undefined,
+      original: change.id,
+      volume: change.volume,
+      own: Object.keys(change.files ?? {}),
+      sha: change.head,
+      closed: !!peekReal<RepoInfo>(apiOf(type, change.id))?.gated
+    };
+  },
+  ask: async (path) => {
+    const { data, status } = await getHub<unknown>(path, false, (owner) => owns(owner, who()));
+    return { data, status };
   },
   repos: ({ owner, type, mine } = {}) =>
     liveRepos()
@@ -111,11 +244,14 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   access: (id, type) => {
     const own = findRepo(type, id);
     // For real repos only the player's own requests are known here; the page itself knows whether a form is needed.
-    return own || hub.get().gates.some(({ key }) => key === keyOf(type, id))
+    return own || changeOf(type, id)?.gated || hub.get().gates.some(({ key }) => key === realKey(type, id))
       ? accessOf(id, type, true, who())
       : 'granted';
   },
-  discussions: (id, type) => threadsOf(keyOf(type, id)).map(asDiscussion),
+  discussions: (id, type) => {
+    const repo = findRepo(type, id);
+    return repo && !canSee(repo, who()) ? [] : threadsAt(id, type).map(asDiscussion);
+  },
   exposures: () => hub.get().exposures,
   createRepo: ({ id, type, private: isPrivate, license }) => {
     const made = createRepo({
@@ -130,11 +266,17 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
     });
     return made.ok ? { ok: true, repo: toHubRepo(made.repo) } : made;
   },
-  uploadFolder: (input) => uploadFolder({ ...input, as: who() }),
-  commits: (id, type) => {
+  uploadFolder: async (input) => {
+    const real =
+      input.createPr || findRepo(input.type, input.repoId)
+        ? null
+        : await realTarget(input.type, input.repoId);
+    return real ? uploadReal(real, who(), input) : uploadFolder({ ...input, as: who() });
+  },
+  commits: (id, type, revision) => {
     const repo = findRepo(type, id);
     return repo && canSee(repo, who())
-      ? (commits.get().byKey[repo.key] ?? []).map(({ sha, title, body, author, at, changes }) => ({
+      ? historyOf(repo.key, revision).map(({ sha, title, body, author, at, changes }) => ({
           sha,
           title,
           body,
@@ -153,61 +295,111 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   at: async (id, type, revision) => {
     const repo = findRepo(type, id);
     if (!repo || !canSee(repo, who())) return null;
-    const files = new Map(toHubRepo(repo).files.map((file) => [file.path, file]));
-    const texts: Record<string, string> = {};
-    const put = (path: string, text: string): void => {
-      texts[path] = text;
-      files.set(path, { path, size: new TextEncoder().encode(text).length });
-    };
-    const past = commits.get().byKey[repo.key] ?? [];
     const [, num] = /^refs\/pr\/(\d+)$/.exec(revision) ?? [];
-    if (num) {
-      const thread = threadsOf(repo.key).find((entry) => entry.pull && entry.num === Number(num));
-      if (!thread?.patch) return null;
-      for (const { path, after } of thread.patch) put(path, after);
-      return {
-        // The number has to be the same each time somebody asks.
-        sha: Array.from({ length: 5 }, (_, i) =>
-          hash(`${i}/${thread.id}/${thread.patch?.map(({ after }) => after).join()}`)
-            .toString(16)
-            .padStart(8, '0')
-        ).join(''),
-        title: thread.title,
-        author: thread.author.name,
-        at: thread.createdAt,
-        files: [...files.values()],
-        texts
-      };
-    }
-    const until = /^[0-9a-f]{7,40}$/.test(revision)
-      ? past.findIndex(({ sha }) => sha.startsWith(revision))
-      : -1;
-    if (until < 0) return null;
-    // Backwards from today, one commit after the other.
-    for (const { changes } of past.slice(0, until))
-      for (const { path, kind, from, before, sizeBefore } of [...changes].reverse()) {
-        const now = files.get(path);
-        if (kind === 'added' || kind === 'renamed') files.delete(path);
-        if (kind === 'renamed' && from && now) {
-          files.set(from, { ...now, path: from });
-          texts[from] = texts[path] ?? (await readFile(repo, path).catch(() => ''));
-        }
-        if (kind !== 'modified' && kind !== 'deleted') continue;
-        if (before === undefined) files.set(path, { path, size: sizeBefore, lfs: now?.lfs });
-        else put(path, await oldText(repo, before));
-      }
-    const { sha, title, author, at } = past[until];
-    return { sha, title, author: author.name, at, files: [...files.values()], texts };
+    const thread = num && threadsOf(repo.key).find((entry) => entry.pull && entry.num === Number(num));
+    // Merged or closed long ago: only the words are left of it.
+    if (thread && !onBranch(repo, revision)) return proposed(repo, thread);
+    const then = await revisionOf(repo, revision);
+    if (!then) return null;
+    const { sizes, sha, title, author, at, texts, volume } = then;
+    return { sha, title, author, at, files: sizes, texts, volume };
   },
-  commit: async ({ repoId, type, title, body, add, remove, sha }) => {
+  commit: async (input) => {
+    const { repoId, type, createPr } = input;
     const repo = findRepo(type, repoId);
-    if (!repo || !canSee(repo, who())) return { ok: false, error: '404 Repository not found' };
-    if (!owns(repo.owner, who()))
+    // A real repo of a company the player runs takes commits too; they are true in this world only.
+    const real = repo || createPr ? null : await realTarget(type, repoId);
+    if (real) return pushReal(real, who(), input);
+    if (repo ? !canSee(repo, who()) : !createPr) return { ok: false, error: '404 Repository not found' };
+    if (repo && !createPr && !owns(repo.owner, who()))
       return { ok: false, error: `403 You don't have write access to ${repo.id}.` };
-    const done = await commit(repo.key, { title, body, add, remove, sha, author: asPerson(who()) });
-    return done.ok
-      ? { ok: true, commit: `https://huggingface.co${pathOf(type, repo.id)}/commit/${done.sha}` }
-      : done;
+    return send({ ...input, author: asPerson(who()) });
+  },
+  refs: (id, type) => {
+    const repo = findRepo(type, id);
+    if (!repo || !canSee(repo, who())) return null;
+    const lines = Object.entries(repo.branches ?? {}).map(([name, { head, updatedAt }]) => ({
+      name,
+      sha: head,
+      at: updatedAt
+    }));
+    return {
+      branches: [
+        { name: MAIN, sha: repo.head, at: repo.updatedAt },
+        ...lines.filter(({ name }) => !name.startsWith('refs/'))
+      ],
+      tags: Object.entries(repo.tags ?? {}).map(([name, tag]) => ({ name, ...tag })),
+      pulls: lines.filter(({ name }) => name.startsWith('refs/pr/'))
+    };
+  },
+  createBranch: async ({ repoId, type, name, from }) => {
+    const mine = ownRepo(repoId, type, who());
+    return 'error' in mine ? mine : createBranch(mine.key, name, from);
+  },
+  deleteBranch: async ({ repoId, type, name }) => {
+    const mine = ownRepo(repoId, type, who());
+    return 'error' in mine ? mine : deleteBranch(mine.key, name);
+  },
+  createTag: ({ repoId, type, name, revision, message }) => {
+    const mine = ownRepo(repoId, type, who());
+    return 'error' in mine ? mine : createTag(mine.key, name, { revision, message });
+  },
+  deleteTag: ({ repoId, type, name }) => {
+    const mine = ownRepo(repoId, type, who());
+    return 'error' in mine ? mine : deleteTag(mine.key, name);
+  },
+  updateRepo: ({ repoId, type, private: hidden, gated }) => {
+    const mine = ownRepo(repoId, type, who());
+    if ('error' in mine) return mine;
+    if (gated !== undefined) setGated(mine.key, gated);
+    return hidden === undefined || hidden === mine.private ? { ok: true } : setVisibility(mine.key, hidden);
+  },
+  moveRepo: ({ from, to, type }) => {
+    const mine = ownRepo(from, type, who());
+    if ('error' in mine) return mine;
+    const moved = moveRepo(mine.key, to, who());
+    return moved.ok ? { ok: true } : moved;
+  },
+  deleteRepo: ({ repoId, type }) => {
+    const mine = ownRepo(repoId, type, who());
+    if ('error' in mine) return mine;
+    deleteRepo(mine.key);
+    return { ok: true };
+  },
+  openDiscussion: async ({ repoId, type, title, text }) => {
+    const repo = findRepo(type, repoId);
+    if (repo && !canSee(repo, who())) return { ok: false, error: '404 Repository not found' };
+    if (repo?.discussionsOff)
+      return { ok: false, error: '403 Discussions are disabled for this repository.' };
+    const taken = repo ? null : await getHub<ApiDiscussionPage>(`${apiOf(type, repoId)}/discussions`);
+    const thread = openThread({
+      key: repo?.key ?? keyOf(type, repoId),
+      title,
+      text,
+      author: asPerson(who()),
+      after: taken?.data?.discussions[0]?.num
+    });
+    awaitAnswer(thread.id);
+    return { ok: true, num: thread.num };
+  },
+  comment: ({ repoId, type, num, text }) => {
+    const thread = threadsAt(repoId, type).find((entry) => entry.num === num);
+    if (!thread) return NO_THREAD;
+    if (thread.locked) return { ok: false, error: '403 This discussion is locked.' };
+    addEvent(thread.id, { kind: 'comment', author: asPerson(who()), text });
+    awaitAnswer(thread.id);
+    return { ok: true };
+  },
+  settle: async ({ repoId, type, num, to, text }) => {
+    const thread = threadsAt(repoId, type).find((entry) => entry.num === num);
+    if (!thread) return NO_THREAD;
+    const by = asPerson(who());
+    if (!owns(repoId.split('/')[0], who()) && (to === 'merged' || thread.author.name !== by.name))
+      return { ok: false, error: `403 You don't have write access to ${repoId}.` };
+    if (text?.trim()) addEvent(thread.id, { kind: 'comment', author: by, text: text.trim() });
+    if (to !== 'merged') setStatus(thread.id, to, by);
+    const problem = to === 'merged' ? await merge(thread.id, by) : null;
+    return problem ? { ok: false, error: `409 ${problem}` } : { ok: true };
   }
 });
 
@@ -225,15 +417,30 @@ function hubWith(token: string | null, volume?: string): HubService {
     !token || !verify(token)
       ? '401 Client Error: Unauthorized. Invalid username or password.'
       : canWrite(record!)
-        ? null
+        ? lockOf(accountNamed(record!.owner))
+          ? LOCKED
+          : null
         : '403 Forbidden: Forbidden: you must use a write token to upload to a repository..\nMake sure your token has the correct permissions.';
-  const tellCommit = (repoId: string, type: RepoType, url: string): void => {
+  const tellCommit = (
+    { repoId, type, branch }: { repoId: string; type: RepoType; branch?: string },
+    { commit: url, pull }: { commit: string; pull?: string }
+  ): void => {
     const repo = findRepo(type, repoId);
-    const last = repo && commits.get().byKey[repo.key]?.[0];
+    const where = `the ${repo?.private ? 'private' : 'public'} ${type} ${repo?.id ?? repoId} on Hugging Face as ${record?.owner}`;
+    if (pull) return tell(`opened a pull request on ${where}: ${pull}`);
+    const last = repo && historyOf(repo.key, branch)[0];
     const files = last?.changes.map(({ path, kind }) => (kind === 'deleted' ? `${path} (deleted)` : path));
     tell(
-      `committed to the ${repo?.private ? 'private' : 'public'} ${type} ${repo?.id ?? repoId} on Hugging Face as ${record?.owner}: ${changedFiles(files ?? [])} (commit ${url.split('/').at(-1)?.slice(0, 7)}, "${last?.title ?? ''}")`
+      `committed to ${branch && branch !== MAIN ? `the branch ${branch} of ` : ''}${where}: ${changedFiles(files ?? [])} (commit ${url.split('/').at(-1)?.slice(0, 7)}, "${last?.title ?? ''}")`
     );
+  };
+  function guarded<T>(work: () => T): T | { ok: false; error: string } {
+    const no = refused();
+    return no ? { ok: false, error: no } : work();
+  }
+  const allowed = (done: HubDone, what: string, at: { repoId: string; type: RepoType }): HubDone => {
+    if (done.ok) tell(`${what} the ${at.type} ${at.repoId} on Hugging Face as ${record?.owner}`);
+    return done;
   };
   return {
     ...service,
@@ -251,21 +458,93 @@ function hubWith(token: string | null, volume?: string): HubService {
       const no = refused();
       if (no) return { ok: false, error: no };
       const done = await service.uploadFolder(input);
-      if (done.ok) tellCommit(input.repoId, input.type, done.commit);
+      if (done.ok) tellCommit(input, done);
       return done;
     },
     commit: async (input) => {
       const no = refused();
       if (no) return { ok: false, error: no };
       const done = await service.commit!(input);
-      if (done.ok) tellCommit(input.repoId, input.type, done.commit);
+      if (done.ok) tellCommit(input, done);
       return done;
-    }
+    },
+    createBranch: async (input) =>
+      allowed(
+        await guarded(() => service.createBranch!(input)),
+        `created the branch ${input.name} of`,
+        input
+      ),
+    deleteBranch: async (input) =>
+      allowed(
+        await guarded(() => service.deleteBranch!(input)),
+        `deleted the branch ${input.name} of`,
+        input
+      ),
+    createTag: (input) =>
+      allowed(
+        guarded(() => service.createTag!(input)),
+        `created the tag ${input.name} of`,
+        input
+      ),
+    deleteTag: (input) =>
+      allowed(
+        guarded(() => service.deleteTag!(input)),
+        `deleted the tag ${input.name} of`,
+        input
+      ),
+    updateRepo: (input) =>
+      allowed(
+        guarded(() => service.updateRepo!(input)),
+        input.private === undefined
+          ? 'changed the settings of'
+          : `made ${input.private ? 'private' : 'public'}`,
+        input
+      ),
+    moveRepo: (input) =>
+      allowed(
+        guarded(() => service.moveRepo!(input)),
+        `renamed to ${input.to}`,
+        {
+          repoId: input.from,
+          type: input.type
+        }
+      ),
+    deleteRepo: (input) =>
+      allowed(
+        guarded(() => service.deleteRepo!(input)),
+        'deleted',
+        input
+      ),
+    openDiscussion: async (input) => {
+      const opened = await guarded(() => service.openDiscussion!(input));
+      if (opened.ok)
+        tell(
+          `opened discussion #${opened.num} "${input.title}" on the ${input.type} ${input.repoId} on Hugging Face as ${record?.owner}`
+        );
+      return opened;
+    },
+    comment: (input) =>
+      allowed(
+        guarded(() => service.comment!(input)),
+        `wrote in discussion #${input.num} of`,
+        input
+      ),
+    settle: async (input) =>
+      allowed(
+        await guarded(() => service.settle!(input)),
+        `${{ open: 'reopened', closed: 'closed', merged: 'merged' }[input.to]} #${input.num} of`,
+        input
+      )
   };
 }
 
 export const hubService: HubService = {
   ...hubFor(() => me()),
   gradio,
+  serve,
+  providers: async (id, username) => {
+    const found = await lookUpAs(id, username);
+    return found.ok && found.model.kind !== 'empty' ? providersFor(found.model) : null;
+  },
   as: (token, from) => hubWith(token, from?.volume)
 };

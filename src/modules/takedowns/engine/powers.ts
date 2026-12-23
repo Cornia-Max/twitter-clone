@@ -138,10 +138,11 @@ const claimsOf = (actor: Actor): TakedownCase[] =>
 
 function asClaimant(actor: Actor, item: TakedownCase): Power[] {
   const what = `${item.material.title} (${item.material.url})`;
+  const found = takedowns.get().evidence.find(({ id }) => id === item.evidenceId)?.facts;
   const out: Power[] = [
     {
       id: 'withdraw_takedown',
-      what: `take back their claim against the player's ${what}: they were convinced, it was fixed, credited or paid, or it was a mistake. text: why`,
+      what: `take back their claim against the player's ${what}: they were convinced, it was fixed, credited or paid, or it was a mistake. text: why.${found ? ` What was really found, and nothing more: ${found}` : ''}`,
       weight: 0.4,
       run: async ({ text }, moment) =>
         (await withdraw(item.id, text, moment?.at))
@@ -353,10 +354,17 @@ function toPlayersCompany(actor: Actor): Power[] {
   ];
 }
 
+/** Whoever is in a dispute with the player can always do something about it, whatever else there is to do. */
+const inThisCase = (actor: Actor): Power[] => {
+  if (!mayAct(actor)) return [];
+  const claim = claimsOf(actor)[0];
+  return [...(claim ? asClaimant(actor, claim) : []), ...asCopier(actor)];
+};
+
 const powersOf = (actor: Actor): Power[] => {
   if (!mayAct(actor)) return [];
   const claim = claimsOf(actor)[0];
-  const out = [...(claim ? asClaimant(actor, claim) : []), ...asCopier(actor), ...hostile(actor)];
+  const out = hostile(actor);
   if (!claim && isCopier(actor) && !takedowns.get().copies.some((c) => c.byId === actor.id)) {
     const things = publishedByPlayer()
       .filter(({ shows }) => shows.length > 60)
@@ -374,4 +382,7 @@ const powersOf = (actor: Actor): Power[] => {
   return [...out, ...betweenOthers(actor), ...toPlayersCompany(actor)];
 };
 
-export const startPowers = (): Unsubscribe => grantPowers('takedowns', powersOf);
+export const startPowers = (): Unsubscribe[] => [
+  grantPowers('takedowns', powersOf),
+  grantPowers('takedowns.case', inThisCase, { always: true })
+];

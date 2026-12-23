@@ -100,16 +100,22 @@ async function whatIsThere(): Promise<string> {
 const RETRY = 6 * HOUR;
 let triedAt = 0;
 
-/** Works out once who the neighbours are. They stay for good. */
-export async function castTown(at: Ms = clock.now()): Promise<void> {
+let casting: Promise<void> | undefined;
+
+/** Works out once who the neighbours are. They stay for good. `now`: something has just happened in the street, so somebody waits for them. */
+export const castTown = (at: Ms = clock.now(), now = false): Promise<void> =>
+  (casting ??= cast(at, now).finally(() => (casting = undefined)));
+
+async function cast(at: Ms, now: boolean): Promise<void> {
   const { dwelling, town } = local.get();
-  if (!dwelling || town.place === dwelling.id || at - triedAt < RETRY || !brainAvailable('ambient')) return;
+  if (!dwelling || town.place === dwelling.id || (!now && at - triedAt < RETRY) || !brainAvailable('ambient'))
+    return;
   triedAt = at;
   const landlord = dwelling.landlordId ? getActor(dwelling.landlordId) : undefined;
   const { people } = await brain
     .json({
       task: 'local.town',
-      lane: 'ambient',
+      lane: now ? 'react' : 'ambient',
       system: SYSTEM,
       prompt: `${await whatIsThere()}\n${landlord ? `Landlord: ${landlord.name}${landlord.age ? `, ${landlord.age}` : ''}` : 'There is no landlord.'}`,
       maxTokens: 3200,
@@ -117,7 +123,7 @@ export async function castTown(at: Ms = clock.now()): Promise<void> {
     })
     .catch(() => ({ people: [] }));
   if (people.length < 4 || local.get().dwelling?.id !== dwelling.id) return;
-  const cast: { id: Id; role: string }[] = [];
+  const found: { id: Id; role: string }[] = [];
   people.slice(0, 9).forEach((one, i) => {
     const isLandlord = !!landlord && one.name.trim().toLowerCase() === landlord.name.toLowerCase();
     const seed = `town:${dwelling.id}:${i}`;
@@ -165,9 +171,9 @@ export async function castTown(at: Ms = clock.now()): Promise<void> {
         relation: { sentiment: 6, familiarity: one.hasNumber ? 34 : 14, notes: [] }
       });
     }
-    cast.push({ id, role: one.role.trim().slice(0, 40) });
+    found.push({ id, role: one.role.trim().slice(0, 40) });
   });
-  local.set((s) => void (s.town = { place: dwelling.id, people: cast, at }));
+  local.set((s) => void (s.town = { place: dwelling.id, people: found, at }));
 }
 
 export const townspeople = (): { actor: Actor; role: string }[] =>

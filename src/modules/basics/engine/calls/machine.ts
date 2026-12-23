@@ -13,6 +13,16 @@ export interface CallLine {
   from: 'player' | 'them' | 'line' | 'screen' | 'note';
   text: string;
   at: Ms;
+  /** Autopilot said it in the player's place. */
+  bot?: boolean;
+}
+
+/** Somebody else speaks for the player: Autopilot. */
+export interface Seat {
+  /** What it calls itself. */
+  name: string;
+  /** The player hears both voices. */
+  audible: boolean;
 }
 
 export interface Call extends Pick<IncomingCall, 'as' | 'subject' | 'matter' | 'from' | 'spam'> {
@@ -36,6 +46,10 @@ export interface Call extends Pick<IncomingCall, 'as' | 'subject' | 'matter' | '
   /** Why they call, for incoming calls and for those that answer one. */
   situation?: string;
   opening?: string;
+  /** While Autopilot has the call. */
+  bot?: Seat;
+  /** What Autopilot called itself, when it spoke first and the player took over. */
+  tookOver?: string;
 }
 
 export type CallEvent =
@@ -48,6 +62,8 @@ export type CallEvent =
   | { type: 'digit'; digit: string }
   | { type: 'mute'; on: boolean }
   | { type: 'hold'; at: Ms | null }
+  /** Without a seat the player has the call themselves from now on. */
+  | { type: 'bot'; seat?: Seat }
   | { type: 'end'; at: Ms; reason: EndReason };
 
 /** What can end a call in which phase. A call that has ended stays as it ended. */
@@ -99,6 +115,8 @@ export function step(call: Call, event: CallEvent): Call {
     case 'hold':
       if (!live || (event.at === null) === (call.heldAt === undefined)) return call;
       return { ...call, heldAt: event.at ?? undefined };
+    case 'bot':
+      return { ...call, bot: event.seat, ...(!event.seat && call.bot && { tookOver: call.bot.name }) };
     case 'end':
       return ENDS[call.phase].includes(event.reason)
         ? { ...call, phase: 'ended', end: event.reason, endedAt: event.at, heldAt: undefined }

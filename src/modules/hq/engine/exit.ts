@@ -382,19 +382,24 @@ export function closeSale(firmId: Id, bidId: Id, at: Ms): boolean {
   const bid = firm?.bids.find(({ id }) => id === bidId);
   const holding = firm && holdingFor(firm);
   const agreement = bid?.agreementId ? getAgreement(bid.agreementId) : undefined;
+  const owner = holding?.parent;
   const account = receivingAccount({});
-  if (!firm || !holding || bid?.status !== 'accepted' || !agreement || !account) return false;
+  if (!firm || !holding || bid?.status !== 'accepted' || !agreement || !(account || owner)) return false;
   const duty = agreement.obligations[0];
   const cents = duty.check?.kind === 'payment' ? duty.check.amountCents : 0;
-  credit({
-    accountId: account.id,
-    amountCents: cents,
-    merchant: bid.name,
-    memo: `Sale of ${firm.name}`,
-    category: 'investment',
-    ref: `hq:${firmId}`,
-    at
-  });
+  // What a company of the player owned, that company is paid for.
+  if (owner)
+    book(owner.companyId, { cents, what: `Sale of ${firm.name} to ${bid.name}`, kind: 'merger', at });
+  else if (account)
+    credit({
+      accountId: account.id,
+      amountCents: cents,
+      merchant: bid.name,
+      memo: `Sale of ${firm.name}`,
+      category: 'investment',
+      ref: `hq:${firmId}`,
+      at
+    });
   edit(firmId, (f) => void (f.bids.find(({ id }) => id === bidId)!.status = 'paid'));
   meetObligation(agreement.id, duty.id, `${usd(cents)} paid`, { at, amountCents: cents });
   mailFrom(
@@ -402,12 +407,12 @@ export function closeSale(firmId: Id, bidId: Id, at: Ms): boolean {
     { name: `${firm.name} Corporate Development`, box: 'corpdev' },
     {
       subject: `Closed: ${firm.name} belongs to ${bid.name}`,
-      text: `The sale closed today. ${usd(cents)} from ${bid.name} arrived in ${account.name}.\n\nYour access to the company's systems, its accounts and its rooms ended with it. The signed agreement stays with you in Docusign.`,
+      text: `The sale closed today. ${usd(cents)} from ${bid.name} arrived in ${owner ? `the books of ${owner.name}` : account?.name}.\n\nYour access to the company's systems, its accounts and its rooms ended with it. The signed agreement stays with you in Docusign.`,
       at
     }
   );
   endFirm(firmId, `Sold to ${bid.name}`, at);
-  setHolding({ ...holding, share: 0, control: false });
+  setHolding({ ...holding, share: 0, control: false, parent: undefined });
   record({
     text: `${playerName()} sold ${firm.name} to ${bid.name} for ${usd(cents)}.`,
     who: [firmId, ...(bid.actorId ? [bid.actorId] : []), ...activePeople(firm).map(({ id }) => id)],
@@ -724,6 +729,14 @@ export function lightsOut(firmId: Id, at: Ms): void {
   const mine = Math.round(left * holding.share);
   const account = receivingAccount({});
   if (left) book(firmId, { cents: -left, what: 'Paid to the owners', kind: 'dividend', at }, true);
+  const { parent } = holding;
+  if (parent && left)
+    book(parent.companyId, {
+      cents: Math.round(left * parent.share),
+      what: `What was left of ${firm.name}`,
+      kind: 'merger',
+      at
+    });
   if (mine && account)
     credit({
       accountId: account.id,
@@ -735,7 +748,7 @@ export function lightsOut(firmId: Id, at: Ms): void {
       at
     });
   endFirm(firmId, 'Shut down', at);
-  setHolding({ ...holding, share: 0, control: false });
+  setHolding({ ...holding, share: 0, control: false, parent: undefined });
   record({
     text: `${firm.name} closed for good. ${mine ? `${playerName()} got ${usd(mine)} out of what was left.` : 'Nothing was left for the owners.'}`,
     who: [firmId],
@@ -796,7 +809,7 @@ export function checkMoney(firm: Firm, at: Ms): void {
   if (at - firm.brokeSince < PATIENCE) return;
   const holding = holdingFor(firm);
   endFirm(firm.id, 'Insolvent. An administrator runs it now', at);
-  if (holding) setHolding({ ...holding, share: 0, control: false });
+  if (holding) setHolding({ ...holding, share: 0, control: false, parent: undefined });
   const text = `${firm.name} filed for insolvency after ${playerName()} let it run out of money. Creditors are owed ${usd(-cash, { compact: true })}, and the owner's shares are worthless.`;
   record({ text, who: [firm.id], public: true, weight: 0.75, mine: true, at });
   publishHeadline({

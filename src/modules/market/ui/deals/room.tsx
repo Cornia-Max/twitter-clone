@@ -9,7 +9,7 @@ import { isInstalled, openApp, openUrl } from '@/os/api';
 import { actors, getActor } from '@/world/actors';
 import { useAgreement } from '@/world/agreements';
 import { holdings } from '@/world/holdings';
-import { liquidCents, money, usd } from '@/world/money';
+import { money, usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { orgActor, orgsIn, findOrg } from '@/world/orgs';
 import { Avatar } from '@/ui/avatar';
@@ -19,6 +19,7 @@ import { paperKey } from '../../deals/papers';
 import { accepted } from '../../deals/situation';
 import { booksOf, connectsPayments } from '../../deals/books';
 import { listings } from '../../deals/listings';
+import { purse } from '../../deals/buyer';
 import { bid } from '../../deals/rivals';
 import { isRunning, percent, priceOf } from '../../deals/state';
 import { acceptFinance, askForContract, payPrice, walkAway } from '../../deals/steps';
@@ -176,7 +177,13 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
     );
   if (p.stage === 'owned')
     return (
-      <Card title={p.share >= 0.999 ? `${p.name} is yours` : `You own ${percent(p.share)} of ${p.name}`}>
+      <Card
+        title={
+          p.share >= 0.999
+            ? `${p.name} ${p.buyer ? `belongs to ${p.buyer.name}` : 'is yours'}`
+            : `You own ${percent(p.share)} of ${p.name}`
+        }
+      >
         <p>The shares were transferred and the price was paid. The signed papers stay available below.</p>
         <Inside p={p} />
       </Card>
@@ -212,8 +219,10 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
         {p.funds === 'asked' && (
           <div className='mb-5 border-b border-(--d-line) pb-5'>
             <p className='mb-4'>
-              Your bank confirms what you have: {usd(liquidCents())}. The other side reads exactly that
-              number.
+              {p.buyer
+                ? `The bank of ${p.buyer.name} confirms what it has`
+                : 'Your bank confirms what you have'}
+              : {usd(purse(p))}. The other side reads exactly that number.
             </p>
             <Btn onClick={() => showFunds(p.id)}>Send proof of funds</Btn>
           </div>
@@ -407,7 +416,12 @@ function Pay({ p }: { p: Pursuit }): React.JSX.Element {
         <Row strong label='Your wire' value={usd(own)} />
         {due && <Row label='Due' value={date(due)} />}
       </dl>
-      <fieldset className='mb-5 space-y-2'>
+      {p.buyer && (
+        <p className='mb-5'>
+          From the books of {p.buyer.name}, which has {usd(purse(p))}.
+        </p>
+      )}
+      <fieldset hidden={!!p.buyer} className='mb-5 space-y-2'>
         <legend className='mb-2 text-[13px] font-medium text-(--d-muted)'>From</legend>
         {accounts.map((a) => (
           <label
@@ -434,9 +448,9 @@ function Pay({ p }: { p: Pursuit }): React.JSX.Element {
         </p>
       )}
       <Btn
-        disabled={!accounts.length}
+        disabled={!accounts.length && !p.buyer}
         onClick={() => {
-          const r = payPrice(p.id, chosen || best.id);
+          const r = payPrice(p.id, p.buyer ? '' : chosen || best.id);
           setError(r.ok ? '' : r.message);
         }}
       >
@@ -651,7 +665,7 @@ function Funding({ p }: { p: Pursuit }): React.JSX.Element {
   const known = actors.use((s) => Object.keys(s.byId).length);
   const houses = [...lenders.map(findOrg), ...orgsIn('investor')].filter((o) => o !== undefined);
   const price = priceOf(p) ?? 0;
-  const own = liquidCents();
+  const own = purse(p);
   const send = (): void => {
     const org = houses.find((h) => h.domain === to) ?? houses[0];
     askBacker(p.id, orgActor(org).id, text.trim());
@@ -667,7 +681,7 @@ function Funding({ p }: { p: Pursuit }): React.JSX.Element {
     >
       <dl className='space-y-2'>
         <Row label='Price' value={usd(price)} />
-        <Row label='You have' value={usd(own)} />
+        <Row label={p.buyer ? `${p.buyer.name} has` : 'You have'} value={usd(own)} />
         {p.finance
           .filter((f) => f.status !== 'gone')
           .map((f) => (

@@ -3,7 +3,7 @@ import { provide, tryService } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { playerName } from '@/world/player';
 import { finalWarning, misuse, startCalls } from './calls';
-import { startChase, want } from './chase';
+import { recognised, startChase, want } from './chase';
 import { book, bring, held, jail, startCustody, STATION } from './custody';
 import { startDoor } from './door';
 import { startCopies } from './copies';
@@ -37,7 +37,9 @@ export function startJustice(panel: ComponentType<{ visit: Visit }>): Unsubscrib
     jail,
     bring,
     lastWarningGiven: finalWarning,
-    car: () => justice.get().car
+    car: () => justice.get().car,
+    wanted: () => justice.get().wanted?.why ?? null,
+    seen: recognised
   });
   contributeBrief('justice', inTheAir);
   return [

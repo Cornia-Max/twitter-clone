@@ -10,8 +10,9 @@ import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { personaAvatar } from '@/world/personas';
 import { standing } from '@/world/holdings';
+import { isTooClose, mailName } from '@/world/inname/mailbox';
 import { playerName } from '@/world/player';
-import { factsAbout, NUMBERS } from '@/world/public-facts';
+import { factsAbout, NUMBERS, publicFacts } from '@/world/public-facts';
 import { activeSeat } from '@/world/seats';
 import { getBrand, BRANDS } from '@/ui/brands';
 import { changeHeads, numbersLine } from './books';
@@ -26,6 +27,8 @@ declare module '@/kernel/scheduler' {
   interface TaskMap {
     /** The owner has just got the keys: find out what is known, and who works there. */
     'hq.open': { firmId: Id };
+    /** The opening file came without any amount of money: the numbers are worked out once more. */
+    'hq.count': { firmId: Id };
     /** What somebody there decided to do about the new owner. */
     'hq.move': { actorId: Id; firmId: Id; what: string };
     /** The previous owner's handover is over. */
@@ -34,6 +37,8 @@ declare module '@/kernel/scheduler' {
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
+/** Months of costs a company keeps when nobody knows better. */
+const MONTHS_KEPT = 12;
 const LABEL: Record<NumberKey, string> = {
   customers: 'Customers',
   revenue: 'Revenue per month',
@@ -57,7 +62,8 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
     const value = facts.numbers.find((n) => n.of === key)?.value;
     return value !== undefined && Number.isFinite(value) ? value : undefined;
   };
-  const heads = Math.max(1, Math.round(books?.staff ?? told('staff') ?? 10));
+  const counted = facts.departments.reduce((sum, d) => sum + Math.max(0, d.count), 0);
+  const heads = Math.max(1, Math.round(books?.staff ?? (told('staff') || counted || 10)));
   const revenue = Math.max(0, books ? books.revenueCents : (told('revenue') ?? 0) * 100);
   const costs = Math.max(
     heads * 200_000,
@@ -73,7 +79,12 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
   const payroll = clamp(rest * 0.62, heads * 100_000, heads * 6_000_000);
   const growth = books ? books.growth : clamp((told('growthPercent') ?? 1) / 100, -0.15, 0.25);
   const cash =
-    firm.seedCashCents ?? Math.max(0, books ? Math.max(costs * 2, revenue * 1.5) : (told('cash') ?? 0) * 100);
+    firm.seedCashCents ??
+    Math.max(
+      0,
+      // A company nobody has numbers of does not start with an empty account: it would be bankrupt the next day.
+      books ? Math.max(costs * 2, revenue * 1.5) : (told('cash') || 0) * 100 || costs * MONTHS_KEPT
+    );
   const cite = (source: number | null): string | undefined => (source ? sources[source - 1]?.url : undefined);
   const shown: Record<NumberKey, string> = {
     customers: `${Math.round(books?.customers ?? told('customers') ?? 0).toLocaleString('en-US')} ${facts.unit}`,
@@ -108,7 +119,9 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
               ? 'Start capital from the company it was taken out of.'
               : key === 'cash' && books
                 ? 'About two months of costs, the working capital a seller usually leaves in.'
-                : n?.basis.trim() || 'No source. Set from the size of the company.',
+                : key === 'cash' && !told('cash')
+                  ? 'No source. About a year of costs, what a company of this size usually keeps.'
+                  : n?.basis.trim() || 'No source. Set from the size of the company.',
           url,
           kind: n?.kind === 'public' && url ? 'public' : 'estimate'
         }
@@ -128,7 +141,8 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
   const brand = getBrand(brandOf(firm.domain));
   const total = facts.departments.reduce((sum, d) => sum + Math.max(1, d.count), 0) || 1;
   return {
-    tool: facts.tool.trim().slice(0, 24) || 'Admin',
+    // A name that long is a description of something else, and half of it is no name at all.
+    tool: facts.tool.trim().length > 24 ? 'Admin' : facts.tool.trim() || 'Admin',
     accent:
       brand && !/^#(000000|ffffff)$/i.test(brand.color)
         ? brand.color
@@ -181,27 +195,7 @@ stance: what they honestly think of this change at the top, in their own interes
 secret: something only they know that would matter to the new boss: a problem they hide, an offer they have, a friend at a newspaper, what they really think of a colleague. Null when there is none.
 firstMove: what they do by themselves within the first weeks because of all this, in one sentence, if anything: resign, ask in the name of the staff for guarantees, bring in the union or the works council, tell somebody outside, present an idea, clear out a drawer. Most do nothing.`;
 
-/** Has the staff been told apart from the real one? Names that are too close to a real one are refused. */
-export function isTooClose(name: string, real: string[]): boolean {
-  const words = (text: string): string[] =>
-    text
-      .normalize('NFKD')
-      .toLowerCase()
-      .match(/[\p{L}]{2,}/gu) ?? [];
-  const mine = words(name);
-  return real.some((other) => {
-    const theirs = words(other);
-    return theirs.length > 1 && theirs.every((word) => mine.includes(word));
-  });
-}
-
-export const mailName = (name: string): string =>
-  name
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z\s-]/g, '')
-    .trim()
-    .replace(/[\s-]+/g, '.') || `staff${hash(name) % 1000}`;
+export { isTooClose, mailName };
 
 interface Cast {
   name: string;
@@ -340,6 +334,46 @@ export async function castStaff(firm: Firm, at: Ms): Promise<void> {
         { at: at + clamp(who.firstMove.days, 0.1, 30) * DAY + (hash(person.id) % 8) * HOUR }
       );
   }
+}
+
+/** Opened when nobody asked twice for missing numbers: a well-known company with an empty account from the first day. */
+export const lacksNumbers = (firm: Firm): boolean =>
+  !!firm.business &&
+  firm.stage === 'ready' &&
+  firm.kind !== 'own' &&
+  firm.seedCashCents === undefined &&
+  !holdingFor(firm)?.business &&
+  !!getActor(firm.id)?.real &&
+  firm.figures.some(({ label, value }) => label === LABEL.cash && value === usd(0, { compact: true }));
+
+const BROKE = /^(Pay did not arrive|Bills are not paid|Everybody was paid after all)$/;
+
+export async function countAgain(firm: Firm, at: Ms): Promise<void> {
+  const actor = getActor(firm.id);
+  if (!actor || !lacksNumbers(firm)) return;
+  publicFacts.set((s) => void delete s.byId[firm.id]);
+  const { facts, sources } = await factsAbout(actor, 'react');
+  const { business, figures } = settleFacts(firm, facts, sources, at);
+  if (!business || !figures) return;
+  const before = firm.departments.reduce((sum, { count }) => sum + count, 0) || 1;
+  edit(firm.id, (f) => {
+    f.business = {
+      ...business,
+      reputation: Math.max(f.business?.reputation ?? 0, business.reputation),
+      mood: Math.max(f.business?.mood ?? 0, business.mood)
+    };
+    f.figures = figures;
+    f.effects = f.effects.filter(({ why }) => !BROKE.test(why));
+    for (const d of f.departments) d.count = Math.max(1, Math.round((d.count / before) * business.headcount));
+    delete f.brokeSince;
+  });
+  record({
+    text: `The opening books of ${firm.name} had been wrong: the company never ran out of money. It has ${usd(business.cashCents, { compact: true })}, and everybody was paid on time.`,
+    who: [firm.id, ...peopleOf(firm).map(({ id }) => id)],
+    weight: 0.6,
+    mine: true,
+    at
+  });
 }
 
 const underway = new Map<Id, Promise<void>>();

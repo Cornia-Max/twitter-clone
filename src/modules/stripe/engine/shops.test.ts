@@ -27,6 +27,7 @@ const till = (): Till => ({
   nth: 0,
   way: { kind: 'walk' }
 });
+let productionId: string | undefined = 'd1';
 const buyAt = vi.fn<WebService['buyAt']>((_, __, buyer, at) => {
   const session = createSession(true, {
     items: [{ priceId, quantity: 1 }],
@@ -43,7 +44,7 @@ const buyAt = vi.fn<WebService['buyAt']>((_, __, buyer, at) => {
 
 beforeAll(() => {
   provide('web', {
-    project: () => ({ id: 'p1', productionId: 'd1', defaultHost: 'tool.dev', domains: [] }),
+    project: () => ({ id: 'p1', productionId, defaultHost: 'tool.dev', domains: [] }),
     projects: () => [],
     traffic: () => [{ referrers: { 'google.com': 5 } }],
     tills: () => Promise.resolve({ deploymentId: 'd1', list: problem ? [] : [till()], problem }),
@@ -98,6 +99,20 @@ it('sells nothing while the checkout is broken', async () => {
   expect(buyAt).not.toHaveBeenCalled();
   expect(flows.get().payments).toHaveLength(count);
   expect(stripe.get().shops.p1.turnedAway).toHaveLength(3);
+});
+
+it('still books those who came before the site went off', async () => {
+  await come(2);
+  const booked = (): number =>
+    flows.get().payments.filter(({ status }) => status === 'succeeded').length +
+    flows.get().crowds.reduce((sum, { count }) => sum + count, 0);
+  const before = booked();
+  buyAt.mockClear();
+  productionId = undefined;
+  await come(20);
+  productionId = 'd1';
+  expect(buyAt).not.toHaveBeenCalled();
+  expect(booked() - before).toBe(20);
 });
 
 it('counts a crowd and lets it renew', async () => {

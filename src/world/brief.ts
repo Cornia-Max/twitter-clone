@@ -1,5 +1,6 @@
 import { oneLine } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
+import { describeCompany } from '@/world/companies';
 import { currentCompany } from './company';
 import { headlines } from './headlines';
 import { getPlayer, playerName } from './player';
@@ -40,7 +41,7 @@ export function worldBrief(
     );
   if (company)
     lines.push(
-      `Player's company: ${company.name} (${company.type}, ${company.state}, ${company.status}), ${company.sector}. ${company.description}`.trim()
+      `Player's company: ${company.name} (${describeCompany(company)}, ${company.status}), ${company.sector}. ${company.description}`.trim()
     );
   for (const [id, contribute] of contributors) {
     if (options.only ? !options.only.includes(id) : CONFIDENTIAL.has(id) && !options.insider) continue;

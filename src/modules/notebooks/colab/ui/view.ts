@@ -23,7 +23,8 @@ export type DialogName =
   | 'factory-reset'
   | 'restart'
   | 'notebook-settings'
-  | 'sign-in';
+  | 'sign-in'
+  | 'github';
 
 export interface ViewState {
   selected: string[];
@@ -140,7 +141,13 @@ export class NotebookView {
     box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   root: HTMLElement | null = null;
+  private shown = false;
   attach(root: HTMLElement | null): void {
+    if (root && !this.shown) {
+      this.shown = true;
+      // The guide greets with its contents, where there is room for them.
+      if (this.doc.key === 'gallery:welcome' && root.clientWidth >= 1000) this.set({ left: 'toc' });
+    }
     this.root = root;
     if (root) root.scrollTop = this.scrollTop;
   }

@@ -390,7 +390,8 @@ export const ROUTES: Record<string, Route> = {
     swr: 60 * DAY,
     key: (q) =>
       DIST.test(q.name ?? '') && /^[\w.!-]{1,60}$/.test(q.version ?? '')
-        ? { name: q.name, version: q.version, any: q.any === '1' ? '1' : '' }
+        ? // The number changes with the names of files it knows: what was not found before is looked for again.
+          { name: q.name, version: q.version, any: q.any === '1' ? '1' : '', names: '2' }
         : null,
     run: async (q) => {
       const release = await (await import('./wheels')).pypiRelease(q.name, q.version, !!q.any);

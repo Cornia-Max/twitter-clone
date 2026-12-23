@@ -4,9 +4,11 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { failureCode, request, resolveHost } from '../host/network';
 import { Fatal } from '../host/proc';
-import { fetchHub, hubHead, isHub, pushHub } from './huggingface';
-import { bytesOf, volumeFiles } from './objects';
+import { importReal, realCommits, units } from './github';
+import { fetchHub, hubBranches, isHub, pushHub } from './huggingface';
+import { volumeFiles } from './objects';
 import { Refs, Repo } from './repo';
+import type { RealBranch } from './github';
 import type { Proc } from '../host/proc';
 import type { Person, TreeEntry } from './objects';
 
@@ -168,20 +170,13 @@ async function enter(p: Proc, repo: Repo | null, address: Address, { fullName }:
     );
 }
 
-export const units = (bytes: number): string =>
-  bytes < 1024
-    ? `${bytes} bytes`
-    : bytes < 2 ** 20
-      ? `${(bytes / 1024).toFixed(2)} KiB`
-      : `${(bytes / 2 ** 20).toFixed(2)} MiB`;
-
 /** Brings all branches of the remote into refs/remotes/<name>. Returns what moved. */
 export async function fetchRemote(
   p: Proc,
   repo: Repo,
   name: string,
   url: string,
-  depth?: number
+  { depth, branch: wanted }: { depth?: number; branch?: string } = {}
 ): Promise<{ branch: string; from: string | null; to: string }[]> {
   const address = parseUrl(url);
   if (!address) throw new Fatal(`fatal: '${url}' does not appear to be a git repository`, 128, false);
@@ -209,8 +204,13 @@ export async function fetchRemote(
       source = repo;
     } else throw new Fatal(`fatal: repository '${plainUrl(address)}/' not found`, 128, false);
   }
+  const fromGitHub = async (fullName: string): Promise<RealBranch[]> => {
+    const previous = (branch: string): Promise<string | null> => repo.ref(`refs/remotes/${name}/${branch}`);
+    const newest = await importReal(p, repo, fullName, { branch: wanted, depth, previous });
+    return newest ? [newest] : wanted ? [] : missing(p, repo, address);
+  };
   const branches = real
-    ? [await importReal(p, repo, real, address, name)]
+    ? await fromGitHub(real)
     : isHub(address)
       ? await fetchHub(p, repo, address, name, depth)
       : await source.branches();
@@ -271,7 +271,10 @@ export async function listRemote(
           { sha, name: `refs/heads/${branch}` }
         ]
       : [];
-  if (isHub(address)) return single(await hubHead(p, address), 'main');
+  if (isHub(address)) {
+    const refs = await hubBranches(p, address);
+    return refs.length ? [{ sha: refs[0].sha, name: 'HEAD' }, ...refs] : [];
+  }
   const hosted = await hostedRepo(address.repo);
   if (hosted) {
     if (hosted.private) await enter(p, repo, address, hosted);
@@ -282,114 +285,35 @@ export async function listRemote(
     ? await p.race(mirror.githubRepo(address.repo))
     : null;
   if (!known) throw new Fatal(`fatal: repository '${plainUrl(address)}/' not found`, 128, false);
-  const answer = await p
-    .race(
-      request(p.host, {
-        url: `https://api.github.com/repos/${address.repo}/commits?per_page=1`,
-        headers: { accept: 'application/vnd.github+json', 'user-agent': 'git/2.43.0' }
-      })
-    )
-    .catch(() => null);
-  p.job.check();
-  return single(/"sha":\s*"([0-9a-f]{40})"/.exec(answer?.body ?? '')?.[1], known.defaultBranch);
+  const [latest] = (await realCommits(p, address.repo, undefined, 1)) ?? [];
+  return single(latest?.sha, known.defaultBranch);
 }
 
-/** A repository from the real GitHub: its current text files as one commit carrying the real last commit message when known. */
-async function importReal(
-  p: Proc,
-  repo: Repo,
-  fullName: string,
-  address: Address,
-  remote: string
-): Promise<{ name: string; sha: string }> {
-  const known = await p.race(mirror.githubRepo(fullName));
-  const files = await p.race(mirror.githubTree(fullName, 500));
-  if (!files.length) {
-    if (known)
-      throw new Fatal(
-        `error: RPC failed; curl 18 transfer closed with outstanding read data remaining\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output`,
-        128,
-        false
-      );
-    // Without an answer from the API the repository's page tells a missing repository from a broken line.
-    const page = await p.race(request(p.host, { url: `https://github.com/${fullName}` })).catch(() => null);
-    if (!page)
-      throw new Fatal(
-        `fatal: unable to access '${plainUrl(address)}/': Could not resolve host: ${address.host}`,
-        128,
-        false
-      );
-    if (page.status !== 404)
-      throw new Fatal(
-        `fatal: unable to access '${plainUrl(address)}/': The requested URL returned error: ${page.status === 200 ? 503 : page.status}`,
-        128,
-        false
-      );
-    // GitHub does not say whether a repo is missing or private: it asks for a login.
-    if (!p.tty)
-      throw new Fatal(
-        `fatal: could not read Username for 'https://${address.host}': No such device or address`,
-        128,
-        false
-      );
-    await signIn(p, repo, address);
+/** GitHub does not say whether a repository is missing or private: it asks for a login. */
+async function missing(p: Proc, repo: Repo, address: Address): Promise<never> {
+  // Without an answer from the API the repository's page tells a missing repository from a broken line.
+  const page = (await p.race(mirror.githubRepo(address.repo)))
+    ? { status: 200 }
+    : await p.race(request(p.host, { url: `https://github.com/${address.repo}` })).catch(() => null);
+  if (!page) throw unreachable(address);
+  if (page.status !== 404)
     throw new Fatal(
-      `remote: Repository not found.\nfatal: repository '${plainUrl(address)}/' not found`,
+      `fatal: unable to access '${plainUrl(address)}/': The requested URL returned error: ${page.status === 200 ? 503 : page.status}`,
       128,
       false
     );
-  }
-  const branch = known?.defaultBranch ?? 'main';
-  interface Latest {
-    commit?: { message?: string; author?: { name?: string; email?: string; date?: string } };
-  }
-  const latest = await p
-    .race(
-      request(p.host, {
-        url: `https://api.github.com/repos/${fullName}/commits?per_page=1`,
-        headers: { accept: 'application/vnd.github+json', 'user-agent': 'git/2.43.0' }
-      })
-    )
-    .then((answer) => (answer.status === 200 ? (JSON.parse(answer.body) as Latest[])[0]?.commit : undefined))
-    .catch(() => undefined);
-  p.job.check();
-  const at = Math.floor((Date.parse(latest?.author?.date ?? '') || clock.now()) / 1000);
-  const owner = fullName.split('/')[0];
-  const who: Person = {
-    name: latest?.author?.name ?? owner,
-    email: `${owner}@users.noreply.github.com`,
-    at,
-    zone: '+0000'
-  };
-  const entries = new Map<string, TreeEntry>();
-  const total = files.length;
-  p.err(`remote: Enumerating objects: ${total}, done.\n`);
-  for (const [i, file] of files.entries()) {
-    entries.set(file.path, {
-      mode: /\.sh$/.test(file.path) || file.content.startsWith('#!') ? '100755' : '100644',
-      sha: await repo.objects.write('blob', bytesOf(file.content))
-    });
-    if (p.stderr.isTty && (i % 20 === 0 || i === total - 1)) {
-      p.err(
-        `\rReceiving objects: ${String(Math.round(((i + 1) / total) * 100)).padStart(3)}% (${i + 1}/${total})`
-      );
-      await p.sleep(15);
-    }
-  }
-  p.err(
-    `${p.stderr.isTty ? '\r' : ''}Receiving objects: 100% (${total}/${total}), ${units(files.reduce((n, f) => n + f.content.length, 0))}, done.\n`
+  if (!p.tty)
+    throw new Fatal(
+      `fatal: could not read Username for 'https://${address.host}': No such device or address`,
+      128,
+      false
+    );
+  await signIn(p, repo, address);
+  throw new Fatal(
+    `remote: Repository not found.\nfatal: repository '${plainUrl(address)}/' not found`,
+    128,
+    false
   );
-  const tree = await repo.objects.writeTree(entries);
-  const previous = await repo.ref(`refs/remotes/${remote}/${branch}`);
-  if (previous && (await repo.objects.commit(previous)).tree === tree) return { name: branch, sha: previous };
-  const sha = await repo.objects.writeCommit({
-    tree,
-    parents: previous ? [previous] : [],
-    author: who,
-    committer: who,
-    message: latest?.message ?? `Import of github.com/${fullName}`
-  });
-  return { name: branch, sha };
 }
 
 /** Sends a branch. Returns the previous commit there. */

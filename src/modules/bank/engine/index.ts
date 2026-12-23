@@ -24,7 +24,9 @@ import { underway } from './payments';
 import { grantBankPowers } from './powers';
 import { scorePart } from './score';
 import { postPending } from './settle';
+import { bank } from './state';
 import { remindOfTaxes, taxPart } from './taxes';
+import type {} from '@/contracts/passes';
 import type { ModuleDef } from '@/contracts/module';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
@@ -57,6 +59,27 @@ export const catchUpBank = (): void => void schedule('bank.settle', {}, { in: 2_
 
 export function startBank(): Unsubscribe[] {
   provide('insolvency', { shield });
+  provide('passes', {
+    put: (pass) =>
+      bank.set((s) => {
+        const old = s.passes.find(({ id }) => id === pass.id);
+        s.passes = [
+          {
+            ...pass,
+            kind: 'ticket',
+            format: 'barcode',
+            addedAt: old?.addedAt ?? clock.now(),
+            starred: true
+          },
+          ...s.passes.filter(({ id }) => id !== pass.id)
+        ];
+      }),
+    archive: (id) =>
+      bank.set((s) => {
+        const pass = s.passes.find((one) => one.id === id);
+        if (pass) pass.archived = true;
+      })
+  });
   numberCredit();
   // What a customer owes stays between them and the bank. A bankruptcy is public record.
   contributeBrief('bank', () => {

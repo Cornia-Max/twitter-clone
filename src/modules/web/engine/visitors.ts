@@ -496,6 +496,16 @@ export function startVisitors(): Unsubscribe[] {
   ];
 }
 
+/** How well known a site is, as people notice it from outside. The figures are in the owner's statistics only. */
+const fameOf = (visitors: number): string =>
+  visitors < 50
+    ? 'Almost nobody knows it.'
+    : visitors < 3000
+      ? 'A few people have come across it this week.'
+      : visitors < 60_000
+        ? 'It gets passed around this week.'
+        : 'Everybody seems to talk about it this week.';
+
 /** For the world brief: only what outsiders could notice. */
 export function describeSites(): string[] {
   if (!getPlayer()) return [];
@@ -506,11 +516,7 @@ export function describeSites(): string[] {
     .map((project) => {
       const { judgement } = traffic.get().byProject[project.id] ?? {};
       const { visitors } = siteTotals(project.id, { from: week, to: clock.now() });
-      const size =
-        visitors < 50
-          ? 'almost nobody visited it'
-          : `it had about ${visitors.toLocaleString('en-US')} visitors`;
       const what = (judgement?.summary ?? project.name).replace(/\.$/, '');
-      return `The player's website ${siteHost(project)}: ${what}. This week ${size}.`;
+      return `The player's website ${siteHost(project)}: ${what}. ${fameOf(visitors)}`;
     });
 }

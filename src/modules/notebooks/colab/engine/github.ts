@@ -2,7 +2,8 @@ import { mirror } from '@/mirror';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { NotebookDocument, keepDocument, openDocument } from './document';
-import { parseNotebook } from './nbformat';
+import { newCell, parseNotebook, serializeNotebook } from './nbformat';
+import type { NotebookFile } from './nbformat';
 
 /** Notebooks on GitHub: real repositories through the mirror, and the player's own from this world. */
 
@@ -89,6 +90,48 @@ export async function listNotebooks(
     return { ref: 'HEAD', paths };
   }
 }
+/** The branches of one of the player's own repositories, the one everybody sees first. */
+export async function branchesOf(fullName: string): Promise<string[]> {
+  const repo = tryService('github')?.repo(fullName);
+  if (!repo) return [];
+  const root = '/.git/refs/heads/';
+  const refs = await vfs.tree(repo.volume, root).catch(() => []);
+  const names = refs.filter(({ type }) => type === 'file').map(({ path }) => path.slice(root.length));
+  return [repo.defaultBranch, ...names.filter((name) => name !== repo.defaultBranch)];
+}
+
+const BADGE = 'https://colab.research.google.com/assets/colab-badge.svg';
+
+/** A commit with the notebook as it is now. Returns the address of the file. */
+export async function saveToGitHub(
+  file: NotebookFile,
+  to: { fullName: string; branch: string; path: string; message: string; link: boolean }
+): Promise<{ ok: true; url: string; key: string } | { ok: false; error: string }> {
+  const commit = tryService('github')?.commit;
+  if (!commit) return { ok: false, error: 'GitHub could not be reached.' };
+  const path = to.path.trim().replace(/^\/+/, '');
+  if (!/\.ipynb$/i.test(path)) return { ok: false, error: 'The file path has to end in .ipynb.' };
+  const place = `${to.fullName}/blob/${to.branch}/${encodeURI(path)}`;
+  const cells = file.cells.filter(({ id }) => id !== 'view-in-github');
+  const badge = {
+    ...newCell(
+      'markdown',
+      `<a href="https://colab.research.google.com/github/${place}" target="_parent"><img src="${BADGE}" alt="Open In Colab"/></a>`
+    ),
+    id: 'view-in-github',
+    metadata: { colab_type: 'text' }
+  };
+  const done = await commit({
+    fullName: to.fullName,
+    branch: to.branch,
+    message: to.message.trim() || 'Created using Colab',
+    files: [{ path, data: serializeNotebook({ ...file, cells: to.link ? [badge, ...cells] : cells }) }]
+  });
+  return done.ok
+    ? { ok: true, url: `https://github.com/${place}`, key: `github:${to.fullName}/${to.branch}/${path}` }
+    : done;
+}
+
 const isNotebook = (path: string): boolean => path.endsWith('.ipynb') && !path.startsWith('/.git/');
 
 export async function openFromGitHub(rest: string): Promise<NotebookDocument> {

@@ -25,6 +25,8 @@ const PARTS: (() => { default: ModuleDef })[] = [
   () => require('./shopping/module'),
   () => require('./people/module'),
   () => require('./deals/module'),
+  // Real companies on X; their contracts are made by the one above.
+  () => require('./brands/module'),
   () => require('./outside/module'),
   () => require('./ailabs/module'),
   () => require('./sites/module'),
@@ -45,6 +47,7 @@ const PARTS: (() => { default: ModuleDef })[] = [
   // After those it calls on: the courts, the companies, the world outside.
   () => require('./government/module'),
   () => require('./emergency/module'),
+  () => require('./crime/module'),
   () => require('./basics/module'),
   () => require('./device/module'),
   () => require('./settings/module')

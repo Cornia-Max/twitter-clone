@@ -1,24 +1,45 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { provide } from '@/kernel/services';
 import { testShell } from '../harness';
-import { compareVersions, markerApplies, parseRequirement, satisfies } from './packages';
+import { compareVersions, markerApplies, parseRequirement, satisfies } from './pip/versions';
+import type { PypiRelease } from '@/contracts/mirror';
 import type { NetService, SimResponse } from '@/contracts/web';
 
-const PAGES: Record<string, unknown> = {
-  'https://pypi.org/pypi/tool/json': {
-    info: { name: 'tool', version: '2.0', requires_dist: ['helper>=1.0', "extra-thing; extra == 'all'"] },
-    releases: { '1.0': [1], '1.5': [1], '2.0': [1] },
-    urls: [{ filename: 'tool-2.0-py3-none-any.whl', size: 12_000, packagetype: 'bdist_wheel' }]
-  },
-  'https://pypi.org/pypi/tool/1.5/json': {
-    info: { name: 'tool', version: '1.5', requires_dist: null },
-    urls: [{ filename: 'tool-1.5-py3-none-any.whl', size: 11_000, packagetype: 'bdist_wheel' }]
-  },
-  'https://pypi.org/pypi/helper/json': {
-    info: { name: 'helper', version: '1.1', requires_dist: null },
-    urls: [{ filename: 'helper-1.1-py3-none-any.whl', size: 9000, packagetype: 'bdist_wheel' }]
-  }
+const PROJECTS: Record<string, Record<string, string[]>> = {
+  tool: { '1.0': [], '1.5': [], '2.0': ['helper>=1.0', "extra-thing; extra == 'all'"] },
+  helper: { '1.0': [], '1.1': [], '2.0': [] },
+  old: { '1.0': ['helper<2'] },
+  late: { '1.0': ['old'] },
+  strict: { '1.0': ['helper==1.0'] },
+  picky: { '1.0': ['helper'], '2.0': ['helper>=3'] },
+  'extra-thing': { '0.1': [] },
+  // Listed, but the names of its files cannot be guessed.
+  hidden: { '1.0': [] },
+  user: { '1.0': ['hidden'] }
 };
+vi.mock('@/mirror', () => ({
+  mirror: {
+    pypiOlder: () => Promise.resolve([]),
+    pypiRelease: (name: string, version: string): Promise<PypiRelease | null> => {
+      const requires = name === 'hidden' ? undefined : PROJECTS[name]?.[version];
+      const file = `${name.replace(/-/g, '_')}-${version}-py3-none-any.whl`;
+      return Promise.resolve(
+        requires
+          ? {
+              name,
+              version,
+              filename: file,
+              url: file,
+              size: 9000,
+              requires,
+              scripts: { [name]: `${name}.cli:main` }
+            }
+          : null
+      );
+    }
+  }
+}));
+
 const FEEDS: Record<string, string> = {
   'https://pypi.org/rss/project/closed/releases.xml':
     '<rss><item><title>3.0rc1</title></item><item><title>2.9</title><description>Closed</description></item></rss>',
@@ -39,9 +60,13 @@ beforeEach(() => {
     handle: () => () => undefined,
     isUp: () => true,
     fetch: ({ url }) => {
-      const body = PAGES[url] ? JSON.stringify(PAGES[url]) : FEEDS[url];
-      const status = body ? 200 : url.includes('/closed/json') ? 403 : 404;
-      return Promise.resolve<SimResponse>({ status, headers: {}, body: body ?? '' });
+      const project = PROJECTS[/rss\/project\/([^/]+)/.exec(url)?.[1] ?? ''];
+      const body = project
+        ? Object.keys(project)
+            .map((v) => `<item><title>${v}</title></item>`)
+            .join('')
+        : FEEDS[url];
+      return Promise.resolve<SimResponse>({ status: body ? 200 : 404, headers: {}, body: body ?? '' });
     }
   } satisfies NetService);
 });
@@ -73,7 +98,7 @@ describe('pip', () => {
   });
   it('installs a package with what it needs', async () => {
     const { $ } = testShell();
-    expect((await $('pip install tool')).out).toContain('Successfully installed helper-1.1 tool-2.0\n');
+    expect((await $('pip install tool')).out).toContain('Successfully installed helper-2.0 tool-2.0\n');
     expect((await $('pip install tool')).out).toMatch(/^Requirement already satisfied: tool in /);
     expect((await $("pip install 'tool<2'")).out).toContain('Successfully uninstalled tool-2.0');
     expect((await $('pip freeze | grep tool')).out).toBe('tool==1.5\n');
@@ -81,9 +106,49 @@ describe('pip', () => {
     await $('pip uninstall -y tool');
     expect((await $('pip show tool')).status).toBe(1);
   });
-  it('reads the release feed where the JSON is closed', async () => {
+  it('installs a dependency PyPI lists without showing its file, but nothing like that by itself', async () => {
+    const { $ } = testShell();
+    expect((await $('pip install hidden')).err).toContain('No matching distribution found for hidden');
+    expect((await $('pip install user')).out).toContain('Successfully installed hidden-1.0 user-1.0\n');
+  });
+  it('only tells what it would do in a dry run', async () => {
+    const { $ } = testShell();
+    const { out } = await $('pip install --dry-run tool');
+    expect(out).toContain('Would install helper-2.0 tool-2.0\n');
+    expect(out).not.toContain('Successfully installed');
+  });
+
+  it('makes every wish about a package come true, whoever has it', async () => {
+    const { $ } = testShell();
+    // The newest helper is too new for the second one, which is only known after the first has been taken.
+    const { out } = await $('pip install tool late');
+    expect(out).toContain('looking at multiple versions of helper');
+    expect(out).toContain('Successfully installed helper-1.1 late-1.0 old-1.0 tool-2.0\n');
+    // What is here already gives way when somebody new needs another version, and pip says who does not like that.
+    const next = await $('pip install strict');
+    expect(next.out).toContain('Successfully installed helper-1.0 strict-1.0');
+    expect((await $('pip check')).out).toBe('No broken requirements found.\n');
+    const last = await $('pip install helper==2.0');
+    expect(last.err).toContain('strict 1.0 has requirement helper==1.0, but you have helper 2.0.');
+    expect((await $('pip show helper')).out).toContain('Required-by: old, strict, tool');
+  });
+  it('goes back to an older release when the newest cannot be had, and says so when nothing fits', async () => {
+    expect((await testShell().$('pip install picky')).out).toContain('picky-1.0');
+    const { err, status } = await testShell().$('pip install old==1.0 helper==2.0');
+    expect(status).toBe(1);
+    expect(err).toContain('old 1.0 depends on helper<2');
+    expect(err).toContain('ResolutionImpossible');
+  });
+  it('installs the commands of a package and takes them away again', async () => {
+    const { $ } = testShell();
+    await $("pip install 'tool[all]'");
+    expect((await $('head -1 $(which tool); pip list | grep -c thing')).out).toBe('#!/usr/bin/python3\n1\n');
+    await $('pip uninstall -y tool');
+    expect((await $('which tool')).status).toBe(1);
+  });
+  it('asks conda-forge about files that PyPI does not show', async () => {
     const { out } = await testShell().$('pip install closed');
-    expect(out).toContain('Collecting helper>=1.0 (from closed)');
-    expect(out).toContain('Successfully installed closed-2.9 helper-1.1');
+    expect(out).toContain('Collecting helper (from closed)');
+    expect(out).toContain('Successfully installed closed-2.9 helper-2.0');
   });
 });

@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { signOut, useAccount } from '@/world/accounts';
 import { toast } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
-import { isPro, myOrgs, SERVICE, useMe } from '../engine/me';
+import { isPro, lockOf, myOrgs, SERVICE, useMe } from '../engine/me';
 import { isConfirmed, sendConfirmation } from '../engine/account';
 import { hub } from '../engine/state';
 import { A, btn, Drop, Face, HubLogo, Icon, inputAlt, link, soft, useNav, wrap } from './kit';
@@ -386,6 +386,13 @@ export function Header(): React.JSX.Element {
 
 function Confirm(): React.JSX.Element | null {
   const account = useAccount(SERVICE);
+  const locked = lockOf(account);
+  if (locked)
+    return (
+      <p className='border-t border-red-100 bg-red-50 px-4 py-2 text-center text-sm text-red-900 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-200'>
+        Your account is locked. {locked} Write to website@huggingface.co if you think this is a mistake.
+      </p>
+    );
   if (!account || isConfirmed(account)) return null;
   return (
     <p className='border-t border-yellow-100 bg-yellow-50 px-4 py-2 text-center text-sm text-yellow-900 dark:border-yellow-900/40 dark:bg-yellow-950/40 dark:text-yellow-200'>

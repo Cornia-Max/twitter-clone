@@ -3,7 +3,9 @@ import cn from 'clsx';
 import { z } from 'zod';
 import { brain, brainAvailable } from '@/brain';
 import { Spinner } from '@/ui/spinner';
+import { checkNameIn } from '@/world/companies/register';
 import { homeAddress, legalNameOf, register } from '../engine';
+import type { Sheet as Country } from '@/world/companies';
 import { QUIET } from './look';
 import { Link, Row, Sheet } from './parts';
 import type { Kind } from '../engine/state';
@@ -15,12 +17,14 @@ export function Ideas({
   what,
   tried,
   kind,
+  country,
   onPick,
   onClose
 }: {
   what: string;
   tried: string;
   kind: Kind;
+  country?: Country;
   onPick: (name: string) => void;
   onClose: () => void;
 }): React.JSX.Element {
@@ -45,7 +49,9 @@ export function Ideas({
         });
         const wanted = answer.names.map((n) => n.trim().slice(0, 40)).filter(Boolean);
         const verdicts = await Promise.all(
-          wanted.map((name) => register()?.checkName(legalNameOf(name, kind), kind))
+          wanted.map((name) =>
+            country ? checkNameIn(country, name) : register()?.checkName(legalNameOf(name, kind), kind)
+          )
         );
         if (!stop.signal.aborted)
           setNames(wanted.filter((_, i) => verdicts[i]?.state === 'free' && !verdicts[i]?.near));

@@ -146,8 +146,8 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
       takeBackFront(last.id);
       return front.set((s) => void (s.items = s.items.filter((one) => one.id !== id)));
     }
-    if (plan.question.trim() && !plan.site.trim() && !plan.page.trim() && !plan.parts.length)
-      return fail(plan.question.trim());
+    // Whoever asks back has not understood, whatever else stands in the answer: nothing goes online on a guess.
+    if (plan.question.trim()) return fail(plan.question.trim());
     for (const { id: partId, text: value } of plan.parts) {
       const part = parts.find((one) => one.id === partId);
       if (!part) continue;

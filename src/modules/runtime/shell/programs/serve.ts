@@ -228,7 +228,12 @@ async function findModel(
   fail: (message: string) => never
 ): Promise<{ artifact: ModelArtifact; path: string }> {
   const ml = tryService('ml');
-  if (!ml) return fail('RuntimeError: No inference engine is available on this machine');
+  if (!ml)
+    throw new Fatal(
+      `[mirrorworld] ${p.argv[0]}: serving a model is not part of this world, so no endpoint is started. Small models do run for real in Python on this machine: with transformers, or with "from vllm import LLM".`,
+      1,
+      false
+    );
   const local = p.path(ref);
   const isLocal = await p.fs.exists(local);
   const spot = p.fs.locate(local);

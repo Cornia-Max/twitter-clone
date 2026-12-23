@@ -89,6 +89,8 @@ export interface SceneSoFar {
   turns: number;
   /** How often the player has said something. */
   said: number;
+  /** What was said, one line each: 'Judge Powell: The matter is adjourned.' */
+  words?: string[];
 }
 
 /** What holds in a scene right now, beyond the situation it began with: whose turn it is, what is still to be done. */

@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { deliverEmail, notify } from '@/world/comms';
 import { hub, pathOf, repos, tell, threads, typeOf } from './state';
+import { changeAt, nameNow } from './changes';
 import { owns } from './me';
 import type { Ms } from '@/contracts/common';
 import type { HubDiscussion } from '@/contracts/hub';
@@ -9,7 +10,7 @@ import type { Person, RepoKey, Thread, ThreadEvent } from './types';
 
 /** Address of the repo behind a key, whether it is ours or a real one. */
 export const repoIdOf = (key: RepoKey): string =>
-  repos.get().byKey[key]?.id ?? key.slice(key.indexOf(':') + 1);
+  repos.get().byKey[key]?.id ?? (changeAt(key) ? nameNow(changeAt(key)!) : key.slice(key.indexOf(':') + 1));
 export const threadPath = (thread: Pick<Thread, 'key' | 'num'> & { repoId?: string }): string =>
   `${pathOf(typeOf(thread.key), thread.repoId ?? repoIdOf(thread.key))}/discussions/${thread.num}`;
 
@@ -31,6 +32,7 @@ export function openThread(input: {
   text: string;
   author: Person;
   patch?: Thread['patch'];
+  files?: Thread['files'];
   at?: Ms;
   /** Numbers already taken on the real repo. */
   after?: number;
@@ -46,13 +48,14 @@ export function openThread(input: {
     status: 'open',
     createdAt: at,
     patch: input.patch,
+    ...(input.files?.length && { files: input.files }),
     events: input.text.trim()
       ? [{ id: newId('hfe'), at, author: input.author, kind: 'comment', text: input.text.trim() }]
       : []
   };
   threads.set((s) => void (s.byId[thread.id] = thread));
   if (input.author.provenance !== 'player' && owns(repoIdOf(input.key).split('/')[0]))
-    alert(thread, input.text, input.author, at);
+    alertThread(thread, input.text || 'Opened a pull request.', input.author, at);
   return thread;
 }
 
@@ -61,7 +64,7 @@ export function addEvent(threadId: string, event: Omit<ThreadEvent, 'id' | 'at'>
   threads.set((s) => void s.byId[threadId]?.events.push({ ...event, id: newId('hfe'), at }));
   const thread = threads.get().byId[threadId];
   if (thread && event.kind === 'comment' && event.author.provenance !== 'player' && concernsPlayer(thread))
-    alert(thread, event.text, event.author, at);
+    alertThread(thread, event.text, event.author, at);
 }
 
 const concernsPlayer = (thread: Thread): boolean =>
@@ -134,31 +137,55 @@ const plain = (text: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
-function alert(thread: Thread, text: string, author: Person, at: Ms): void {
-  const path = threadPath(thread);
-  const id = repoIdOf(thread.key);
-  const title = `[${id}] ${thread.title}`;
-  tell({ title, text: `${author.name}: ${plain(text).slice(0, 200)}`, path, at });
+interface Alert {
+  key: RepoKey;
+  title: string;
+  /** Of the mail, after the repository. */
+  subject: string;
+  text: string;
+  author: Person;
+  path: string;
+  /** What the button under the mail is for. */
+  todo: string;
+  at: Ms;
+}
+
+/** Under the bell, on the phone and by mail. */
+export function alert({ key, title, subject, text, author, path, todo, at }: Alert): void {
+  const id = repoIdOf(key);
+  tell({ title: `[${id}] ${title}`, text: `${author.name}: ${plain(text).slice(0, 200)}`, path, at });
   notify({
     appId: 'huggingface',
     title: `${author.name} · ${id}`,
-    body: plain(text).slice(0, 160) || thread.title,
+    body: plain(text).slice(0, 160),
     path,
     avatarUrl: author.avatarUrl,
-    group: `hf:${thread.id}`,
+    group: `hf:${path}`,
     at
   });
   if (hub.get().watchMails)
     deliverEmail({
       from: { name: author.name, email: 'notifications@huggingface.co' },
       brand: 'huggingface',
-      subject: `[${id}] ${thread.title} (${thread.pull ? 'PR' : 'Discussion'} #${thread.num})`,
-      text: `${text}\n\n--\nReply on Hugging Face: https://huggingface.co${path}\nYou received this because you are watching ${id}. Change it at https://huggingface.co/settings/notifications`,
+      subject: `[${id}] ${subject}`,
+      text: `${text}\n\n--\n${todo}: https://huggingface.co${path}\nYou received this because you are watching ${id}. Change it at https://huggingface.co/settings/notifications`,
       category: 'updates',
       provenance: author.provenance === 'simulated' ? 'simulated' : 'fictional',
       at
     });
 }
+
+const alertThread = (thread: Thread, text: string, author: Person, at: Ms): void =>
+  alert({
+    key: thread.key,
+    title: thread.title,
+    subject: `${thread.title} (${thread.pull ? 'PR' : 'Discussion'} #${thread.num})`,
+    text,
+    author,
+    path: threadPath(thread),
+    todo: 'Reply on Hugging Face',
+    at
+  });
 
 export const asDiscussion = (thread: Thread): HubDiscussion => ({
   repoId: repoIdOf(thread.key),

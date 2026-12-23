@@ -1,4 +1,5 @@
 import { lazy } from 'react';
+import { startAutopilotCalls } from './engine/autopilot';
 import { startCalendar } from './engine/calendar/calendar';
 import { startCalls } from './engine/calls/calls';
 import { startClocks } from './engine/clock/clocks';
@@ -198,6 +199,7 @@ const definition: ModuleDef = {
     startHelping(),
     ...startTextHands(),
     ...startCalls(),
+    ...startAutopilotCalls(),
     startCold(),
     ...startCalendar(),
     ...startClocks(),

@@ -289,6 +289,17 @@ export const MARKS: Record<string, Mark> = {
       </>
     )
   },
+  googlehome: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <path fill='#FBBC04' d='M12 1.6 1.5 10v5.2h5.2v-2.700L12 8.200z' />
+        <path fill='#EA4335' d='M12 1.6 22.500 10v2.500h-5.200L12 8.200z' />
+        <path fill='#4285F4' d='M17.300 12.500h5.200v8.200a1.700 1.700 0 0 1-1.700 1.700H12v-5.200h5.300z' />
+        <path fill='#34A853' d='M1.500 15.200h5.200v2H12v5.200H3.200a1.700 1.700 0 0 1-1.700-1.700z' />
+      </>
+    )
+  },
   phone: {
     viewBox: '0 0 24 24',
     art: (

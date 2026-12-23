@@ -99,6 +99,9 @@ function parsePerson(text: string): Person {
 /** Objects of a repository: zlib files under objects/ab/cdef..., as git stores them. */
 export class ObjectStore {
   private cache = new Map<string, GitObject>();
+  /** Fetches what a clone left out. */
+  promised?: (sha: string) => Promise<boolean>;
+  private cut?: Promise<Set<string>>;
   constructor(
     readonly files: Files,
     readonly dir: string
@@ -109,7 +112,8 @@ export class ObjectStore {
   async read(sha: string): Promise<GitObject> {
     const known = this.cache.get(sha);
     if (known) return known;
-    const packed = await this.files.read(this.path(sha));
+    let packed = await this.files.read(this.path(sha));
+    if (!packed && (await this.promised?.(sha))) packed = await this.files.read(this.path(sha));
     if (!packed) throw new Error(`unable to read sha1 file of ${sha}`);
     const raw = unzlibSync(packed);
     const end = raw.indexOf(0);
@@ -120,11 +124,23 @@ export class ObjectStore {
     if (object.data.length < 200_000) this.cache.set(sha, object);
     return object;
   }
-  async write(type: Kind, data: Uint8Array): Promise<string> {
+  /** `keep: false` for one of thousands: it is not held in memory for the next command. */
+  async write(type: Kind, data: Uint8Array, { keep = true } = {}): Promise<string> {
     const { sha, raw } = await hashObject(type, data);
-    if (!(await this.has(sha))) await this.files.write(this.path(sha), zlibSync(raw, { level: 6 }));
-    this.cache.set(sha, { type, data });
+    if (!(await this.has(sha)))
+      await this.files.write(this.path(sha), zlibSync(raw, { level: keep ? 6 : 1 }));
+    if (keep) this.cache.set(sha, { type, data });
     return sha;
+  }
+  /** Commits a clone stops at, although they have parents: .git/shallow. */
+  private shallow = (): Promise<Set<string>> =>
+    (this.cut ??= this.files
+      .read(`${this.dir}/shallow`)
+      .then((data) => new Set(data ? textOf(data).split('\n').filter(Boolean) : [])));
+  async setShallow(shas: string[]): Promise<void> {
+    const all = new Set([...(await this.shallow()), ...shas]);
+    this.cut = Promise.resolve(all);
+    if (all.size) await this.files.write(`${this.dir}/shallow`, `${[...all].join('\n')}\n`);
   }
   /** Copies everything reachable from `sha` that the other store lacks. Returns the number of objects copied. */
   async copyTo(other: ObjectStore, sha: string): Promise<{ count: number; bytes: number }> {
@@ -132,11 +148,19 @@ export class ObjectStore {
     let bytes = 0;
     const seen = new Set<string>();
     const queue = [sha];
+    const cut = await this.shallow();
+    if (cut.size) await other.setShallow([...cut]);
+    // What this side never had the other one is promised too.
+    const promises = await this.files.read(`${this.dir}/promisor`);
+    if (promises && !(await other.files.exists(`${other.dir}/promisor`)))
+      await other.files.write(`${other.dir}/promisor`, promises);
+    const left = promises ? textOf(promises) : '';
     while (queue.length) {
       const next = queue.pop() as string;
       if (seen.has(next) || (await other.has(next))) continue;
       seen.add(next);
       const packed = await this.files.read(this.path(next));
+      if (!packed && left.includes(next)) continue;
       if (!packed) throw new Error(`unable to read ${next}`);
       const { type, data } = await this.read(next);
       await other.files.write(other.path(next), packed);
@@ -144,7 +168,7 @@ export class ObjectStore {
       bytes += packed.length;
       if (type === 'commit') {
         const commit = parseCommit(next, data);
-        queue.push(commit.tree, ...commit.parents);
+        queue.push(commit.tree, ...(cut.has(next) ? [] : commit.parents));
       } else if (type === 'tree') queue.push(...[...parseTree(data).values()].map((e) => e.sha));
     }
     return { count, bytes };
@@ -153,18 +177,20 @@ export class ObjectStore {
   async commit(sha: string): Promise<Commit> {
     const object = await this.read(sha);
     if (object.type !== 'commit') throw new Error(`${sha} is not a commit`);
-    return parseCommit(sha, object.data);
+    const commit = parseCommit(sha, object.data);
+    return (await this.shallow()).has(sha) ? { ...commit, parents: [] } : commit;
   }
   writeCommit(commit: Omit<Commit, 'sha'>): Promise<string> {
     return this.write('commit', commitBytes(commit));
   }
   /** A commit under the number it has on a server that keeps no git objects: people compare those numbers. */
   async adoptCommit(sha: string, commit: Omit<Commit, 'sha'>): Promise<void> {
-    if (await this.has(sha)) return;
-    const data = commitBytes(commit);
-    const { raw } = await hashObject('commit', data);
+    if (!(await this.has(sha))) await this.adopt(sha, { type: 'commit', data: commitBytes(commit) });
+  }
+  async adopt(sha: string, { type, data }: GitObject): Promise<void> {
+    const { raw } = await hashObject(type, data);
     await this.files.write(this.path(sha), zlibSync(raw, { level: 6 }));
-    this.cache.set(sha, { type: 'commit', data });
+    this.cache.set(sha, { type, data });
   }
 
   /** All files below a tree, path to entry. */

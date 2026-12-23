@@ -4,6 +4,8 @@ import { MINUTE, useNow } from '@/kernel/clock';
 import { openApp } from '@/os/api';
 import { dismissNotifications } from '@/world/comms';
 import { SimMark } from '@/ui/sim-mark';
+import { running } from '@/world/autopilot';
+import { botName, phoneTalks, setLetRing } from '@/world/autopilot/calls';
 import { actors } from '@/world/actors';
 import { calls } from '../../engine/calls/state';
 import { contactsState } from '../../engine/contacts-state';
@@ -11,7 +13,7 @@ import { isBlocked, setBlocked } from '../../engine/contacts';
 import { shownAt } from '../../engine/directory';
 import { numberKey, prettyNumber } from '../../engine/numbers';
 import { addDays, clockText, dayAt, dayText, deviceZone } from '../../engine/time';
-import { confirmThat, Empty, Face, Icon, IconBtn, TAP } from '../kit';
+import { confirmThat, Empty, Face, Icon, IconBtn, Setting, Switch, TAP } from '../kit';
 import { shortTime } from '../messages/list';
 import { callTime } from './call-screen';
 import type { LogEntry } from '../../engine/calls/state';
@@ -139,6 +141,7 @@ export function Recents({
                       <span className='truncate'>
                         {[
                           entry.spam && 'Suspected spam',
+                          entry.bot && `${entry.bot} took this call, ${callTime(entry.durationMs)}`,
                           WORD[entry.outcome] || (shown.business ? 'Business' : shown.known ? 'Mobile' : ''),
                           shown.business && entry.as && entry.subject,
                           shortTime(entry.at, now)
@@ -209,15 +212,19 @@ export function Recents({
 
 export function History({
   number,
+  call,
   onCall,
   back
 }: {
   number: string;
+  /** The one to read. */
+  call?: string | null;
   onCall: (number: string) => void;
   back: () => void;
 }): React.JSX.Element {
   const { log } = calls.use();
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(call ?? null);
+  const { letRing } = phoneTalks.use((s) => ({ letRing: s.letRing }));
   const zone = deviceZone();
   const shown = shownAt(number);
   const entries = log.filter((e) => numberKey(e.number) === numberKey(number));
@@ -239,6 +246,17 @@ export function History({
         <IconBtn icon='call' label='Call' onClick={() => onCall(number)} />
       </header>
       <div className='mx-auto min-h-0 w-full max-w-[44rem] flex-1 overflow-y-auto px-3 pb-10'>
+        {shown.actorId && running().length > 0 && (
+          <div className='mb-3 overflow-hidden rounded-3xl bg-(--surface)'>
+            <Setting title='Let it ring for me' text={`${botName()} does not pick up when they call.`}>
+              <Switch
+                label='Let it ring for me'
+                on={letRing.includes(shown.actorId)}
+                onChange={(on) => setLetRing(shown.actorId!, on)}
+              />
+            </Setting>
+          </div>
+        )}
         <div className='overflow-hidden rounded-3xl bg-(--surface)'>
           {entries.map((entry) => {
             const talk = entry.lines?.filter(({ from }) => from !== 'note');
@@ -270,6 +288,14 @@ export function History({
                       {clockText(entry.at, zone)}
                       {!!entry.durationMs && ` • ${callTime(entry.durationMs)}`}
                     </span>
+                    {entry.bot && (
+                      <span className='block text-sm text-(--sub)'>
+                        {entry.direction === 'in'
+                          ? `${entry.bot} took this call`
+                          : `${entry.bot} made this call`}
+                        {entry.tookOver && ', then you took over'}
+                      </span>
+                    )}
                   </span>
                   {!!talk?.length && <Icon name='closed_caption' className='text-(--sub)' />}
                 </button>
@@ -279,7 +305,9 @@ export function History({
                       <p key={i} className='text-sm leading-5'>
                         <span className='font-medium'>
                           {line.from === 'player'
-                            ? 'You'
+                            ? line.bot
+                              ? entry.bot
+                              : 'You'
                             : line.from === 'them'
                               ? shown.name
                               : line.from === 'screen'

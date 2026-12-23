@@ -79,6 +79,17 @@ async function ownSite(): Promise<string> {
 /** How much mail from outside nobody has answered. */
 export const unanswered = (): number => waitingMail(false).length;
 
+/** The name at the end is added to every mail; some write it themselves as well. */
+function unsigned(answer: string, name: string, company: string): string {
+  const lines = answer.trim().split('\n');
+  const isName = (line: string): boolean =>
+    [name, company, name.split(' ')[0], `${name}, ${company}`, `${name} ${company}`, ''].includes(
+      line.trim().replace(/^[-–—]\s*|,$/g, '')
+    );
+  while (lines.length > 1 && isName(lines.at(-1)!)) lines.pop();
+  return lines.join('\n');
+}
+
 async function goThrough(input: {
   waiting: Email[];
   actor: Actor;
@@ -122,7 +133,7 @@ async function goThrough(input: {
       ...(from && { from: { name: `${actor.name}${company ? `, ${company}` : ''}`, email: from } }),
       to: [m.from],
       subject: /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`,
-      text: `${answer.trim()}\n\n${actor.name}${company ? `\n${company}` : ''}`,
+      text: `${unsigned(answer, actor.name, company)}\n\n${actor.name}${company ? `\n${company}` : ''}`,
       threadId: m.threadId
     });
   }

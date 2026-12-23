@@ -40,6 +40,7 @@ export const BRANDS = {
   contacts: b('Contacts', 'contacts.google.com', '#1A73E8'),
   clock: b('Clock', 'clock', '#4285F4'),
   safety: b('Safety', 'safety', '#1A73E8'),
+  googlehome: b('Google Home', 'home.google.com', '#4285F4', { icon: 'googlehome' }),
   calculator: b('Calculator', 'calculator', '#4285F4'),
   notes: b('Keep Notes', 'keep.google.com', '#FBBC04'),
   drive: b('Drive', 'drive.google.com', '#1967D2'),

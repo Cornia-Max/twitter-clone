@@ -384,6 +384,25 @@ export const outageOver = (account: Account, at: Ms): void =>
     `${providerOf(account)?.short}: Power has been restored in your area. Still without power? Report it at ${link(account)}`,
     at
   );
+/** The company behind the internet line, about the line of the whole street. */
+export const lineDown = (account: Account, cause: string, expectedAt: Ms, at: Ms): void =>
+  text(
+    account,
+    `${providerOf(account)?.short}: Internet and home phone are down in your area. Cause: ${cause}. We expect to have you back ${day(expectedAt)}, ${clockTime(expectedAt)}. Your mobile service is not affected.`,
+    at
+  );
+export const lineBack = (account: Account, at: Ms): void =>
+  text(
+    account,
+    `${providerOf(account)?.short}: Your internet and home phone are working again. No connection yet? Turn the router off and on once.`,
+    at
+  );
+export const crewThere = (account: Account, expectedAt: Ms, at: Ms): void =>
+  text(
+    account,
+    `${providerOf(account)?.short}: Our crew is in your area and is putting in new cable. New estimate: ${day(expectedAt)}, ${clockTime(expectedAt)}. The theft was reported to the police.`,
+    at
+  );
 export const stormAhead = (account: Account, title: string, at: Ms): void =>
   text(
     account,

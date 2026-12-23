@@ -862,7 +862,15 @@ export const df: Program = async (p) => {
   } else if (opts.output) names = Object.keys(fields);
   p.out(
     table(
-      [names.map((n) => fields[n][0]), ...disks.map((d) => names.map((n) => fields[n][1](d)))],
+      [
+        // The narrowest a column gets.
+        names.map((n) =>
+          n === 'source'
+            ? fields[n][0].padEnd(14)
+            : fields[n][0].padStart(/^(size|used|avail|i\w+)$/.test(n) ? 5 : 0)
+        ),
+        ...disks.map((d) => names.map((n) => fields[n][1](d)))
+      ],
       names.flatMap((n, i) => (/^(source|fstype|target|file)$/.test(n) ? [] : [i]))
     )
   );

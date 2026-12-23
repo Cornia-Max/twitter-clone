@@ -300,7 +300,11 @@ class _Unpickler(pickle.Unpickler):
         self.find, self.only_weights = find, only_weights
 
     def persistent_load(self, saved):
-        kind, storage, key, where, size = saved
+        if saved[0] == 'module':
+            return saved[1]
+        _, storage, key, where, size, *view = saved
+        if view and view[0] is not None:
+            key, size = (key, view[0][1]), view[0][2]
         return self.find(storage.dt if isinstance(storage, _StorageType) else storage, key, where, size)
 
     def find_class(self, module, name):
@@ -354,6 +358,10 @@ def load(f, map_location=None, pickle_module=pickle, *, weights_only=None, mmap=
         if head[:2] != b'PK':
             if not head:
                 raise EOFError('Ran out of input')
+            if head[:2] == b'\x80\x02':
+                old = _read_old(source, _mapper(map_location), only)
+                if old is not None:
+                    return old[0]
             raise pickle.UnpicklingError(
                 "Weights only load failed. In PyTorch 2.6, we changed the default value of the `weights_only` argument in "
                 f"`torch.load` from `False` to `True`.\nPlease file an issue with the following so that we can make "
@@ -368,6 +376,39 @@ def load(f, map_location=None, pickle_module=pickle, *, weights_only=None, mmap=
     finally:
         if named:
             source.close()
+
+
+def _read_old(f, move, only):
+    """Files from before PyTorch 1.6: the object first, the numbers of all its storages after it. None: something else."""
+    start = f.tell()
+    if _Unpickler(f, None, only).load() != 0x1950a86a20f9469cfc6c:
+        f.seek(start)
+        return None
+    if _Unpickler(f, None, only).load() != 1001:
+        raise RuntimeError('Invalid protocol version')
+    _Unpickler(f, None, only).load()
+    begin, kinds, data, done = f.tell(), {}, {}, {}
+
+    def describe(dt, key, where, size):
+        root = key[0] if isinstance(key, tuple) else key
+        kinds[root] = dt
+        return _Loaded(dt, CPU, size, None, UNKNOWN)
+
+    def find(dt, key, where, size):
+        if key not in done:
+            root, offset = key if isinstance(key, tuple) else (key, 0)
+            width = dt.itemsize
+            part = data[root] if root is key else memoryview(data[root])[offset * width:(offset + size) * width]
+            done[key] = _Loaded(dt, where, size, part, None)
+            done[key].where = move(done[key])
+        return done[key]
+
+    _Unpickler(f, describe, only).load()
+    for key in _Unpickler(f, None, only).load():
+        size = int.from_bytes(f.read(8), 'little')
+        data[key] = f.read(size * kinds[key].itemsize)
+    f.seek(begin)
+    return (_Unpickler(f, find, only).load(),)
 
 
 def _read(z, move, only):

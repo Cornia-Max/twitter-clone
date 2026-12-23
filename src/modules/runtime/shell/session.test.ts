@@ -42,6 +42,13 @@ describe('command line', () => {
     await t.shows('\nnext\n');
   });
 
+  it('says how a signal ended a program, and goes on with the loop around it', async () => {
+    const t = testTerminal();
+    await t.shows(PROMPT);
+    t.type('for n in 0.31 0.01; do (sleep 0.1; pkill -9 -f "sleep 0.31") & sleep $n; echo "rc $?"; done\r');
+    await t.shows(/Killed\nrc 137\n[^]*rc 0\n/);
+  });
+
   it('edits in the middle of the line', async () => {
     const t = testTerminal();
     await t.shows(PROMPT);

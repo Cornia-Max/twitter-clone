@@ -82,6 +82,7 @@ function dispute(d: Dispute): Matter {
     dueAt: d.dueAt,
     stamp: d.status,
     facts: `${oneLine(`Their bank took back ${usd(d.amountCents)} for "${payment?.description || 'a payment'}" of ${payment ? day(payment.at) : 'earlier'}. Reason: ${REASONS[d.reason].meaning} Whoever answers with facts by ${day(d.dueAt)} may win it back; who does not, loses it. Wanted as evidence: ${EVIDENCE[field].label}.`)}\n<they_told_their_bank>\n${quoted(d.claim)}\n</they_told_their_bank>`,
+    story: d.claim,
     theirs: '',
     app: 'stripe',
     path: `/disputes/${d.id}`,

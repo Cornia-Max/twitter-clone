@@ -9,6 +9,7 @@ import { Overlay } from '@/os/surface';
 import { SimulatedEmergency } from '@/ui/real-help';
 import { SimMark } from '@/ui/sim-mark';
 import { useMediaUrl } from '@/ui/media';
+import { liveCall } from '@/world/autopilot/calls';
 import {
   canListen,
   cutIn,
@@ -130,6 +131,7 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
   const shown = shownAt(call.number);
   const picture = useMediaUrl(shown.business ? undefined : shown.avatarUrl);
   const { thinking } = callNow.use((s) => ({ thinking: s.thinking }));
+  const { why } = liveCall.use((s) => ({ why: s.why }));
   const [texting, setTexting] = useState(false);
   const [quiet, setQuiet] = useState(false);
   // Most accounts have a picture of a few hundred pixels: sharp as a face, mush over a whole screen.
@@ -202,6 +204,9 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
             : 'Unknown caller'}
           {shown.simulated && <SimMark provenance='simulated' />}
         </p>
+        {why && !screening && (
+          <p className='mx-auto mt-3 max-w-[22rem] text-sm leading-5 text-white/85'>{why}.</p>
+        )}
         {call.party.startsWith('emergency:') && <SimulatedEmergency dark about={call.id} className='mt-4' />}
       </div>
       {screening ? (

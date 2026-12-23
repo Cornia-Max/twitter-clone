@@ -247,9 +247,10 @@ def rate():
     if _sim._mirror is None:
         return 2e10
     if not _rate[0]:
-        a = np.ones((320, 320), np.float32)
+        n = 768 if _kern.gather() else 320
+        a = np.ones((n, n), np.float32)
         best = min(_seconds(_kern.matmul, a, a) for _ in range(3))
-        _rate[0] = min(max(WHOLE_STEP * 2 * 320 ** 3 / best, 5e8), 3e10)
+        _rate[0] = min(max(WHOLE_STEP * 2 * n ** 3 / best, 5e8), 1e11)
     return _rate[0]
 
 

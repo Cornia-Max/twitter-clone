@@ -12,6 +12,7 @@ import { getActor } from '@/world/actors';
 import { cashCurve, cashOf, levelsNow, runwayOf, useBooks } from '../../engine/books';
 import { nameOf, talks, unread } from '../../engine/state';
 import { freshDesk } from '../../engine/desk';
+import { AutopilotBar } from './autopilot';
 import { Desk, Diary, Teams } from './desk';
 import { AskFor, RequestRow } from './requests';
 import { Ways } from './ways';
@@ -177,6 +178,7 @@ export function Home(): React.JSX.Element {
           creditors take over.
         </p>
       )}
+      {(seat || firm.kind === 'held') && <AutopilotBar />}
       <Ways />
       <Numbers />
       <div className='grid items-start gap-4 @4xl/console:grid-cols-[minmax(0,1fr)_340px]'>

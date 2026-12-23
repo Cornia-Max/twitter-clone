@@ -15,8 +15,9 @@ import { actorOfDomain, deskFor, ownHost } from '@/world/desks';
 import { findOrg, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { bankOf, companyById, companyFor, factsOf, longDay } from './facts';
-import { KINDS, kindOf } from './kinds';
-import { lineOf, makePaper, orderPaper } from './make';
+import { kindOf, kindsFor } from './kinds';
+import { folderOf, lineOf, makePaper, orderPaper } from './make';
+import { isOrganisation, organisations } from './organisation';
 import { tell } from './state';
 import type { EmailAttachment } from '@/contracts/comms';
 import type { Id, Ms } from '@/contracts/common';
@@ -96,6 +97,8 @@ export interface Message {
   before?: { mine: boolean; text: string; files?: string[] }[];
   /** Forms and other files they sent along, as text. */
   attached?: string;
+  /** It was written to the player as the head of this organisation: its papers answer, never their own. */
+  companyId?: Id;
 }
 
 /* ------------------------------------------------ is it really them ----------------------------------------------- */
@@ -247,10 +250,12 @@ const me = (company: Company | undefined): string =>
 
 const cabinetFor = (company: Company | undefined): string =>
   company
-    ? KINDS.map((kind) => {
-        const { title, state, asks } = lineOf(company, kind);
-        return `${kind.id}: ${title}. ${kind.why}${state === 'cannot' ? ' (not possible right now)' : ''}${kind.id === 'bank_letter' && state !== 'cannot' && !bankOf(company) ? ' (to be had at once, in the name of the owner as long as the company has no account of its own; send it and say so)' : ''}${asks.length && kind.by === 'words' ? ' (needs details: use write instead)' : ''}`;
-      }).join('\n')
+    ? kindsFor(company)
+        .map((kind) => {
+          const { title, state, asks } = lineOf(company, kind);
+          return `${kind.id}: ${title}. ${kind.why}${state === 'cannot' ? ' (not possible right now)' : ''}${kind.id === 'bank_letter' && !isOrganisation(company) && state !== 'cannot' && !bankOf(company) ? ' (to be had at once, in the name of the owner as long as the company has no account of its own; send it and say so)' : ''}${asks.length && kind.by === 'words' ? ' (needs details: use write instead)' : ''}`;
+        })
+        .join('\n')
     : 'empty';
 
 const reading = new Map<Id, Promise<Asked | undefined>>();
@@ -275,18 +280,25 @@ async function read(message: Message): Promise<Asked | undefined> {
   const who = message.from.name ?? message.from.address ?? 'They';
   const wrong = impostor(message);
   const said = [...(message.before ?? []).map(({ text }) => text), message.text].join('\n');
-  const company = companyFor(said);
+  const company = message.companyId ? companyById(message.companyId) : companyFor(said);
   const titles = company
     ? [
-        ...KINDS.map((kind) => kind.title(company)),
+        ...kindsFor(company).map((kind) => kind.title(company)),
         ...(tryService('register')?.papers(company.id) ?? []).map(({ title }) => title)
       ].map((title) => title.toLowerCase())
     : [];
-  const files = (await filesAround()).filter(
-    // A copy of something in the cabinet: the cabinet knows whether it is still good.
-    ({ path }) => !titles.some((title) => path.split('/').pop()!.toLowerCase().startsWith(title))
-  );
-  const record = message.actorId ? fileOf(message.actorId) : undefined;
+  const shelves = organisations().map((one) => `${folderOf(one)}/`);
+  const mine = message.companyId && company && `${folderOf(company)}/`;
+  const files = (await filesAround())
+    .filter(
+      // The player's own files are nothing for an organisation, and the other way round.
+      ({ path }) => (mine ? path.startsWith(mine) : !shelves.some((shelf) => path.startsWith(shelf)))
+    )
+    .filter(
+      // A copy of something in the cabinet: the cabinet knows whether it is still good.
+      ({ path }) => !titles.some((title) => path.split('/').pop()!.toLowerCase().startsWith(title))
+    );
+  const record = message.actorId && !message.companyId ? fileOf(message.actorId) : undefined;
   const open = record ? missing(record) : [];
   const answer = await brain.json({
     task: 'papers.read',
@@ -317,9 +329,9 @@ async function read(message: Message): Promise<Asked | undefined> {
       .filter(Boolean)
       .join('\n')
   });
-  const banked = !!company && !!bankOf(company);
+  const banked = !!company && (!!message.companyId || !!bankOf(company));
   const needs = answer.needs.slice(0, 14).flatMap((one): Need[] => {
-    const papers = company ? [...new Set(one.papers)].filter((id) => kindOf(id)) : [];
+    const papers = company ? [...new Set(one.papers)].filter((id) => kindOf(id, company)) : [];
     const chosen = one.files.flatMap((n) => files[n - 1] ?? []).map(({ volume, path }) => ({ volume, path }));
     const need: Need = {
       text: one.text.trim(),
@@ -332,7 +344,8 @@ async function read(message: Message): Promise<Asked | undefined> {
       outside: company && one.outside?.title.trim() ? one.outside : undefined,
       fact: one.fact?.trim().replace(KEYS, '') || undefined,
       lacks:
-        (one.lacks === 'bank' && !banked) || (one.lacks === 'website' && !playerSites().length)
+        (one.lacks === 'bank' && !banked) ||
+        (one.lacks === 'website' && !message.companyId && !playerSites().length)
           ? one.lacks
           : undefined,
       question: one.question?.ask.trim() || undefined,
@@ -397,7 +410,7 @@ export function piecesOf(asked: Asked, need: Need): Piece[] {
   const pieces: Piece[] = [];
   if (company)
     for (const id of need.papers) {
-      const kind = kindOf(id);
+      const kind = kindOf(id, company);
       if (!kind) continue;
       const line = lineOf(company, kind);
       pieces.push({
@@ -439,7 +452,7 @@ export function questionsOf(asked: Asked): { key: string; question: string; gues
   const papers = company
     ? asked.needs.flatMap(({ papers: ids }) =>
         ids.flatMap((id) => {
-          const kind = kindOf(id);
+          const kind = kindOf(id, company);
           const line = kind && lineOf(company, kind);
           const asks = line && line.state !== 'ready' && kind.by !== 'words' ? line.asks : [];
           return asks.map((question) => ({ question, guess: undefined }));
@@ -511,7 +524,7 @@ export async function gather(
         follow.push(piece.title);
         continue;
       }
-      const kind = piece.id.startsWith('paper:') ? kindOf(piece.id.slice(6)) : undefined;
+      const kind = piece.id.startsWith('paper:') ? kindOf(piece.id.slice(6), company) : undefined;
       try {
         let paper = kind ? lineOf(company, kind).paper : undefined;
         if (piece.state === 'order' && kind) {

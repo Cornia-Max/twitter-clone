@@ -2,8 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clock } from '@/kernel/clock';
 import { setHolding } from '@/world/holdings';
 import { orgActor, ORGS } from '@/world/orgs';
-import { perform } from '@/world/deeds';
-import { closeTestWorld, openTestWorld } from '@/modules/x/engine/test-world';
+import { enact, perform } from '@/world/deeds';
+import { recall } from '@/world/journal';
+import { closeTestWorld, openTestWorld, world } from '@/modules/x/engine/test-world';
 import { startHouse, whichPosts } from './house';
 import { layJobs, pageOf, pages, takeOff } from './pages';
 import { posts } from './state';
@@ -69,4 +70,55 @@ it('takes a real position out of every list and puts it back', async () => {
   expect(layJobs([job])).toEqual([]);
   await act('li_job', 'Research Engineer\ndo: back');
   expect(layJobs([job])).toEqual([job]);
+});
+
+const ruling = {
+  check: '',
+  possible: true,
+  outcome: 'Anthropic posted that it is hiring.',
+  effects: [{ id: 'li_post', amount: null, text: 'We are hiring.' }],
+  public: true,
+  importance: 0.3,
+  headline: null,
+  kind: 'other',
+  touches: [],
+  later: [],
+  towardsPlayer: 0
+};
+
+it('looks once more at an order that was turned down on a doubt', async () => {
+  const asked: string[] = [];
+  world.answer = ({ task, prompt }) => {
+    if (task !== 'world.referee') return {};
+    asked.push(prompt);
+    return asked.length > 1
+      ? ruling
+      : {
+          ...ruling,
+          possible: false,
+          outcome: 'Nothing is done: the appointment is unverified.',
+          effects: []
+        };
+  };
+  const done = await enact(firm, 'Post on LinkedIn that we are hiring', { ordered: true });
+  expect(asked).toHaveLength(2);
+  expect(asked[1]).toContain('unverified');
+  expect(done?.did).toHaveLength(1);
+  expect(live()).toHaveLength(1);
+});
+
+it('does not remember as done what did not work', async () => {
+  world.answer = ({ task }) =>
+    task === 'world.referee'
+      ? {
+          ...ruling,
+          outcome: 'The post about penguins is gone.',
+          effects: [{ id: 'li_change', amount: null, text: 'penguins\ndo: delete' }]
+        }
+      : {};
+  const done = await enact(firm, 'Delete the post about penguins', { ordered: true });
+  expect(done?.failed).toHaveLength(1);
+  expect(recall({ actorId: firm, about: 'penguins', limit: 12, at: clock.now() }).join()).not.toContain(
+    'is gone'
+  );
 });

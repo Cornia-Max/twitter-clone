@@ -1,24 +1,28 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { useNow } from '@/kernel/clock';
-import { duration, fullDate } from '@/ui/format';
+import { duration, fullDate, plural } from '@/ui/format';
+import { removeProject } from '../engine/cloud';
 import { useProjects } from '../engine/runs';
 import { editProject } from '../engine/state';
-import { FIELD } from './kit';
+import { Button, FIELD, Input, Modal } from './kit';
 import type { Run } from '../engine/runs';
 
 /** About a project: its description, who sees it, and what its runs add up to. */
 export function ProjectOverview({
   project,
   entity,
-  runs
+  runs,
+  onDeleted
 }: {
   project: string;
   entity: string;
   runs: Run[];
+  onDeleted: () => void;
 }): React.JSX.Element {
   const row = useProjects().find(({ name }) => name === project);
   const [description, setDescription] = useState(row?.description ?? '');
+  const [typed, setTyped] = useState<string | null>(null);
   const now = useNow(10_000);
   const total = runs.reduce((sum, run) => sum + (run.finishedAt ?? now) - run.startedAt, 0);
   const facts: [string, React.ReactNode][] = [
@@ -75,7 +79,41 @@ export function ProjectOverview({
             </div>
           ))}
         </dl>
+        <Button tone='danger' className='mt-5' onClick={() => setTyped('')}>
+          Delete project
+        </Button>
       </div>
+      {typed !== null && (
+        <Modal
+          title={`Delete ${project}?`}
+          onClose={() => setTyped(null)}
+          buttons={
+            <>
+              <Button onClick={() => setTyped(null)}>Cancel</Button>
+              <Button
+                tone='danger'
+                disabled={typed !== project}
+                onClick={() => {
+                  removeProject(
+                    project,
+                    runs.map(({ id }) => id)
+                  );
+                  onDeleted();
+                }}
+              >
+                Delete project
+              </Button>
+            </>
+          }
+        >
+          <label className='grid gap-2'>
+            {runs.length
+              ? `This also deletes ${plural(runs.length, 'run')} with all charts, logs and files. Type the name of the project to confirm.`
+              : 'Type the name of the project to confirm.'}
+            <Input value={typed} placeholder={project} onChange={(event) => setTyped(event.target.value)} />
+          </label>
+        </Modal>
+      )}
     </div>
   );
 }

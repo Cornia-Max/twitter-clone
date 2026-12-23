@@ -8,6 +8,8 @@
  * Python waits for the page (files, network, shell, input, sleep) either through WebAssembly stack switching (JSPI) or,
  * where the browser lacks it, through synchronous requests that the service worker sw.js answers.
  */
+import { Crew } from './crew.js';
+
 const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
 const LIB = '/usr/local/lib/python3.14/dist-packages';
 const TICK = 63;
@@ -19,7 +21,8 @@ let kernel;
 let useJspi = typeof WebAssembly.Suspending === 'function';
 let sid = '';
 let running = false;
-let interrupted = false;
+/** Number of the signal that waits to be raised, 0 when there is none. */
+let interrupted = 0;
 let lastTick = 0;
 let resumedAt = 0;
 let seenControl = 0;
@@ -36,7 +39,56 @@ const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
 let pending = [];
 let lastFlush = 0;
 
+/** WebAssembly numbers and names system errors in its own way: here -> on Linux. */
+const ERRORS = new Map(
+  (
+    '44:2 No such file or directory|' +
+    '2:13 Permission denied|' +
+    '63:1 Operation not permitted|' +
+    '20:17 File exists|' +
+    '54:20 Not a directory|' +
+    '31:21 Is a directory|' +
+    '28:22 Invalid argument|' +
+    '51:28 No space left on device|' +
+    '8:9 Bad file descriptor|' +
+    '64:32 Broken pipe|' +
+    '14:111 Connection refused|' +
+    '15:104 Connection reset by peer|' +
+    '73:110 Operation timed out>Connection timed out|' +
+    '3:98 Address in use>Address already in use|' +
+    '23:113 Host is unreachable>No route to host|' +
+    '40:101 Network unreachable>Network is unreachable|' +
+    '55:39 Directory not empty|' +
+    '33:24 No file descriptors available>Too many open files|' +
+    '69:30 Read-only file system|' +
+    '22:27 File too large|' +
+    '37:36 Filename too long>File name too long|' +
+    '53:107 Socket not connected>Transport endpoint is not connected|' +
+    '6:11 Resource temporarily unavailable|' +
+    '48:12 Out of memory>Cannot allocate memory|' +
+    '29:5 I/O error>Input/output error|' +
+    '59:25 Not a tty>Inappropriate ioctl for device|' +
+    '75:18 Cross-device link>Invalid cross-device link|' +
+    '32:40 Symbolic link loop>Too many levels of symbolic links|' +
+    '71:3 No such process|' +
+    '12:10 No child process>No child processes|' +
+    '138:95 Not supported>Operation not supported'
+  )
+    .split('|')
+    .map((row) => /^(\d+):(\d+) ([^>]+)>?(.*)$/.exec(row))
+    .map(([, here, linux, text, name]) => [`[Errno ${here}] ${text}`, `[Errno ${linux}] ${name || text}`])
+);
+const asOnLinux = (text) =>
+  text.includes('[Errno ')
+    ? text.replace(/\[Errno \d+\] [A-Z][\w/ -]*/g, (found) => {
+        for (const [here, linux] of ERRORS) if (found.startsWith(here)) return linux + found.slice(here.length);
+        return found;
+      })
+    : text;
+
 function emit(output) {
+  if (output.text) output.text = asOnLinux(output.text);
+  if (output.data?.evalue) output.data.evalue = asOnLinux(output.data.evalue);
   const last = pending.at(-1);
   if (last && last.kind === output.kind && (output.kind === 'stdout' || output.kind === 'stderr')) last.text += output.text;
   else pending.push(output);
@@ -98,6 +150,7 @@ function callBlocking(name, payload) {
   }
 }
 
+/** Resolves with the number of the signal that ended it early, or 0. */
 function nap(ms) {
   flushOutput();
   return new Promise((resolve) => {
@@ -105,17 +158,17 @@ function nap(ms) {
       const { port1, port2 } = new MessageChannel();
       port1.onmessage = () => {
         port1.close();
-        resolve(false);
+        resolve(0);
       };
       port2.postMessage(0);
       return;
     }
-    const wake = (early) => {
+    const wake = (signal) => {
       clearTimeout(timer);
       wakers.delete(wake);
-      resolve(early === true);
+      resolve(signal);
     };
-    const timer = setTimeout(wake, ms);
+    const timer = setTimeout(wake, ms, 0);
     wakers.add(wake);
   });
 }
@@ -137,7 +190,11 @@ function napBlocking(ms) {
   for (;;) {
     poll();
     const left = end - performance.now();
-    if (left <= 0 || interrupted) return interrupted;
+    if (left <= 0 || interrupted) {
+      const signal = interrupted;
+      interrupted = 0;
+      return signal;
+    }
     Atomics.wait(sleeper, 0, 0, Math.min(left, 250));
   }
 }
@@ -150,9 +207,12 @@ function poll() {
   callBlocking('control', null);
 }
 
+/** Ctrl-C also calls off what the page is doing for Python. Other signals let it finish first. */
 function stopWaiting() {
-  if (wakers.size || waiting.size) interrupted = false;
-  for (const wake of [...wakers]) wake(true);
+  const signal = interrupted;
+  if (wakers.size || (waiting.size && signal === SIGINT)) interrupted = 0;
+  for (const wake of [...wakers]) wake(signal);
+  if (signal !== SIGINT) return;
   for (const resolve of waiting.values()) resolve('{"interrupted":true}');
   waiting.clear();
 }
@@ -164,8 +224,9 @@ const signals = {
     const now = performance.now();
     if (now - resumedAt < 3) return 0;
     if (interrupted) {
-      interrupted = false;
-      return SIGINT;
+      const number = interrupted;
+      interrupted = 0;
+      return number;
     }
     if (now - lastTick < 200) return 0;
     lastTick = now;
@@ -226,6 +287,11 @@ function materialise(node) {
   node.usedBytes = node.contents.length;
 }
 
+/** Compiled code opened a big file that is still on the machine's disk: an error, never zeros in place of its content. */
+function missing(node) {
+  if (node.usedBytes > 0 && !node.contents.length && !applying) throw new FS.ErrnoError(29);
+}
+
 function watchFiles() {
   const { node_ops: dirOps } = FS.lookupPath('/tmp').node;
   FS.writeFile('/tmp/.probe', '');
@@ -273,10 +339,12 @@ function watchFiles() {
   });
   wrap(streamOps, 'read', (real) => (stream, ...rest) => {
     if (stream.node.blob) materialise(stream.node);
+    missing(stream.node);
     return real(stream, ...rest);
   });
   wrap(streamOps, 'mmap', (real) => (stream, ...rest) => {
     if (stream.node.blob) materialise(stream.node);
+    missing(stream.node);
     return real(stream, ...rest);
   });
   wrap(streamOps, 'write', (real) => (stream, buffer, offset, length, position, ...rest) => {
@@ -480,7 +548,14 @@ async function loadKernels() {
       const { instance } = await WebAssembly.instantiate(await fetchBytes(file), imports);
       const { exports } = instance;
       exports.__wasm_apply_data_relocs?.();
-      return { exports, scratch: M._malloc(exports.gemm_scratch_bytes()) };
+      const kernels = { exports, scratch: M._malloc(exports.gemm_scratch_bytes()) };
+      const crew = new Crew(kernels, memory, base);
+      return {
+        ...kernels,
+        suits: (a, b, out) => crew.suits(a, b, out),
+        spread: resuming((a, b, out) => crew.matmul(a, b, out)),
+        gather: resuming(() => crew.start())
+      };
     } catch {
       // The first file needs relaxed SIMD, which not every browser has.
     }
@@ -531,6 +606,7 @@ async function boot({ bridge }) {
       remote.delete(path);
     },
     owns: (name) => !!packageFiles(name),
+    heapBytes: () => py._module.HEAPU8.length,
     installOwn: resuming(installOwn),
     installOwnBlocking,
     downloadBlocking,
@@ -579,7 +655,7 @@ async function run({ id, request, room }) {
     }
   }
   running = true;
-  interrupted = false;
+  interrupted = 0;
   lastTick = lastPush = performance.now();
   let result;
   try {
@@ -593,7 +669,7 @@ async function run({ id, request, room }) {
     emit({ kind: 'error', text: `${result.error}\n` });
   }
   running = false;
-  interrupted = false;
+  interrupted = 0;
   for (const fd of [1, 2]) decoders[fd].decode();
   flushOutput();
   try {
@@ -601,7 +677,15 @@ async function run({ id, request, room }) {
   } catch {
     dirty.clear();
   }
+  if (result.error) result.error = asOnLinux(result.error);
   post({ type: 'done', id, result, heap: py._module.HEAPU8.length });
+  if (!request.fresh || result.fatal) return;
+  let used = true;
+  try {
+    used = kernel.changed_libraries();
+  } finally {
+    post({ type: 'checked', used });
+  }
 }
 
 let queue = Promise.resolve();
@@ -644,7 +728,7 @@ function receive(message) {
       return FS && applyFiles(message.entries);
     case 'interrupt':
       if (!running) return;
-      interrupted = true;
+      interrupted = message.signal ?? SIGINT;
       stopWaiting();
       return;
   }

@@ -15,6 +15,12 @@ export interface Safe {
 
 export const fullyDiluted = (holders: Holder[]): number =>
   holders.reduce((total, { shares }) => total + shares, 0);
+/** Nobody can hold shares that were never authorized: the charter is raised in whole millions when more are promised. */
+export const authorized = ({
+  holders,
+  sharesAuthorized
+}: Pick<Company, 'holders' | 'sharesAuthorized'>): number =>
+  Math.max(sharesAuthorized, Math.ceil(fullyDiluted(holders) / 1e6) * 1e6);
 export const shareOf = (holders: Holder[], name: string): number => {
   const all = fullyDiluted(holders);
   return all ? holders.filter((h) => h.name === name).reduce((s, h) => s + h.shares, 0) / all : 0;

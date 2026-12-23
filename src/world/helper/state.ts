@@ -1,7 +1,7 @@
 import { clock, DAY } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import type { Id, Unsubscribe } from '@/contracts/common';
-import type { Advice, HelperApp, Place, Sent, Standing, Suggested, Talk } from './types';
+import type { Advice, Deputy, HelperApp, Place, Sent, Standing, Suggested, Talk } from './types';
 
 const newest = <T extends { at: number }>(all: Record<string, T>, keep: number): Record<string, T> =>
   Object.fromEntries(
@@ -27,7 +27,9 @@ export const helper = createSlice(
     /** Texts of ours, so that nobody learns the player's voice from them. */
     ours: [] as string[],
     /** Gaps that were left in a text: '[start date]'. */
-    gaps: [] as string[]
+    gaps: [] as string[],
+    /** What probably belongs into a gap, for the player to say yes to. */
+    guesses: {} as Record<string, string>
   }),
   {
     compact: (s) => ({
@@ -39,7 +41,8 @@ export const helper = createSlice(
       ),
       sent: s.sent.slice(0, 200),
       ours: s.ours.slice(-200),
-      gaps: s.gaps.slice(-120)
+      gaps: s.gaps.slice(-120),
+      guesses: Object.fromEntries(Object.entries(s.guesses ?? {}).slice(-120))
     })
   }
 );
@@ -67,6 +70,30 @@ export function helpIn(app: HelperApp, place: Place): Unsubscribe {
   return () => stop?.();
 }
 export const placeOf = (app: HelperApp): Place | undefined => places.get(app);
+/** Whether somebody who writes there is noticed at all, so that they can be answered for the player. */
+export const hearsIn = (app: HelperApp, ref: string): boolean => {
+  const place = places.get(app);
+  return !!place?.listen && (place.hears?.(ref) ?? true);
+};
+
+interface Deputies {
+  answers: (talk: Talk) => Deputy | undefined;
+  /** Calls back when it may have changed. */
+  changed: (told: () => void) => Unsubscribe;
+}
+let deputies: Deputies | undefined;
+/** Whoever decides for a whole company comes first: two of them must never answer the same message. */
+export function letDeputies(next: Deputies): Unsubscribe {
+  deputies = next;
+  return () => {
+    if (deputies === next) deputies = undefined;
+  };
+}
+export const deputyFor = (talk: Talk | undefined): Deputy | undefined => talk && deputies?.answers(talk);
+export const whenDeputiesChange = (told: () => void): Unsubscribe =>
+  deputies?.changed(told) ?? (() => undefined);
+
+export const placesOpen = (): [HelperApp, Place][] => [...places];
 
 export const readTalk = async (app: HelperApp, ref: string): Promise<Talk | undefined> =>
   places.get(app)?.read(ref);

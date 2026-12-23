@@ -43,11 +43,15 @@ export interface Holding {
   business?: BusinessFacts;
   /** The player was put in charge by the board and did not buy it. `since` is the first day in the chair. */
   seat?: { title: string; since: Ms };
+  /** It belongs to a company the player runs, not to the player: `share` is 0 then, and it goes when that chair goes. */
+  parent?: { companyId: Id; name: string; share: number };
 }
 
 /** An attempt to buy a company or a part of it, from the first question to the closing or the last no. */
 export interface PursuitView {
   id: Id;
+  /** The company of the player that buys. Missing when they buy for themselves. */
+  buyerId?: Id;
   companyId: Id;
   name: string;
   /** Part of the company the player is after, 0..1. */
@@ -89,5 +93,5 @@ export interface MarketService {
    * The player wants to buy a company or a part of it and says so in `message`. The company answers by mail in its own
    * time, or not at all. Any other way to reach them (mail, X, a dinner) works as well.
    */
-  approach(input: { companyId: Id; share: number; bidCents?: Cents; message: string }): Id;
+  approach(input: { companyId: Id; share: number; bidCents?: Cents; message: string; buyerId?: Id }): Id;
 }

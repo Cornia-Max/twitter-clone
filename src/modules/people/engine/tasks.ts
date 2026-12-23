@@ -70,7 +70,9 @@ export function assign(
     return workById(waiting.id) ?? waiting;
   }
   const now = clock.now();
-  const same = workOf(employeeId).find((w) => w.status === 'doing' && overlap(w.title, title) > 0.85);
+  // Talking about the same thing twice in a chat is not two pieces of work.
+  const alike = input.place ? 0.55 : 0.85;
+  const same = workOf(employeeId).find((w) => w.status === 'doing' && overlap(w.title, title) > alike);
   if (same) return same;
   const skill = skillFor(e, title, input.detail, input.skill);
   const item: WorkItem = {

@@ -4,6 +4,7 @@ import { inHomeTime } from '@/world/brief';
 import { recall } from '@/world/journal';
 import { money, usd } from '@/world/money';
 import { metresBetween } from './where';
+import type {} from '@/contracts/crime';
 import type {} from '@/contracts/security';
 import type { Place } from '@/contracts/outside';
 import type { Case } from './state';
@@ -101,6 +102,7 @@ export function truthAbout(one: Pick<Case, 'what' | 'lines' | 'place'>): string 
         ? 'The player is at that place. Who else lives, works or is visiting there is not recorded anywhere.'
         : 'The player is not at that place now.',
     ...machinesAt(one.place),
+    ...(tryService('crime')?.truth() ?? []),
     ...publicTrouble(),
     ...(holdings.length
       ? [

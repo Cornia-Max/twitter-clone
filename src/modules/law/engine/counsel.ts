@@ -7,12 +7,14 @@ import { chaos, clamp, hash, rng } from '@/kernel/rng';
 import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, converse, getActor, rememberActor } from '@/world/actors';
 import { personaAvatar } from '@/world/personas';
-import { deliverEmail } from '@/world/comms';
+import { deliverEmail, handleMailTo } from '@/world/comms';
 import { lookUp } from '@/world/lookup';
 import { charge, usd } from '@/world/money';
 import { LAST_NAMES } from '@/world/names';
+import { readFiles } from '@/world/papers/read';
 import { playerName } from '@/world/player';
 import { actorBase, firmName, freeDomain, homeOf, lawyerActor, nameIn } from './cast';
+import { withoutQuote } from './clerk';
 import { termsOf } from './courts';
 import { change, enter, openDeadlines, opponentOf, partyOf } from './docket';
 import { objection, submit } from './filing';
@@ -31,7 +33,16 @@ import type { Deadline, LegalCase } from '@/contracts/law';
 import type { PaySource } from '@/contracts/money';
 import type { Task } from '@/kernel/scheduler';
 import type { Power } from '@/world/powers';
-import type { Engagement, FilingType, Firm, LawBill, Lawyer, MatterDocument, Review } from './state';
+import type {
+  ClientFile,
+  Engagement,
+  FilingType,
+  Firm,
+  LawBill,
+  Lawyer,
+  MatterDocument,
+  Review
+} from './state';
 
 /* The player's own side: lawyers of a city, what they cost, what they write, and how good that is. */
 
@@ -332,7 +343,7 @@ function announce(e: Engagement, subject: string, text: string, at: Ms, importan
     category: 'primary',
     important,
     provenance: 'simulated',
-    threadId: `law:matter:${e.id}`,
+    threadId: `law:matter:${e.id}:${hash(subject).toString(36)}`,
     at
   });
 }
@@ -699,10 +710,11 @@ export async function advise(file: LegalCase, why: string | undefined, at: Ms): 
     lane: 'react',
     system: COUNSEL,
     prompt: [
-      `<you>\n${actorCard(actor)}\nQuality of your work: ${quality(lawyer)}.\nHourly rate ${usd(e.hourlyCents)}; retainer left: ${usd(e.trustCents)}.\n</you>`,
+      `<you>\n${actorCard(actor)}\nQuality of your work: ${quality(lawyer)}.\n${terms(e)}\n</you>`,
       `<record>\n${recordOf(file, { for: file.playerIs, room: 4200 })}\n</record>`,
       `Your client is the ${file.playerIs === 'plaintiff' ? 'claimant' : 'defendant'}, ${partyOf(file).name}.`,
       facts,
+      await papersOf(e),
       talk.length > 0 && `<messages>\n${talk.join('\n')}\n</messages>`,
       due.length > 0 && `Due on your side:\n${due.map((d) => `${d.what}, by ${day(d.dueAt)}`).join('\n')}`,
       waiting.length > 0 &&
@@ -923,7 +935,7 @@ function lawyerSays(id: Id, text: string, at: Ms): void {
     );
 }
 
-export function writeToLawyer(id: Id, text: string, files?: { name: string; url: string }[]): void {
+export function writeToLawyer(id: Id, text: string, files?: ClientFile[]): void {
   const e = law.get().engagements[id];
   const lawyer = e && law.get().lawyers[e.lawyerId];
   if (!e || !lawyer || (!text.trim() && !files?.length)) return;
@@ -943,6 +955,8 @@ export function writeToLawyer(id: Id, text: string, files?: { name: string; url:
         name: file.name,
         text: '',
         url: file.url,
+        mime: file.mime,
+        sizeBytes: file.sizeBytes,
         kind: 'upload',
         status: 'none'
       });
@@ -951,6 +965,60 @@ export function writeToLawyer(id: Id, text: string, files?: { name: string; url:
   const minutes = (12 + chaos.float(0, 200)) * (1.7 - lawyer.diligence);
   schedule('law.reply', { engagementId: id }, { in: minutes * MINUTE, key: `law:reply:${id}` });
 }
+
+/** What the client sent, as somebody who opened it knows it. */
+async function papersOf(e: Engagement): Promise<string> {
+  const files = e.documents
+    .filter(({ kind, url }) => kind === 'upload' && url)
+    .slice(-5)
+    .map(({ name, url = '', mime = '', sizeBytes = 0 }) => ({ name, url, mime, sizeBytes }));
+  return files.length
+    ? `The client's papers, which you have:\n${await readFiles(files, { each: 1800, all: 5000 })}`
+    : '';
+}
+
+/** Where the two of them stand, said outright: what was still open before the engagement is in the memory too. */
+const terms = (e: Engagement): string =>
+  e.status === 'proposed'
+    ? 'The engagement letter is not signed yet: be brief, no real work before that.'
+    : `They have been your client since ${day(e.documents.find(({ kind }) => kind === 'engagement')?.signedAt ?? e.at)}: the engagement letter is signed${e.retainerCents > 0 ? `, the retainer of ${usd(e.retainerCents)} is paid` : ''}. ${
+        e.contingency
+          ? `You get ${Math.round(e.contingency * 100)}% of what is won and nothing else.`
+          : `You bill ${usd(e.hourlyCents)} an hour; ${usd(e.trustCents)} of the retainer is left.`
+      }`;
+
+/** Mail to one's lawyer, or an answer to a notice of the portal, stands in the portal like everything else. */
+function tendMailboxes(): void {
+  const open = Object.values(law.get().engagements).filter(({ status }) => status !== 'ended');
+  const wanted = new Set(
+    open.flatMap(({ lawyerId }) => getActor(lawyerId)?.handles.email?.toLowerCase() ?? [])
+  );
+  if (Object.keys(law.get().engagements).length) wanted.add(`notifications@${PORTAL}`);
+  for (const [address, stop] of mailboxes)
+    if (!wanted.has(address)) {
+      stop();
+      mailboxes.delete(address);
+    }
+  for (const address of wanted) {
+    if (mailboxes.has(address)) continue;
+    mailboxes.set(
+      address,
+      handleMailTo(address, ({ threadId, to, text, attachments }) => {
+        const all = Object.values(law.get().engagements).sort((a, b) => b.at - a.at);
+        const addressed = new Set(to.map(({ email }) => email.toLowerCase()));
+        const matter =
+          all.find(({ id }) => threadId.startsWith(`law:matter:${id}`)) ??
+          all.find(
+            ({ lawyerId, status }) =>
+              status !== 'ended' && addressed.has(getActor(lawyerId)?.handles.email?.toLowerCase() ?? '')
+          ) ??
+          all[0];
+        if (matter) writeToLawyer(matter.id, withoutQuote(text), attachments);
+      })
+    );
+  }
+}
+const mailboxes = new Map<string, () => void>();
 
 async function reply(id: Id, at: Ms): Promise<void> {
   const e = law.get().engagements[id];
@@ -969,8 +1037,9 @@ async function reply(id: Id, at: Ms): Promise<void> {
       at: when
     })),
     situation: [
-      `You are the player's lawyer in "${e.matter}" and answer in the client portal, not by formal letter. ${e.status === 'proposed' ? 'The engagement letter is not signed yet: be brief, no real work before that.' : `Every minute is billed at ${usd(e.hourlyCents)} an hour; retainer left ${usd(e.trustCents)}.`} Quality of your judgement: ${quality(lawyer)}.`,
+      `You are the player's lawyer in "${e.matter}" and answer in the client portal, not by formal letter. ${terms(e)} Quality of your judgement: ${quality(lawyer)}.`,
       file && recordOf(file, { for: file.playerIs, room: 2600 }),
+      await papersOf(e),
       file &&
         openDeadlines(file, file.playerIs).length > 0 &&
         `Due: ${openDeadlines(file, file.playerIs)
@@ -1195,7 +1264,11 @@ const patience = async (
 };
 
 export function startCounsel(): Unsubscribe[] {
+  tendMailboxes();
   return [
+    law.subscribe((state, before) => {
+      if (state.engagements !== before.engagements) tendMailboxes();
+    }),
     onTask('law.reply', ({ engagementId }, task) => patience(task, () => reply(engagementId, task.at))),
     onTask('law.revise', ({ engagementId, documentId, notes }, task) =>
       patience(task, () => revise(engagementId, documentId, notes, task.at))

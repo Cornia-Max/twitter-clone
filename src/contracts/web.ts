@@ -274,9 +274,11 @@ export interface WebService {
   setNameservers(domainId: Id, nameservers: string[]): void;
   /** Public DNS, as `dig` sees it right now: propagated records only. */
   dig(host: string, type: DnsRecord['type']): { name: string; type: string; value: string; ttl: number }[];
-  /** True when mail to addresses at this host can be delivered (a live MX record on a domain the player owns). */
+  /** The name of the player's team at Vercel as it stands in its addresses, or null without an account. */
+  vercelTeam?(): string | null;
   /** Opens a site in spite of its certificate from now on, as "Proceed" on Chrome's warning does. */
   proceedTo?(host: string): void;
+  /** True when mail to addresses at this host can be delivered (a live MX record on a domain the player owns). */
   acceptsMail(host: string): boolean;
   /** Why a mailbox on an own domain gets and sends no mail now, or null. */
   mailTrouble?(address: string): string | null;

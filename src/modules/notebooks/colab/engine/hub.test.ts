@@ -26,6 +26,11 @@ describe('models of the Hub in Colab', () => {
     expect(placeOf('/#fileId=https%3A//evil.example/me/tiny.ipynb')).toEqual(placeOf('/'));
   });
 
+  it('starts a new notebook at the address people keep as a bookmark', () => {
+    expect(placeOf('/#create=true')).toEqual({ kind: 'new' });
+    expect(placeOf('/?authuser=0#create=true')).toEqual({ kind: 'new' });
+  });
+
   it('talks to a chat model and lets the others go on writing', () => {
     expect(code(['config.json', 'chat_template.jinja'])).toContain('pipe(messages');
     expect(code(['config.json'])).toContain('pipe("Once upon a time"');

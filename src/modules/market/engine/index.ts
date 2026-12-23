@@ -21,8 +21,8 @@ import type { MarketService } from '@/contracts/holdings';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
 /** Opens a deal and sends the first letter. Whether anyone answers is up to them. */
-export const approach: MarketService['approach'] = ({ companyId, share, bidCents, message }) => {
-  const p = startPursuit({ companyId, share, bidCents });
+export const approach: MarketService['approach'] = ({ companyId, share, bidCents, message, buyerId }) => {
+  const p = startPursuit({ companyId, share, bidCents, buyerId });
   listen(p);
   writeFirst(p, message);
   // What it is worth is known to them long before the player hears back.

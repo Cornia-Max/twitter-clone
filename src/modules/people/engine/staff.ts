@@ -221,6 +221,7 @@ export function changePay(id: Id, salaryCents: Cents, effect?: 'raise'): string 
     change > 0 ? Math.min(15, change * 90) : -Math.min(45, -change * 160 + 8)
   );
   tryService('agency')?.stir({
+    pressing: true,
     actorIds: [e.actorId],
     about: `${playerName()} changed their salary from ${usd(before)} to ${usd(salaryCents)} a year${effect ? ', as they had asked' : ''}.`,
     within: DAY
@@ -236,6 +237,7 @@ export function refuseRaise(id: Id): void {
   shock(id, -0.14, 20, `the raise to ${usd(request.cents)} was refused`);
   noteAbout(e.actorId, `I asked for ${usd(request.cents)} a year and ${playerName()} said no.`, -7);
   tryService('agency')?.stir({
+    pressing: true,
     actorIds: [e.actorId],
     about: `${playerName()} refused the raise to ${usd(request.cents)} they had asked for.`,
     within: 2 * DAY
@@ -249,6 +251,7 @@ export function giveReview(id: Id, text: string): void {
   editFile(id, (f) => void f.reviews.push({ at: clock.now(), text: words }));
   noteAbout(e.actorId, `My performance review from ${playerName()}: "${words.slice(0, 300)}"`, 0, 4);
   tryService('agency')?.stir({
+    pressing: true,
     actorIds: [e.actorId],
     about: `${playerName()} gave them this performance review: "${words.slice(0, 600)}"`,
     within: 6 * HOUR
@@ -425,6 +428,7 @@ export function letGo(id: Id, reason: string, severanceWeeks = 0): void {
       tags: ['jobs', 'layoffs']
     });
   tryService('agency')?.stir({
+    pressing: true,
     actorIds: [
       e.actorId,
       ...activeEmployees()
@@ -512,6 +516,7 @@ function nobodyPays(team: Employee[], day: string, at: Ms): void {
   for (const e of waiting) shock(e.id, -0.2, 20, 'worked for weeks and was never paid', at);
   if (waiting.length)
     tryService('agency')?.stir({
+      pressing: true,
       actorIds: waiting.slice(0, 5).map((e) => e.actorId),
       about: `${currentCompany()?.name} has no payroll. They have worked there for weeks and have not been paid once.`,
       within: 8 * HOUR

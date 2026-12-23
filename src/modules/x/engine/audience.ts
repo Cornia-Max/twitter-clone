@@ -2,7 +2,7 @@ import { chaos } from '@/kernel/rng';
 import { getActor } from '@/world/actors';
 import { accountById, accountOfActor, actorOfAccount, findAccount } from './accounts';
 import { circleOf } from './circles';
-import { castLine, peopleKnown, personOf, pickCast } from './population';
+import { castLine, inPassing, peopleKnown, personOf, pickCast } from './population';
 import { ancestorsOf, mentionsIn, storedPost } from './posts';
 import { isMine, life, relationsOf } from './state';
 import type { Actor } from '@/contracts/actors';
@@ -77,7 +77,7 @@ export async function audienceOfPost(
   const lines = [...people]
     .map(
       ([handle, actor]) =>
-        `${castLine(actor, handle)}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`
+        `${castLine(actor, handle)}${inPassing(chaos)}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`
     )
     .join('\n');
   return { people, lines, mayReply };

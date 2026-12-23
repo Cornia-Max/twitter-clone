@@ -153,6 +153,30 @@ EXPORT(matmul) void matmul(const Array *a, const Array *b, Array *out, float *sc
   }
 }
 
+/* The same for matrices without gaps, as the helpers in public/py/crew.js get them. */
+EXPORT(products) void products(const float *a, const float *b, float *out, int batch, int m, int k, int n,
+                               float *scratch) {
+  for (int i = 0; i < batch * m * n; i++) out[i] = 0;
+  for (int z = 0; z < batch; z++)
+    gemm(a + z * m * k, k, 1, b + z * k * n, n, 1, out + z * m * n, n, m, k, n, scratch);
+}
+
+/* Part of a product whose matrices lie anywhere in memory; strides in elements. */
+EXPORT(product) void product(const float *a, int ars, int acs, const float *b, int brs, int bcs, float *out, int ldc,
+                             int m, int k, int n, float *scratch) {
+  gemm(a, ars, acs, b, brs, bcs, out, ldc, m, k, n, scratch);
+}
+
+/* Copies a matrix with any strides to one without gaps. */
+EXPORT(gather) void gather(const float *a, int rs, int cs, int m, int n, float *out) {
+  for (int i = 0; i < m; i++, a += rs, out += n) {
+    int j = 0;
+    if (cs == 1)
+      for (; j + 4 <= n; j += 4) wasm_v128_store(out + j, wasm_v128_load(a + j));
+    for (; j < n; j++) out[j] = a[j * cs];
+  }
+}
+
 /* ------------------------------------------------ elementary functions -------------------------------------------- */
 
 static inline vf vexp(vf given) {
@@ -328,6 +352,106 @@ EXPORT(softmax) void softmax(const Array *x, Array *out) {
   }
 }
 
+static inline float lanes(vf x) {
+  return wasm_f32x4_extract_lane(x, 0) + wasm_f32x4_extract_lane(x, 1) + wasm_f32x4_extract_lane(x, 2) +
+         wasm_f32x4_extract_lane(x, 3);
+}
+
+/* Gradient of softmax: y * (g - sum(g * y)) * scale per row. */
+EXPORT(softmax_grad) void softmax_grad(const Array *g, const Array *y, float scale, Array *out) {
+  int n = y->dims[y->nd - 1], rows = n ? size_of(y) / n : 0;
+  for (int r = 0; r < rows; r++) {
+    const float *gd = g->data + r * n, *yd = y->data + r * n;
+    float *o = out->data + r * n, sum = 0;
+    vf total = SPLAT(0), sc = SPLAT(scale);
+    int i = 0;
+    for (; i + 4 <= n; i += 4) total = MADD(wasm_v128_load(gd + i), wasm_v128_load(yd + i), total);
+    for (; i < n; i++) sum += gd[i] * yd[i];
+    sum += lanes(total);
+    vf vs = SPLAT(sum);
+    for (i = 0; i + 4 <= n; i += 4)
+      wasm_v128_store(o + i, wasm_f32x4_mul(wasm_f32x4_mul(wasm_v128_load(yd + i), sc),
+                                            wasm_f32x4_sub(wasm_v128_load(gd + i), vs)));
+    for (; i < n; i++) o[i] = yd[i] * scale * (gd[i] - sum);
+  }
+}
+
+/* Attention weights from raw scores, in place: softmax(scores * scale), with nothing from the future when `causal`. */
+EXPORT(attend) void attend(Array *x, float scale, int causal) {
+  int n = x->dims[x->nd - 1], m = x->dims[x->nd - 2], rows = n ? size_of(x) / n : 0;
+  for (int r = 0; r < rows; r++) {
+    float *o = x->data + r * n, top = -__builtin_inff(), sum = 0;
+    int seen = causal ? MIN(n, r % m + 1) : n, bad = 0, i = 0;
+    for (; i < seen; i++) {
+      o[i] *= scale;
+      top = o[i] > top ? o[i] : top;
+      bad |= o[i] != o[i];
+    }
+    for (i = seen; i < n; i++) o[i] = 0;
+    if (bad || !(top > -3.4e38f && top < 3.4e38f)) {
+      for (i = 0; i < n; i++) ((int32_t *)o)[i] = 0x7fc00000;
+      continue;
+    }
+    vf shift = SPLAT(top), total = SPLAT(0), low = SPLAT(-87);
+    for (i = 0; i + 4 <= seen; i += 4) {
+      vf d = wasm_f32x4_sub(wasm_v128_load(o + i), shift);
+      vf y = wasm_v128_andnot(vexp(d), wasm_f32x4_lt(d, low));
+      total = wasm_f32x4_add(total, y);
+      wasm_v128_store(o + i, y);
+    }
+    for (; i < seen; i++) {
+      vf d = SPLAT(o[i] - top);
+      o[i] = wasm_f32x4_extract_lane(wasm_v128_andnot(vexp(d), wasm_f32x4_lt(d, low)), 0);
+      sum += o[i];
+    }
+    sum = 1 / (sum + lanes(total));
+    vf inv = SPLAT(sum);
+    for (i = 0; i + 4 <= seen; i += 4) wasm_v128_store(o + i, wasm_f32x4_mul(wasm_v128_load(o + i), inv));
+    for (; i < seen; i++) o[i] *= sum;
+  }
+}
+
+/* Gradients of layer normalisation. `w`, `gx`, `gw` and `gb` may be missing; gw and gb are zeroed by the caller. */
+EXPORT(layer_norm_grad) void layer_norm_grad(const Array *g, const Array *w, const Array *xhat, const Array *inv, int n,
+                                             Array *gx, Array *gw, Array *gb) {
+  int rows = size_of(xhat) / n;
+  const float *wd = w ? w->data : 0;
+  for (int r = 0; r < rows; r++) {
+    const float *gd = g->data + r * n, *hd = xhat->data + r * n;
+    int i = 0;
+    if (gw || gb) {
+      float *ws = gw ? gw->data : 0, *bs = gb ? gb->data : 0;
+      for (; i + 4 <= n; i += 4) {
+        vf gr = wasm_v128_load(gd + i);
+        if (ws) wasm_v128_store(ws + i, MADD(gr, wasm_v128_load(hd + i), wasm_v128_load(ws + i)));
+        if (bs) wasm_v128_store(bs + i, wasm_f32x4_add(gr, wasm_v128_load(bs + i)));
+      }
+      for (; i < n; i++) {
+        if (ws) ws[i] += gd[i] * hd[i];
+        if (bs) bs[i] += gd[i];
+      }
+    }
+    if (!gx) continue;
+    float *o = gx->data + r * n, mean = 0, along = 0;
+    vf vm = SPLAT(0), va = SPLAT(0);
+    for (i = 0; i + 4 <= n; i += 4) {
+      vf s = wasm_v128_load(gd + i);
+      if (wd) s = wasm_f32x4_mul(s, wasm_v128_load(wd + i));
+      vm = wasm_f32x4_add(vm, s), va = MADD(s, wasm_v128_load(hd + i), va);
+      wasm_v128_store(o + i, s);
+    }
+    for (; i < n; i++) o[i] = wd ? gd[i] * wd[i] : gd[i], mean += o[i], along += o[i] * hd[i];
+    mean = (mean + lanes(vm)) / n, along = (along + lanes(va)) / n;
+    float s = inv->data[r];
+    vf vmean = SPLAT(mean), valong = SPLAT(-along), vs = SPLAT(s);
+    for (i = 0; i + 4 <= n; i += 4) {
+      vf y = MADD(valong, wasm_v128_load(hd + i), wasm_f32x4_sub(wasm_v128_load(o + i), vmean));
+      wasm_v128_store(o + i, wasm_f32x4_mul(y, vs));
+    }
+    for (; i < n; i++) o[i] = (o[i] - mean - along * hd[i]) * s;
+  }
+}
+
 /* xhat = (x - mean) / sqrt(var + eps), inv = 1 / sqrt(var + eps) per row. */
 EXPORT(standardize) void standardize(const Array *x, int n, float eps, Array *xhat, Array *inv) {
   int rows = size_of(x) / n;
@@ -394,5 +518,52 @@ EXPORT(adam) void adam(Array *p, const Array *g, Array *m, Array *v, float b1, f
     md[i] = b1 * md[i] + (1 - b1) * gr;
     vd[i] = b2 * vd[i] + (1 - b2) * gr * gr;
     pd[i] = pd[i] * keep - step * md[i] / (__builtin_sqrtf(vd[i]) / root_bias + eps);
+  }
+}
+
+/* -------------------------------------------------- random numbers ------------------------------------------------ */
+
+/* The state of numpy's MT19937, which has the stream of PyTorch's CPU generator. */
+typedef struct {
+  uint32_t key[624];
+  int32_t pos;
+} Twister;
+
+static void twist(Twister *t) {
+  uint32_t *k = t->key;
+#define STEP(i, next, far)                                                                                             \
+  {                                                                                                                    \
+    uint32_t y = (k[i] & 0x80000000u) | (k[next] & 0x7fffffffu);                                                       \
+    k[i] = k[far] ^ (y >> 1) ^ (-(y & 1) & 0x9908b0dfu);                                                               \
+  }
+  for (int i = 0; i < 227; i++) STEP(i, i + 1, i + 397)
+  for (int i = 227; i < 623; i++) STEP(i, i + 1, i - 227)
+  STEP(623, 0, 396)
+#undef STEP
+  t->pos = 0;
+}
+static inline uint32_t word(Twister *t) {
+  if (t->pos >= 624) twist(t);
+  uint32_t y = t->key[t->pos++];
+  y ^= y >> 11;
+  y ^= (y << 7) & 0x9d2c5680u;
+  y ^= (y << 15) & 0xefc60000u;
+  return y ^ (y >> 18);
+}
+
+/* Uniform in [0, 1) with 24 bits, one word each. */
+EXPORT(uniform) void uniform(Twister *t, float *out, int n) {
+  for (int i = 0; i < n; i++) out[i] = (float)(word(t) & 0xffffffu) * 0x1p-24f;
+}
+
+/* out = x * value where a uniform double is below p, else 0; mask gets value or 0. Two words each. */
+EXPORT(drop) void drop(Twister *t, const Array *x, double p, float value, Array *mask, Array *out) {
+  int n = size_of(x);
+  uint64_t limit = (uint64_t)__builtin_ceil(p * 0x1p53);
+  for (int i = 0; i < n; i++) {
+    uint64_t high = word(t), r = (high << 32 | word(t)) & 0x1fffffffffffffull;
+    float m = r < limit ? value : 0;
+    mask->data[i] = m;
+    out->data[i] = x->data[i] * m;
   }
 }

@@ -10,7 +10,8 @@ import { openaiApi } from './dev/openai-api';
 import { startGrants } from './grants';
 import { startBuilding } from './inside/build';
 import { startDoors } from './inside/doors';
-import { startSiteWork } from './inside/change';
+import { carryOutAll, startSiteWork } from './inside/change';
+import { startOpening } from './inside/open';
 import { startLaunches } from './inside/launch';
 import { startLineup } from './inside/lineup';
 import { startPeople } from './people';
@@ -83,6 +84,7 @@ export function start(): () => void {
     startLaunches(),
     startLineup(),
     startSiteWork(),
+    startOpening(carryOutAll),
     ...startBuilding(),
     startApis(),
     ...startDesks(),

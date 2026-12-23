@@ -207,13 +207,19 @@ const casePowers = (actor: Actor): Power[] =>
     .flatMap(movesIn);
 
 export function powersFor(actor: Actor): Power[] {
-  return [
-    ...casePowers(actor),
-    ...counselPowers(actor),
-    ...(orgOf(actor) || isAuthorityActor(actor) ? authorityPowers(actor) : []),
-    ...claimPowers(actor),
-    ...joinPowers(actor)
-  ];
+  return [...claimPowers(actor), ...joinPowers(actor)];
 }
 
-export const startPowers = (): Unsubscribe => grantPowers('law', powersFor);
+export const startPowers = (): Unsubscribe[] => [
+  grantPowers('law', powersFor),
+  // The moves of a running case, what one's own lawyer can do and what an office is there for are never crowded out by other things.
+  grantPowers(
+    'law.case',
+    (actor) => [
+      ...casePowers(actor),
+      ...counselPowers(actor),
+      ...(orgOf(actor) || isAuthorityActor(actor) ? authorityPowers(actor) : [])
+    ],
+    { always: true }
+  )
+];

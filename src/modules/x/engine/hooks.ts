@@ -7,7 +7,7 @@ import { canMessage, conversationOf, markRead, messagesOf, sendMessage } from '.
 import { backAt, extendFeed, refillFeed, renewFeed, showPending, topicTimeline } from './feed';
 import { stillGrowing } from './metrics';
 import { casesAgainst, postingBlock } from './moderation';
-import { countViews, fetchArticle, fetchPost, GONE, loadCard, repliesTo, viewPost } from './posts';
+import { countViews, fetchArticle, fetchPost, GONE, loadCard, quotesOf, repliesTo, viewPost } from './posts';
 import { openProfile } from './profiles';
 import { matchAccounts, runSearch, searchKey, searchPosts, suggest } from './search';
 import {
@@ -42,8 +42,8 @@ import {
   xSettings
 } from './state';
 import { fillFeed, fillTopic } from './sync';
-import { enliven, showMore } from './threads';
-import { mayShowMore } from './waves';
+import { enliven, showMore, showQuotes } from './threads';
+import { mayShowMore, quotesKey } from './waves';
 import { openTimeline, partOf, readOn } from './timeline';
 import { mixTrends, refreshTrends, worldTrends } from './trends';
 import type { Id, MediaItem } from '@/contracts/common';
@@ -187,7 +187,10 @@ export function useProfile(handle: string): ProfileView {
     account,
     relation,
     messaging,
-    loading: !known && !absent && !trouble,
+    // Of somebody whose posts are being written nobody says that there are none.
+    loading:
+      !trouble &&
+      ((!known && !absent) || (account?.provenance === 'fictional' && (busy || !account.fleshedOut))),
     missing: !known && !busy && absent,
     trouble,
     retry: useCallback(() => void openProfile(wanted, true), [wanted])
@@ -426,7 +429,7 @@ export function useThread(id: Id, order: ReplyOrder = 'relevant'): ThreadState {
   const more = useBusy(`more:${id}`);
   const answers = view.groups.length + view.hidden.length + view.concealed.length;
   const opened = life.use((s) => s.more[id] ?? 0);
-  const left = !!post && answers > 0 && post.metrics.replies > answers && mayShowMore(opened);
+  const left = !!post && post.metrics.replies > answers && mayShowMore(opened);
   return {
     ...view,
     post,
@@ -438,6 +441,30 @@ export function useThread(id: Id, order: ReplyOrder = 'relevant'): ThreadState {
     more: { ...more, left, show: useCallback(() => void showMore(id), [id]) },
     retry: useCallback(() => void fetchPost(id, undefined, true), [id])
   };
+}
+
+/** Who showed a post to their followers. They are written when somebody wants to read them. */
+export function useQuotes(id: Id): {
+  ids: Id[];
+  left: boolean;
+  busy: boolean;
+  trouble?: string;
+  show: () => void;
+} {
+  useXVisible();
+  const post = usePost(id);
+  const now = useNow(10 * SECOND);
+  const ids = posts.use(() => quotesOf(id, now).map((one) => one.id));
+  const key = quotesKey(id);
+  const { busy, trouble } = useBusy(key);
+  const opened = life.use((s) => s.more[key] ?? 0);
+  const left = !!post && post.metrics.quotes > ids.length && mayShowMore(opened);
+  const show = useCallback(() => void showQuotes(id), [id]);
+  const empty = left && !ids.length && !busy && !trouble;
+  useEffect(() => {
+    if (empty) show();
+  }, [empty, show]);
+  return { ids, left, busy, trouble, show };
 }
 
 /** The article on a post, with the rest of it when only its beginning is known. */

@@ -5,13 +5,19 @@ import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { vfs } from '@/kernel/vfs';
 import { completeInstall, isInstalled, openApp, openUrl, toast } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
+import { getBrand } from '@/ui/brands';
 import { Menu } from '@/ui/menu';
+import { formOf, insideOf, nameIn, recordOf, sheetFor } from '@/world/companies';
+import { seatOf } from '@/world/companies/papers';
 import { companies } from '@/world/company';
 import { money, usd } from '@/world/money';
+import { useMovedTo } from '@/world/offices';
 import { useActors } from './people';
 import { actFor, drawLogo, legalNameOf, plainName, register, setCompanyLogo } from '../engine';
 import { letterLogo } from '../engine/logo';
 import { desk } from '../engine/state';
+import { startAmerican } from '../engine/abroad';
+import { BankMark, Banks, Cards, Duties, Progress, Rules } from './abroad/home';
 import { faceOf } from './face';
 import { LogoButton } from './logo-button';
 import { LegalPart } from './legal/part';
@@ -29,7 +35,7 @@ import type { Id } from '@/contracts/common';
 
 const day = (at: number): string => new Date(at).toLocaleDateString('en-US', { dateStyle: 'medium' });
 
-type Open = 'logo' | 'name' | 'close' | 'switch' | null;
+type Open = 'logo' | 'name' | 'close' | 'switch' | 'banks' | 'cards' | null;
 
 export function Home({
   company,
@@ -50,10 +56,27 @@ export function Home({
   const filings = office?.filings(company.id) ?? [];
   const papers = office?.papers(company.id) ?? [];
   const dues = office?.dues(company.id) ?? [];
-  const steps = stepsOf(company);
+  const sheet = sheetFor(company);
+  const steps = stepsOf(company).map((step) =>
+    sheet && step.id === 'bank'
+      ? {
+          ...step,
+          brand: '',
+          open: () => setOpen('banks')
+        }
+      : sheet && step.id === 'payments' && !step.done && sheet.cards.stripe !== 'yes'
+        ? {
+            ...step,
+            detail: `Stripe does not work for companies in ${insideOf(sheet)}`,
+            open: () => setOpen('cards')
+          }
+        : step
+  );
   const accounts = accountsFor(company);
   const people = useActors(currentId === company.id);
   const closed = company.status === 'dissolved';
+  // Its register keeps the address it was founded with; where it sits is another matter once it has moved.
+  const moved = useMovedTo(company.id);
   const running = company.status === 'active' || company.status === 'delinquent';
   const acting = items[currentId ?? ''];
   const shares = company.holders.reduce((sum, h) => sum + h.shares, 0);
@@ -92,10 +115,11 @@ export function Home({
             }
             items={[
               running && { label: 'Change the name', onSelect: () => setOpen('name') },
-              !!company.fileNumber && {
-                label: 'Public record in Delaware',
-                onSelect: () => openUrl(`https://corp.delaware.gov/entity/${company.fileNumber}`)
-              },
+              !!company.fileNumber &&
+                !sheet && {
+                  label: 'Public record in Delaware',
+                  onSelect: () => openUrl(`https://corp.delaware.gov/entity/${company.fileNumber}`)
+                },
               { label: 'Run a company that exists', onSelect: () => navigate('/run') },
               { label: 'New company', onSelect: () => navigate('/new') },
               running && 'divider',
@@ -128,11 +152,18 @@ export function Home({
                   {company.legalName}
                 </h1>
                 <p className={cn('mt-1 text-[14px] leading-5', QUIET)}>
-                  {pending ? 'A change is with Delaware' : STATUS[company.status]}
-                  {company.fileNumber && `, file number ${company.fileNumber}`}
+                  {pending ? `A change is with ${sheet?.register ?? 'Delaware'}` : STATUS[company.status]}
+                  {sheet && `, ${formOf(sheet, company.form).short} in ${insideOf(sheet)}`}
+                  {company.fileNumber &&
+                    `, ${sheet?.numbers.register ?? 'file number'} ${company.fileNumber}`}
                 </p>
                 {company.ein && (
                   <p className={cn('text-[14px] leading-5 tabular-nums', QUIET)}>Tax number {company.ein}</p>
+                )}
+                {sheet && !company.ein && recordOf(company.id)?.taxNumber && (
+                  <p className={cn('text-[14px] leading-5 tabular-nums', QUIET)}>
+                    {sheet.numbers.tax} {recordOf(company.id)?.taxNumber}
+                  </p>
                 )}
               </div>
             </div>
@@ -147,8 +178,10 @@ export function Home({
           </div>
 
           <div className='space-y-3 @3xl/company:pt-3'>
-            {!closed && <LegalPart company={company} open={() => navigate(`/c/${company.id}/legal`)} />}
+            <Progress company={company} Part={Part} />
+            <Duties company={company} Part={Part} />
             {running && <AutopilotPart companyId={company.id} open={navigate} />}
+            {!closed && <LegalPart company={company} open={() => navigate(`/c/${company.id}/legal`)} />}
             {running && (
               <Part title={undone.length ? 'What comes next' : 'Everything is set up'}>
                 {[...undone, ...steps.filter(({ done }) => done)].map((step) => (
@@ -164,7 +197,11 @@ export function Home({
                           className='rounded-[12px]'
                         />
                         <span className='absolute right-0 bottom-0 rounded-[8px] bg-white p-0.5 dark:bg-[#1a1d23]'>
-                          <BrandLogo brand={step.brand} variant='tile' size={18} />
+                          {step.brand ? (
+                            <BrandLogo brand={step.brand} variant='tile' size={18} />
+                          ) : (
+                            <BankMark name='' small />
+                          )}
                         </span>
                       </span>
                     }
@@ -209,20 +246,28 @@ export function Home({
                 {accounts.map((account) => (
                   <Row
                     key={account.id}
-                    icon={<BrandLogo brand={account.institution} variant='tile' size={36} />}
+                    icon={
+                      getBrand(account.institution) ? (
+                        <BrandLogo brand={account.institution} variant='tile' size={36} />
+                      ) : (
+                        <BankMark name={account.name} />
+                      )
+                    }
                     title={usd(account.balanceCents)}
                     detail={account.name}
                     onClick={() =>
                       account.institution === 'stripe'
                         ? openApp('stripe')
-                        : openApp('bank', `/account/${account.id}`)
+                        : sheet
+                          ? setOpen('banks')
+                          : openApp('bank', `/account/${account.id}`)
                     }
                   />
                 ))}
               </Part>
             )}
 
-            {dues.length > 0 && (
+            {!sheet && dues.length > 0 && (
               <Part title='To pay'>
                 {dues.map((one) => (
                   <Row
@@ -297,10 +342,22 @@ export function Home({
               )}
               <Row
                 title='Founded'
-                detail={`${day(company.incorporatedAt ?? company.filedAt)} in ${company.state}`}
+                detail={`${day(company.incorporatedAt ?? company.filedAt)} in ${sheet ? insideOf(sheet) : company.state}`}
               />
-              {company.address && <Row title='Address' detail={company.address} />}
-              {!closed && office && (
+              {company.address && (
+                <Row
+                  title='Address'
+                  detail={sheet && !moved ? seatOf(company) : company.address}
+                  {...(running && {
+                    end: <span className='shrink-0 text-[15px] font-medium'>Move</span>,
+                    onClick: () => {
+                      if (!isInstalled('admin')) completeInstall('admin');
+                      openApp('admin', `/${company.domain ?? company.id}/offices`);
+                    }
+                  })}
+                />
+              )}
+              {!closed && !sheet && office && (
                 <Row
                   title='Every year'
                   detail={office
@@ -313,11 +370,24 @@ export function Home({
                 />
               )}
             </Part>
+            {sheet && <Rules sheet={sheet} Part={Part} />}
           </div>
         </div>
       </div>
 
       {open === 'switch' && <Switcher at={company.id} go={navigate} onClose={() => setOpen(null)} />}
+      {open === 'banks' && <Banks company={company} onClose={() => setOpen(null)} />}
+      {open === 'cards' && sheet && (
+        <Cards
+          sheet={sheet}
+          onClose={() => setOpen(null)}
+          onOpen={() => {
+            setOpen(null);
+            startAmerican(company);
+            navigate('/new');
+          }}
+        />
+      )}
       {open === 'name' && <Rename company={company} onClose={() => setOpen(null)} />}
       {open === 'close' && <Close company={company} onClose={() => setOpen(null)} />}
       {due && <PayDue company={company} due={due} onClose={() => setDue(null)} />}
@@ -356,9 +426,11 @@ function Rename({ company, onClose }: { company: Company; onClose: () => void })
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [trouble, setTrouble] = useState('');
-  const check = useNameCheck(name, kind, company.id);
+  const sheet = sheetFor(company);
+  const abroad = sheet && { sheet, form: company.form };
+  const check = useNameCheck(name, kind, company.id, abroad);
   const total = sumOf(register()?.cost('amendment', company.id) ?? []);
-  const legal = legalNameOf(name, kind);
+  const legal = sheet ? nameIn(sheet, formOf(sheet, company.form), name) : legalNameOf(name, kind);
   return (
     <Sheet title='Change the name' onClose={onClose} className='px-6'>
       <p className={cn('text-[15px] leading-[21px]', QUIET)}>
@@ -377,7 +449,7 @@ function Rename({ company, onClose }: { company: Company; onClose: () => void })
           FILL
         )}
       />
-      <Verdict typed={name} kind={kind} check={check} />
+      <Verdict typed={name} kind={kind} check={check} abroad={abroad} />
       {trouble && (
         <p role='alert' className='mt-2 text-[14px] text-[#b3261e] dark:text-[#ffb4ab]'>
           {trouble}
@@ -397,7 +469,7 @@ function Rename({ company, onClose }: { company: Company; onClose: () => void })
             .then((result) => {
               setBusy(false);
               if (!result.ok) return setTrouble(result.message);
-              toast(`Delaware is changing it to ${legal}`);
+              toast(`${sheet?.register ?? 'Delaware'} is changing it to ${legal}`);
               onClose();
             });
         }}

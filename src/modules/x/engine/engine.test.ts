@@ -497,7 +497,7 @@ describe('living network', () => {
       text: 'my cat learned to open the fridge',
       at: clock.now() - 5 * HOUR
     });
-    putPosts([post]);
+    putPosts([{ ...post, metrics: { ...post.metrics, replies: 20 } }]);
     const asked = vi.fn();
     world.answer = ({ prompt }) => {
       asked();

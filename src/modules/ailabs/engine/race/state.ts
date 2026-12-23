@@ -1,7 +1,7 @@
 import { createSlice } from '@/kernel/slice';
 import type { Capability, Id, Ms } from '@/contracts/common';
 import type { DataCredit } from '@/contracts/mirror';
-import type { LabModel, TestResult } from '@/contracts/race';
+import type { LabModel, OpenLicense, TestResult } from '@/contracts/race';
 import type { TestCurve } from './capability';
 
 /** What its maker, or somebody who tested it, changed about a model in this world. */
@@ -9,6 +9,9 @@ export interface Change {
   inputPerMUsd?: number;
   outputPerMUsd?: number;
   retiredAt?: Ms;
+  openWeights?: true;
+  license?: OpenLicense;
+  params?: number;
   at: Ms;
 }
 
@@ -79,6 +82,9 @@ export function allModels(): LabModel[] {
             inputPerMUsd: change.inputPerMUsd ?? model.inputPerMUsd,
             outputPerMUsd: change.outputPerMUsd ?? model.outputPerMUsd,
             retiredAt: change.retiredAt ?? model.retiredAt,
+            openWeights: change.openWeights ?? model.openWeights,
+            license: change.license ?? model.license,
+            params: change.params ?? model.params,
             changedAt: change.at
           }
         : model;

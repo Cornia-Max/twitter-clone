@@ -84,7 +84,7 @@ export const inWorld = (text: string): string =>
     .split('\n')
     .filter(
       (line) =>
-        !/mirrorworld|simulated (bank )?document|has no legal effect|not an identity document|^\s*(was not )?issued by any authority|^\d+ \/ \d+$/i.test(
+        !/mirrorworld|^\s*simulated( paper)?\s*$|simulated (bank )?document|not a document of the real|made inside a game|worth nothing outside|^\s*(the real )?organisation\.?\s*$|has no legal effect|not an identity document|^\s*(was not )?issued by any authority|^\d+ \/ \d+$/i.test(
           line
         )
     )

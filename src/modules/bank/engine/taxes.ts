@@ -2,6 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
+import { isAmerican } from '@/world/companies';
 import { deliverEmail } from '@/world/comms';
 import { currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
@@ -36,7 +37,10 @@ const DEDUCTIBLE: TxnCategory[] = [
 ];
 
 const isCorporation = (): boolean => {
-  const type = currentCompany()?.type;
+  const company = currentCompany();
+  // A company of another country files at home, see src/world/companies.
+  if (!company || !isAmerican(company)) return false;
+  const { type } = company;
   return type === 'C Corporation' || type === 'Public Benefit Corporation';
 };
 

@@ -7,14 +7,16 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { BrainError } from '@/brain';
 import { vfsUrl } from '@/ui/media-url';
-import { companies } from '@/world/company';
+import { sheetFor } from '@/world/companies';
+import { abroadTaxLine } from './abroad-kinds';
 import { notify } from '@/world/comms';
 import { record } from '@/world/journal';
 import { charge } from '@/world/money';
 import { playerName } from '@/world/player';
 import { idCards, logoFor } from './art';
-import { businessAddress, homeAddress, longDay, ownersOf, signerOf } from './facts';
+import { businessAddress, companyById, homeAddress, longDay, ownersOf, signerOf } from './facts';
 import { kindOf } from './kinds';
+import { isOrganisation } from './organisation';
 import { printPaper } from './print';
 import { answerTo, cabinet, keepPaper, signatureOf } from './state';
 import { inWorld, pdfText } from './text';
@@ -131,6 +133,10 @@ export function lineOf(company: Company, kind: Kind): Line {
 
 /* --------------------------------------------------- keeping ------------------------------------------------------ */
 
+/** The page of the Company app with the papers of a company. */
+export const legalPath = (companyId: Id): string =>
+  isOrganisation({ id: companyId }) ? `/org/${encodeURIComponent(companyId)}/legal` : `/c/${companyId}/legal`;
+
 const fileName = (text: string): string =>
   text
     .replace(/[\\/:*?"<>|]+/g, ' ')
@@ -146,8 +152,9 @@ export const folderOf = (company: Company): string => {
 async function save(company: Company, title: string, bytes: Uint8Array): Promise<string> {
   const path = `${folderOf(company)}/${fileName(title).slice(0, 90)}.pdf`;
   await vfs.write('phone', path, bytes);
-  // Drive holds a second copy, for whoever loses a phone.
-  await vfs.write('drive', path.replace('/Documents', ''), bytes).catch(() => undefined);
+  // Drive holds a second copy, for whoever loses a phone. It is the player's own: papers of an organisation stay out.
+  if (!isOrganisation(company))
+    await vfs.write('drive', path.replace('/Documents', ''), bytes).catch(() => undefined);
   return vfsUrl('phone', path);
 }
 
@@ -163,7 +170,7 @@ export async function letterhead(company: Company): Promise<PaperDoc['from']> {
     lines: [
       businessAddress(company),
       company.domain ?? (me ? `x.com/${me.handle}` : ''),
-      company.ein ? `EIN ${company.ein}` : ''
+      company.ein ? `EIN ${company.ein}` : (abroadTaxLine(company) ?? '')
     ]
   };
 }
@@ -180,6 +187,10 @@ export const mySignature = (company: Company, at: Ms): Signature => {
 };
 
 /* --------------------------------------------------- making ------------------------------------------------------- */
+
+/** Papers of an organisation the player did not found are marked on every page, whoever is said to have made them. */
+const printed = (company: Company, doc: PaperDoc): Uint8Array =>
+  printPaper(isOrganisation(company) ? { ...doc, game: company.name } : doc);
 
 const working = new Map<string, Promise<Paper>>();
 /** The same tap twice makes one paper. */
@@ -208,9 +219,9 @@ export interface Wish {
 /** Makes a paper of the company's own, or finds the one on file. Signs it when it is one that is signed. */
 export const makePaper = (companyId: Id, wish: Wish): Promise<Paper> =>
   once(`${companyId}:${wish.kind}:${wish.title ?? ''}:${wish.brief ?? ''}`, async () => {
-    const company = companies.get().items[companyId];
+    const company = companyById(companyId);
     if (!company) throw new Error('This company does not exist any more.');
-    const kind = kindOf(wish.kind);
+    const kind = kindOf(wish.kind, company);
     const at = clock.now();
     if (kind?.by === 'register') {
       const paper = filed(company, kind);
@@ -253,7 +264,7 @@ export const makePaper = (companyId: Id, wish: Wish): Promise<Paper> =>
       if (written.other) doc.signatures = [{ name: written.other, open: true }];
     }
     if (signed) doc.signatures = [signature, ...(doc.signatures ?? [])];
-    const bytes = printPaper(doc);
+    const bytes = printed(company, doc);
     const url = await save(company, title, bytes);
     return keepPaper({
       companyId,
@@ -286,7 +297,7 @@ export async function orderPaper(
   input: OrderInput,
   source: PaySource | null
 ): Promise<Ordered> {
-  const company = companies.get().items[companyId];
+  const company = companyById(companyId);
   if (!company) return { ok: false, message: 'This company does not exist any more.' };
   if (
     Object.values(cabinet.get().orders).some(
@@ -308,25 +319,31 @@ export async function orderPaper(
         title: input.title,
         issuer: input.issuer,
         number: sold.number,
-        until: clock.now() + kindOf(input.kind)!.lasts!,
+        until: clock.now() + kindOf(input.kind, company)!.lasts!,
         url: await save(company, input.title, bytes),
         sizeBytes: bytes.length,
-        made: stampOf(company, kindOf(input.kind)),
+        made: stampOf(company, kindOf(input.kind, company)),
         text: inWorld(await pdfText(bytes))
       })
     };
   }
   if (input.costCents > 0) {
-    if (!source) return { ok: false, message: 'Choose how to pay.' };
-    const paid = charge({
-      source,
-      amountCents: input.costCents,
-      merchant: input.issuer.toUpperCase().slice(0, 30),
-      memo: `${input.title}: ${company.legalName}`,
-      category: 'legal',
-      ref: `paper:${input.kind}`
-    });
-    if (!paid.ok) return { ok: false, message: paid.message };
+    const memo = `${input.title}, ${input.issuer}`;
+    if (isOrganisation(company)) {
+      const paid = tryService('hq')?.book({ companyId, cents: -input.costCents, what: memo, kind: 'legal' });
+      if (!paid) return { ok: false, message: `${company.name} does not have the money for this.` };
+    } else if (!source) return { ok: false, message: 'Choose how to pay.' };
+    const paid = source
+      ? charge({
+          source,
+          amountCents: input.costCents,
+          merchant: input.issuer.toUpperCase().slice(0, 30),
+          memo: `${input.title}: ${company.legalName}`,
+          category: 'legal',
+          ref: `paper:${input.kind}`
+        })
+      : undefined;
+    if (paid && !paid.ok) return { ok: false, message: paid.message };
   }
   const at = clock.now();
   const order: PaperOrder = {
@@ -341,7 +358,7 @@ export async function orderPaper(
     dueAt: at + input.waits
   };
   cabinet.set((s) => void (s.orders[order.id] = order));
-  if (kindOf(input.kind)?.issue && input.waits === 0) {
+  if (kindOf(input.kind, company)?.issue && input.waits === 0) {
     const paper = await issue(order);
     return { ok: true, paper };
   }
@@ -352,14 +369,14 @@ export async function orderPaper(
 
 /** Prints what was ordered. Undefined when they said no. */
 async function issue(order: PaperOrder, at: Ms = clock.now()): Promise<Paper | undefined> {
-  const company = companies.get().items[order.companyId];
+  const company = companyById(order.companyId);
   const done = (refused?: string): void =>
     cabinet.set((s) => {
       if (refused) s.orders[order.id] = { ...order, refused };
       else delete s.orders[order.id];
     });
   if (!company) return void done();
-  const kind = kindOf(order.kind);
+  const kind = kindOf(order.kind, company);
   const number = String(rng(`paper:${order.id}`).int(10_000_000, 99_999_999));
   let doc: PaperDoc;
   let until = kind?.lasts && at + kind.lasts;
@@ -372,7 +389,7 @@ async function issue(order: PaperOrder, at: Ms = clock.now()): Promise<Paper | u
     doc = answer.doc;
     until = answer.months ? at + answer.months * 30 * DAY : undefined;
   }
-  const bytes = printPaper(doc);
+  const bytes = printed(company, doc);
   const paper = keepPaper({
     companyId: order.companyId,
     kind: order.kind,
@@ -399,13 +416,20 @@ export const dropOrder = (id: Id): void => cabinet.set((s) => void delete s.orde
 export async function issuedCopies(
   company: Company
 ): Promise<{ title: string; issuer: string; text: string }[]> {
+  const sheet = sheetFor(company);
   const register = tryService('register')?.papers(company.id) ?? [];
   const copies = await Promise.all(
     register
-      .filter(({ name }) => /^certificate|ein\.pdf$/.test(name))
+      .filter(({ name }) => /^certificate|^register-extract|^tax-number|ein\.pdf$/.test(name))
       .map(async ({ title, name, url }) => ({
         title,
-        issuer: /ein/.test(name) ? 'the IRS' : 'the State of Delaware',
+        issuer: sheet
+          ? name.startsWith('tax')
+            ? sheet.taxOffice
+            : sheet.register
+          : /ein/.test(name)
+            ? 'the IRS'
+            : 'the State of Delaware',
         text: inWorld(await pdfText(dataOf(url)))
       }))
   );
@@ -413,6 +437,17 @@ export async function issuedCopies(
     companyId === company.id && issuer && text ? [{ title, issuer, text }] : []
   );
   return [...copies, ...issued];
+}
+
+/** The papers of an organisation go with the job. */
+export async function dropCabinet({ id, name }: { id: Id; name: string }): Promise<void> {
+  if (!name || !isOrganisation({ id })) return;
+  cabinet.set((s) => {
+    for (const all of [s.items, s.orders])
+      for (const one of Object.values(all)) if (one.companyId === id) delete all[one.id];
+    delete s.known[id];
+  });
+  await vfs.rm('phone', `/Documents/${fileName(plain(name))}`).catch(() => undefined);
 }
 
 export const startMaking = (): Unsubscribe[] => [
@@ -427,14 +462,14 @@ export const startMaking = (): Unsubscribe[] => [
         appId: 'company',
         title: paper ? order.issuer : `${order.issuer} said no`,
         body: paper ? `${order.title} is here.` : `${order.title}: ${refused}`,
-        path: `/c/${order.companyId}/legal`,
+        path: legalPath(order.companyId),
         group: 'company:papers',
         at: task.at
       });
       record({
         text: paper
-          ? `${order.issuer} issued "${order.title}" for ${companies.get().items[order.companyId]?.legalName}.`
-          : `${order.issuer} refused "${order.title}" for ${companies.get().items[order.companyId]?.legalName}: ${refused}`,
+          ? `${order.issuer} issued "${order.title}" for ${companyById(order.companyId)?.legalName}.`
+          : `${order.issuer} refused "${order.title}" for ${companyById(order.companyId)?.legalName}: ${refused}`,
         at: task.at
       });
     } catch (error) {

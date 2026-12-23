@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { checkCode, createAccount, currentAccount, sendCode, signIn } from '@/world/accounts';
+import { checkCode, createAccount, sendCode, signIn } from '@/world/accounts';
+import { playerEmail } from '@/world/comms';
 import { getPlayer } from '@/world/player';
 import { openPayPal } from '../../engine/paypal';
 import { payPalMail } from '../../engine/paypal-mail';
@@ -11,7 +12,7 @@ import { display, Input, Monogram, Pill } from './kit';
 export function Auth(): React.JSX.Element {
   const me = getPlayer();
   const [mode, setMode] = useState<'login' | 'signup' | 'code'>('login');
-  const [email, setEmail] = useState(currentAccount('google')?.email ?? '');
+  const [email, setEmail] = useState(playerEmail()?.email ?? '');
   const [password, setPassword] = useState('');
   const [step, setStep] = useState<'email' | 'password'>('email');
   const [code, setCode] = useState('');

@@ -5,8 +5,10 @@ import { provide } from '@/kernel/services';
 import { accountsOf } from '@/world/accounts';
 import { contributeBrief } from '@/world/brief';
 import { keepPace } from '@/world/pace';
+import { secrets, settings } from '@/world/settings';
 import { openPlayerAccount, wakeCompanies } from './accounts';
 import { ambient, startAmbient } from './ambient';
+import { noticeClaude } from './claude-task';
 import { startCompanies } from './companies';
 import { startConsequences } from './consequences';
 import { askAgain, correctHandles } from './counts';
@@ -44,6 +46,8 @@ export function startX(): Unsubscribe[] {
       if (login.service === 'x') openPlayerAccount(login);
     }),
     keepPace(hastenReactions),
+    secrets.subscribe(noticeClaude),
+    settings.subscribe(noticeClaude),
     startPageTalk(),
     ...startConsequences(),
     ...startReactions(),
@@ -69,6 +73,7 @@ export const xTicks: NonNullable<ModuleDef['ticks']> = [
   {
     everyMs: 20 * SECOND,
     run: (now) => {
+      noticeClaude();
       quietly(castRegulars().then(() => ambient(now)));
       quietly(
         rotate().then((found) => {

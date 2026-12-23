@@ -2,6 +2,7 @@ import cn from 'clsx';
 import { settings } from '@/world/settings';
 import { AREAS } from '@/world/autopilot';
 import { Amount, AREA_ICON } from './kit';
+import { Toggle } from './switch';
 import { FIELD, FILL, FOCUS, QUIET } from './tone';
 import type { Leave, Limits } from '@/world/autopilot';
 
@@ -39,33 +40,43 @@ export function LimitsForm({
         </label>
       )}
       <div>
-        <h3 className='text-[16px] font-semibold'>How much it may spend</h3>
-        <Amount
-          label='One decision'
-          cents={limits.perDecisionCents}
-          onChange={(perDecisionCents) =>
-            onChange({
-              perDecisionCents,
-              ...(perDecisionCents > limits.perDayCents && { perDayCents: perDecisionCents })
-            })
-          }
-        />
-        <Amount
-          label='One day'
-          cents={limits.perDayCents}
-          onChange={(perDayCents) =>
-            onChange({
-              perDayCents,
-              ...(perDayCents < limits.perDecisionCents && { perDecisionCents: perDayCents })
-            })
-          }
-        />
-        <Amount
-          label='A deal that brings money'
-          detail='It says yes up to there'
-          cents={limits.perDealCents}
-          onChange={(perDealCents) => onChange({ perDealCents })}
-        />
+        <div className='flex items-center gap-3'>
+          <h3 className='min-w-0 flex-1 text-[16px] font-semibold'>How much it may spend</h3>
+          <span className={cn('text-[14px]', QUIET)}>No limit</span>
+          <Toggle on={!!limits.free} label='No limit' onChange={(free) => onChange({ free })} />
+        </div>
+        {limits.free ? (
+          <p className={cn('text-[14px] leading-5', QUIET)}>It may spend everything the accounts hold.</p>
+        ) : (
+          <>
+            <Amount
+              label='One decision'
+              cents={limits.perDecisionCents}
+              onChange={(perDecisionCents) =>
+                onChange({
+                  perDecisionCents,
+                  ...(perDecisionCents > limits.perDayCents && { perDayCents: perDecisionCents })
+                })
+              }
+            />
+            <Amount
+              label='One day'
+              cents={limits.perDayCents}
+              onChange={(perDayCents) =>
+                onChange({
+                  perDayCents,
+                  ...(perDayCents < limits.perDecisionCents && { perDecisionCents: perDayCents })
+                })
+              }
+            />
+            <Amount
+              label='A deal that brings money'
+              detail='It says yes up to there'
+              cents={limits.perDealCents}
+              onChange={(perDealCents) => onChange({ perDealCents })}
+            />
+          </>
+        )}
       </div>
       <div>
         <h3 className='pb-1 text-[16px] font-semibold'>What it decides</h3>
@@ -134,8 +145,9 @@ export function LimitsForm({
         </div>
       </div>
       <p className={cn('text-[13.5px] leading-[19px]', QUIET)}>
-        It always asks you before it sells the company or shares, borrows, gives up rights, admits guilt,
-        dismisses somebody, closes an account, deletes for good or deals with police and courts.
+        Unless you let it accept by itself, it always asks you before it sells the company or shares, borrows,
+        gives up rights, admits guilt, dismisses somebody, closes an account, deletes for good or deals with
+        police and courts.
       </p>
     </div>
   );

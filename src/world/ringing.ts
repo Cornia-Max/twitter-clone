@@ -103,6 +103,8 @@ export interface CallOver {
 export interface CallKind {
   /** What they see in front of them now. Asked for before every sentence. */
   facts?: (ref: string) => string;
+  /** What the player's own phone knows about it, for whoever takes the call in their place. */
+  records?: (ref: string) => string | undefined;
   /** What they can really do while they talk. `lines` is what was said so far. */
   abilities?: (ref: string, lines: TranscriptLine[]) => Ability[];
   /** The line is dead, or nobody picked up. */

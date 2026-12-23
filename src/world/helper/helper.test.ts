@@ -150,4 +150,37 @@ describe('answer for me', () => {
     expect(send).not.toHaveBeenCalled();
     stops.forEach((stop) => stop());
   });
+  it('does not lose a message that comes while it writes', async () => {
+    let come: (ref: string) => void = () => undefined;
+    helpIn('messages', {
+      read: () => talk(),
+      send: (_, text) => {
+        lines = [...lines, { mine: true, text, at: clock.now() }];
+        return send('a', text);
+      },
+      path: () => '/',
+      listen: (arrived) => ((come = arrived), () => undefined)
+    });
+    const stops = startHelper();
+    const finish: ((value: unknown) => void)[] = [];
+    json.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    const pause = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+    answerForMe(talk(), 'dates and details');
+    await pause();
+    runDueTasks(clock.now() + MINUTE);
+    await vi.waitFor(() => expect(finish).toHaveLength(1));
+    theirs('And do you want doors?');
+    come('a');
+    await pause();
+    runDueTasks(clock.now() + MINUTE);
+    await pause();
+    finish[0]({ ...fine, over: false, text: 'Friday works.', papers: [] });
+    await pause();
+    expect(send).not.toHaveBeenCalled();
+    runDueTasks(clock.now() + 10 * MINUTE);
+    await vi.waitFor(() => expect(finish).toHaveLength(2));
+    finish[1]({ ...fine, over: false, text: 'Friday works, no doors.', papers: [] });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('a', 'Friday works, no doors.'));
+    stops.forEach((stop) => stop());
+  });
 });

@@ -7,6 +7,7 @@ import { calm, FOCUS } from './look';
 import { BusinessCard, CertificateCard, ProfileCard } from './paper';
 import type { Kind } from '../engine/state';
 import type { Face } from './paper';
+import type { Sheet } from '@/world/companies';
 
 const SIGHTS = ['Business card', 'On X', 'Certificate'] as const;
 
@@ -14,6 +15,7 @@ const SIGHTS = ['Business card', 'On X', 'Certificate'] as const;
 export function Stage({
   face,
   kind,
+  country,
   signature,
   strokes,
   handle,
@@ -21,6 +23,7 @@ export function Stage({
 }: {
   face: Face;
   kind: Kind;
+  country?: Sheet;
   signature: string;
   strokes: string | null;
   handle: string;
@@ -60,6 +63,7 @@ export function Stage({
                   face={face}
                   width={Math.min(card, 246)}
                   kind={kind}
+                  country={country}
                   at={today}
                   signature={signature}
                   strokes={strokes}

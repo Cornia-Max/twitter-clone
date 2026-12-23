@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Mail } from 'lucide-react';
-import { openUrl } from '@/os/api';
+import { openApp, openUrl } from '@/os/api';
 import { currentAccount } from '@/world/accounts';
 import { playerEmail } from '@/world/comms';
 import { BrandLogo } from '@/ui/brand-logo';
@@ -308,11 +308,7 @@ export function Suspended({
         <Button
           size='large'
           className='mt-6'
-          onClick={() =>
-            openUrl('https://mail.google.com/mail/?view=cm&to=support@vercel.com&su=Suspended%20account', {
-              preferApp: true
-            })
-          }
+          onClick={() => openApp('gmail', '/compose?to=support@vercel.com&subject=Suspended%20account')}
         >
           Contact Support
         </Button>

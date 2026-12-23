@@ -1026,6 +1026,8 @@ export interface OwnedNode extends Machine {
   costCents: Cents;
   installedAt: Ms;
   warrantyUntil: Ms;
+  /** Since then it stands somewhere else: somebody carried it away. The owner may not know yet. */
+  gone?: Ms;
   /** Metered so far, kWh at the wall of the server. */
   energyKwh: number;
   rental: null | {
@@ -1127,6 +1129,12 @@ export interface DatacenterService {
   /** Takes a node out of service and back into stock. */
   uninstall(machineId: Id): { ok: boolean; message?: string };
   power(machineId: Id, action: 'on' | 'off' | 'cycle'): { ok: boolean; message?: string };
+  /** The line to a place is dead, or back with `null`. What stands there runs on. */
+  reach?(siteId: Id, problem: string | null): void;
+  /** Somebody carried it away, disks and all. It only stops answering until `writeOff`. */
+  steal?(machineId: Id, at: Ms): boolean;
+  /** The owner knows that these are gone. */
+  writeOff?(machineIds: Id[]): void;
 
   workOrders(filter?: { siteId?: Id; machineId?: Id; open?: boolean }): WorkOrder[];
   /** Sends somebody. Parts come from spares, warranty or a purchase, in that order. */

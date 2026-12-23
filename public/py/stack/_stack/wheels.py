@@ -6,7 +6,7 @@ import zipfile
 from _stack import net
 
 #: distribution -> folders and files of the wheel that are not needed
-PARTS = {'bitsandbytes': ('bitsandbytes/backends/triton', 'bitsandbytes/diagnostics')}
+PARTS = {'bitsandbytes': ('bitsandbytes/backends/triton', 'bitsandbytes/diagnostics'), 'torchvision': ()}
 _BLOCK = 1 << 18
 
 
@@ -46,16 +46,16 @@ class _Remote(io.RawIOBase):
         return len(part)
 
 
-def install(dist, info, where):
+def install(dist, version, where):
     """Unpacks the Python files of a release. False when this package is not one of PARTS."""
+    from _mirror import _finder
     skip = PARTS.get(dist)
-    file = next((f for f in info['urls'] if f['packagetype'] == 'bdist_wheel' and 'manylinux' in f['filename'] and
-                 'x86_64' in f['filename']), None)
-    if skip is None or file is None:
+    # Only its Python files count, whichever Python the rest was built for.
+    file = _finder._ask('release', name=dist, version=version, any=1) if skip is not None else None
+    if file is None or 'manylinux' not in file['filename']:
         return False
     with zipfile.ZipFile(io.BufferedReader(_Remote(file['url'], file['size']), _BLOCK)) as archive:
         names = [n for n in archive.namelist() if n.endswith(('.py', '.json', 'METADATA', 'entry_points.txt')) and
                  not n.startswith(skip)]
         archive.extractall(where, names)
     return True
-

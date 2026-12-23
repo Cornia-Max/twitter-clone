@@ -10,7 +10,7 @@ import types
 _OPEN = ('torch.distributed.', 'torch.nn.attention.', 'torch.fx', 'torch.export', 'torch.numa', 'torch.utils.', 'torch._dynamo',
          'torch.ao', 'torch.onnx', 'torch.quantization', 'torch.nn.parallel.', 'torch.multiprocessing.', 'torch.mps',
          'torch.xpu', 'torch.mtia', 'torch.npu', 'torch.accelerator', 'torch.overrides', 'torch.nested', 'torch.library',
-         'torch.masked', 'torch.sparse', 'torch.distributions.', 'torch.package', 'torch._C', 'torch.backends.', 'torch.nn.intrinsic')
+         'torch.masked', 'torch.sparse', 'torch.distributions.', 'torch.package', 'torch._C', 'torch.backends.', 'torch.nn.intrinsic', 'torch.jit.', 'torch._custom_ops')
 
 
 class _Missing(type):
@@ -18,6 +18,16 @@ class _Missing(type):
         if len(args) == 1 and not kwargs and isinstance(args[0], types.FunctionType):
             return args[0]  # Used as a decorator that would have told the compiler something.
         raise NotImplementedError(f'{cls.__module__}.{cls.__name__} is not part of the PyTorch that runs in this browser.')
+
+    def __getitem__(cls, item):
+        return cls  # In an annotation.
+
+    def __getattr__(cls, name):
+        if not name[:1].isupper():
+            raise AttributeError(f'type object {cls.__name__!r} has no attribute {name!r}')
+        member = _Missing(f'{cls.__name__}.{name}', (), {'__module__': cls.__module__})  # Of an enumeration.
+        setattr(cls, name, member)
+        return member
 
 
 class Placement:
@@ -531,6 +541,14 @@ def adjust(torch):
     torch.optim.Optimizer.__setstate__ = _set_optimizer_state
     torch._C._nn = types.SimpleNamespace(_parse_to=_parse_to)
     torch._C._has_xpu = False
+    torch._C._get_tracing_state = lambda: None
+    torch._C._log_api_usage_once = lambda event: None
+    torch._C.DisableTorchFunctionSubclass = contextlib.nullcontext
+    torch.fx.wrap = lambda function: function
+    torch.jit.__path__ = []
+    torch._shape_as_tensor = lambda x: torch.tensor(list(x.shape))
+    __import__('torch._dynamo.utils')
+    sys.modules['torch._dynamo.utils'].is_compile_supported = lambda device: False
     _custom_functions(torch)
     addmm = torch.addmm
 

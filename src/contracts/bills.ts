@@ -48,6 +48,10 @@ export interface PowerOutage {
   expectedAt: Ms;
   endedAt?: Ms;
   cause: string;
+  /** The phone and internet line of the street is dead, not the power. */
+  line?: boolean;
+  /** Somebody stole the cable. */
+  stolen?: boolean;
 }
 
 /** A household bill that will have to be paid: printed already, or as high as the last one of its kind. */
@@ -90,11 +94,15 @@ export interface LocalService {
   /** What is cut off right now at the player's home, for whatever reason. Without electricity the router is off too. */
   cutOff(): Bill['kind'][];
   outage(): PowerOutage | undefined;
+  /** The internet line of the street, when it is dead. */
+  lineOutage?(): PowerOutage | undefined;
   premises(): Premises[];
   /** The flat is given up: its contracts end, last bills are printed. The next home is found when the player's town is another. */
   moveOut(): void;
   /** Who supplies the home. */
   provider(kind: Bill['kind']): { name: string; website: string; phone: string; email: string } | undefined;
+  /** Who insures what stands in the home, there is a policy or not. */
+  insurer?(): { name: string; website: string; insured: boolean } | undefined;
   /** Meter at home, kWh, everything behind it included. */
   homeEnergy(from: Ms, to: Ms): number;
 }
@@ -117,7 +125,7 @@ export interface LocalityService {
   townHall(place: GeoPlace): LocalOffice;
   bank(place: GeoPlace): LocalOffice;
   /** A power cut in the street where the player lives. */
-  cutHome(input: { cause: string; hours: number; at?: Ms }): void;
+  cutHome(input: { cause: string; hours: number; at?: Ms; line?: boolean; stolen?: boolean }): void;
   home(): GeoPlace | undefined;
   /** A bill from the city that can be paid and goes to collections when it is not: a penalty, or an ambulance ride. */
   levy(input: {
@@ -129,6 +137,8 @@ export interface LocalityService {
   }): Bill | undefined;
   /** People who live and work around the player's home. */
   neighbours(): { id: Id; role: string }[];
+  /** Makes sure somebody lives around the home before something happens there. Asks Claude once per home. */
+  meetNeighbours?(): Promise<void>;
 }
 export interface LocalOffice {
   id: string;

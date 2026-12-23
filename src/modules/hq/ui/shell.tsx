@@ -3,6 +3,7 @@ import cn from 'clsx';
 import {
   AtSign,
   BriefcaseBusiness,
+  Building2,
   Check,
   ChevronsUpDown,
   FileText,
@@ -48,6 +49,7 @@ import { Home } from './sections/home';
 import { Legal } from './sections/legal';
 import { Levers, useLeverCount } from './sections/levers';
 import { Partners, usePartnerRows } from './sections/partners';
+import { Offices } from './sections/offices';
 import { Ownership } from './sections/ownership';
 import { People } from './sections/people';
 import { Policy } from './sections/policy';
@@ -77,6 +79,7 @@ export const SECTIONS: Section[] = [
   { id: 'autopilot', label: 'Autopilot', icon: ShipWheel, page: Autopilot, group: '' },
   { id: 'partners', label: 'Partners', icon: Handshake, page: Partners, group: '' },
   { id: 'people', label: 'People', icon: Users, page: People, group: 'Company' },
+  { id: 'offices', label: 'Offices', icon: Building2, page: Offices, group: 'Company' },
   { id: 'finance', label: 'Finance', icon: Landmark, page: Finance, group: 'Company' },
   {
     id: 'ownership',

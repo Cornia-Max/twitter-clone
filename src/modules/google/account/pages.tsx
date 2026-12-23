@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { ShieldAlert } from 'lucide-react';
 import { closeTask, openApp, openUrl } from '@/os/api';
 import { Markdown } from '@/ui/markdown';
+import { closedAt } from '../engine/company-mail';
 import { appeal, appealOf } from '../engine/desk';
 import { currentGoogle, useGoogle, useGoogleAccounts } from '../engine/state';
 import { AccountList } from './chooser';
@@ -105,6 +106,35 @@ function Disabled({ account, onSwitch }: { account: SimAccount; onSwitch: () => 
   );
 }
 
+/** An organisation took its account back. There is nothing in it any more and nobody at Google to ask. */
+function Closed({ email, onSwitch }: { email: string; onSwitch: () => void }): React.JSX.Element {
+  const closed = closedAt(email);
+  const organisation = closed?.organisation ?? 'Your organization';
+  return (
+    <Card
+      step='closed'
+      title='This account was deleted'
+      subtitle={email}
+      next={{ label: 'Use another account', run: onSwitch }}
+    >
+      <div className='space-y-4 text-[14px] leading-5'>
+        <p className='flex gap-3'>
+          <ShieldAlert size={22} className='shrink-0 text-[#b3261e] dark:text-[#f2b8b5]' aria-hidden />
+          <span>
+            {organisation} managed this account and deleted it
+            {closed && ` on ${new Date(closed.at).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}`}
+            . You were signed out on all devices.
+          </span>
+        </p>
+        <p className={QUIET}>
+          The mail and files in it belong to {organisation}. Google can&rsquo;t restore them for you. If you
+          think this is a mistake, contact the administrator of {email.split('@')[1] || 'your organization'}.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
 /** accounts.google.com and myaccount.google.com, and both of them inside the hidden Google app. */
 export default function GooglePages({
   path,
@@ -163,6 +193,7 @@ export default function GooglePages({
       step={SIGN_IN_STEPS.find((s) => s === step) ?? 'identifier'}
       go={(next) => go(`/signin/${next}`)}
       preset={picked}
+      hint={url.searchParams.get('login_hint') ?? undefined}
       purpose={purposeOf(target)}
       onDone={finish}
       onCreate={() => go('/signup')}
@@ -184,6 +215,13 @@ export default function GooglePages({
     case 'v3':
     case 'servicelogin':
       return signIn(second);
+    case 'closed':
+      return (
+        <Closed
+          email={url.searchParams.get('account') ?? ''}
+          onSwitch={() => navigate('/chooser', { replace: true })}
+        />
+      );
     case 'chooser':
     case 'accountchooser':
       return accounts.length ? choose() : signIn();

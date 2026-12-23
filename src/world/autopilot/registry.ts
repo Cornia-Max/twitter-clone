@@ -47,8 +47,10 @@ export async function matters(pilot: Pilot, only?: Id): Promise<Matter[]> {
   const all = (
     await Promise.all(wanted.map((source) => safely(source.id, () => source.list(pilot), [] as Matter[])))
   ).flat();
+  // A post that names the company is found by its console and by the player's own account.
+  const posts = new Set(all.filter(({ id }) => !id.startsWith('talk:')).map(({ path }) => path));
   return all
-    .filter(({ id }) => !only || id === only)
+    .filter(({ id, path }) => (only ? id === only : !(id.startsWith('talk:x:') && posts.has(path))))
     .map((matter) => {
       const more = [...sources.values()].flatMap((s) => s.more?.(matter, pilot) ?? []);
       // Whoever has paid the company is a customer, wherever they write.

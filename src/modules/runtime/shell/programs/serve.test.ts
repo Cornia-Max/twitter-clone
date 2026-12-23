@@ -119,6 +119,18 @@ async function pod(): Promise<Run> {
 }
 
 describe('vllm serve', () => {
+  it('starts nothing where no engine exists, and says so', async () => {
+    const { tryService } = await import('@/kernel/services');
+    const $ = await pod();
+    const ml = tryService('ml')!;
+    provide('ml', undefined as unknown as MlService);
+    const { out, status } = await $('vllm serve ./nova');
+    provide('ml', ml);
+    expect(status).toBe(1);
+    expect(out).toContain('no endpoint is started');
+    expect(out).not.toContain('Traceback');
+  });
+
   it('puts a model on the machine and answers like the OpenAI API', async () => {
     await vfs.write('pod1', '/nova/config.json', '{"architectures":["LlamaForCausalLM"]}');
     const $ = await pod();

@@ -164,6 +164,12 @@ runs. `before` is the world as the previous version left it (Settings, Backup & 
 A slice that can grow by megabytes needs `compact`, or the copy no longer fits; what can be fetched again belongs into
 `FETCHED`. "Restart now" also puts the world into a file on the real device (`src/os/shell/save-file.ts`).
 
+**Phases** (`runtimeState`, `src/kernel/world.ts`). `waking`: the saved state is there and shown, the modules are still being
+fetched, so a screen asks with `tryService` and copes with nothing. `running`: everybody is there; only now does anything act
+by itself. `elsewhere` (another tab runs the world), `unreadable` (the browser did not hand over the saved world; it was left
+untouched) and `unreachable` (no network, or the site was updated in the meantime) have screens of their own. A task that was
+cut off because the page went to the background does not lose one of its tries (`spareRunning`).
+
 The app is on a public address, and the player has a world saved in their browser. The shape of saved state is a promise:
 a new top-level key in a slice needs nothing, any other change needs `version` and `migrate`, or code that copes with what
 was saved before. Volumes, event names and actor ids are saved too. An update must never cost somebody their world, their
@@ -440,6 +446,19 @@ types say the rest. Look here before you build something of your own: most of wh
 - **Governments** (`src/world/governments`). Who governs which country, and the offices that speak for it: `officialOf(handle)`,
   `leaderOf(country)`, `officeOf(actor)`. Their real posts are mirrored unaltered; whatever they say here is marked. No
   invented wars, attacks, deaths, illnesses or crimes, no advice on voting, no pictures of them.
+- **Domains** (`src/modules/web/engine/point.ts`). `connectDomain(projectId, name)` and `pointHere(name)` lead a name to a site
+  without a record typed by hand: they find out who answers for it, write what is missing, remove what stands in the way and
+  leave mail alone. Whoever keeps records of their own (a hosting company, Cloudflare) joins with `addZoneKeeper`.
+- **The builder in Vercel** (`src/modules/web/engine/v0`). It writes the site in a chat and sets everything up. What it can do
+  besides writing code is one entry each in `actions/` (publish, connect a domain, buy one, connect payments); an action that
+  costs money only runs when the player's own words allow that sum (`mayPay`).
+- **New AI models** (`src/modules/ailabs/engine/race`). The list holds the real models with their published results and what
+  labs bring out in this world. `plan(labId)` puts the next one on the calendar, `release(model, facts)` lets it out: from then
+  on stores, test sites, X and the press know it through `service('race')`. A company the player leads does the same through
+  `inside/launch.ts`. Models of the player are never on that list and get no scores.
+- **Companies the player leads** (`service('hq')`). `firms()` lists them, `mind(companyId)` is the actor who speaks as the
+  company, `staff(companyId)` its people, `order(companyId, text)` gives them work, `cash` and `pay` are its own money, never
+  the player's.
 - **Orders** (`src/world/deeds.ts`, `src/modules/hq/engine/talk.ts`). `hq.order(companyId, text)` hands work to the people of a
   company the player leads. A power with `when: 'ordered'` is only used then. `run` returns what happened, or starts with
   `NOT_DONE`: then they say so, and nobody reports something as done that was not.
@@ -505,6 +524,11 @@ bold leads, the others do their part. Read the lines with your name on them befo
   deadline brings a notice, some days to put it right, termination, damages, a lawsuit and at last a levy on the bank
   account. The text is short, specific to this deal, and reads like a real contract. What was handed over for a duty that
   the player then breaks (credits, reserved GPUs, hardware, a logo on their page) is taken back.
+- **Real companies and stars on X** are asked by `brands`: code picks who has a post of the player in front of them (named,
+  addressed, a rival, or drawn by the subject; `brands/engine/choose.ts`), one call decides for all of them, and
+  `service('social').comeBy` lets it happen. X itself no longer asks those for whom `service('brands').hears(handle)` is
+  true; officials keep their own way. An offer is a `Talk` with the limit in its private view, so bargaining, contract and
+  payment are those of `deals`.
 - **What a contract promises can be used.** Every kind of duty in `deals/engine/terms.ts` has code that carries it out or
   sees that it was done; a number that cannot be kept is refused while the contract is drafted, never quietly made
   smaller. GPUs at a cloud are held with `compute.hold(…)`: the console shows them and a pod started there gets the

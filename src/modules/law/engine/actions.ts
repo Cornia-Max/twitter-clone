@@ -88,16 +88,17 @@ export function startClaim(
     urgent: claim.urgent
   });
   const fee = courtOf(file).feeCents;
-  const paid = fee ? chargeCourt(file, fee, source, 'Filing fee: complaint') : { ok: true as const };
+  const paid = fee ? chargeCourt(file, fee, source, 'Filing fee') : { ok: true as const };
   if (!paid.ok) {
     discard(file.id);
     return paid;
   }
   lodge(file.id, { text: claim.facts.trim(), at: clock.now() });
+  const paper = caseOf(file.id)?.entries.find(({ kind }) => kind === 'complaint')?.title ?? 'claim';
   if (claim.evidence?.length)
     submit(file.id, 'plaintiff', {
       type: 'evidence',
-      title: 'Exhibits to the complaint',
+      title: `Exhibits to the ${paper.split(' and ')[0]}`,
       text: claim.evidence.map((line, i) => `${i + 1}. ${line}`).join('\n'),
       exhibits: claim.evidence.map((_, i) => `Exhibit ${i + 1}`)
     });

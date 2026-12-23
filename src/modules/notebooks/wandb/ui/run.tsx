@@ -1,17 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, Copy, Download, EllipsisVertical, FileText, Folder, Search } from 'lucide-react';
 import { useNow } from '@/kernel/clock';
-import { tryService } from '@/kernel/services';
-import { openApp } from '@/os/api';
+import { useTextFile, vfs } from '@/kernel/vfs';
 import { copyText } from '@/ui/code-block';
 import { bytes, duration, fullDate } from '@/ui/format';
 import { Menu } from '@/ui/menu';
 import { saveDownload } from '../../colab/engine/helpers';
-import { logsOf } from '../engine/runs';
+import { diskOf } from '../engine/cloud';
 import { RUN_COLOURS, showValue, summaryOf } from '../engine/series';
 import { noteRun, useMe, useView } from '../engine/state';
 import { Button, Empty, FIELD, FOCUS, Input, MENU, MENU_ITEM, MENU_LINE, State, Tag } from './kit';
+import { Picture } from './media';
 import { DeleteRuns } from './table';
 import { Charts } from './workspace';
 import type { Run } from '../engine/runs';
@@ -73,9 +73,12 @@ function Overview({ run, path }: { run: Run; path: string }): React.JSX.Element 
   const now = useNow(1000);
   const [notes, setNotes] = useState(run.note.notes ?? '');
   const [tag, setTag] = useState('');
-  const compute = tryService('compute');
-  const machine = run.machineId ? compute?.machine(run.machineId) : undefined;
-  const gpu = machine?.skuId ? compute?.sku(machine.skuId)?.name : undefined;
+  const about = (name: string): string | undefined => {
+    const value = run.about?.[name];
+    return value ? String(value) : undefined;
+  };
+  const gpus = about('gpu_count');
+  const memory = Number((run.about?.memory as { total?: string } | undefined)?.total);
   const facts: [string, React.ReactNode][] = [
     ['Author', me?.displayName],
     ['State', <State key='state' state={run.state} />],
@@ -88,11 +91,26 @@ function Overview({ run, path }: { run: Run; path: string }): React.JSX.Element 
       </span>
     ],
     ['Group', run.group],
-    ['Hostname', machine?.name],
+    ['Hostname', about('host')],
+    ['OS', about('os')],
+    ['Python version', about('python')],
+    [
+      'Command',
+      about('program') && (
+        <span key='command' className='font-mono text-[13px]'>
+          {[about('program'), ...((run.about?.args as string[] | undefined) ?? [])].join(' ')}
+        </span>
+      )
+    ],
     [
       'System hardware',
-      machine &&
-        `${machine.gpuCount ? `${machine.gpuCount}x ${gpu ?? 'GPU'}, ` : ''}${machine.vcpus} vCPU, ${machine.ramGb} GB RAM`
+      [
+        gpus && `${gpus}x ${about('gpu')}`,
+        about('cpu_count_logical') && `${about('cpu_count_logical')} vCPU`,
+        memory > 0 && `${bytes(memory)} RAM`
+      ]
+        .filter(Boolean)
+        .join(', ')
     ]
   ];
   const tags = run.note.tags ?? [];
@@ -162,36 +180,23 @@ function Overview({ run, path }: { run: Run; path: string }): React.JSX.Element 
 }
 
 function Logs({ run }: { run: Run }): React.JSX.Element {
-  const now = useNow(2000);
+  const output = useTextFile(diskOf(run.id), '/output.log');
   const [query, setQuery] = useState('');
-  const [stamps, setStamps] = useState(true);
-  const lines = useMemo(() => logsOf(run, now), [run, now]);
+  const lines = useMemo(() => (output ?? '').replace(/\n$/, '').split('\n'), [output]);
   const shown = lines
-    .map((line, i) => ({ ...line, n: i + 1 }))
+    .map((text, i) => ({ text, n: i + 1 }))
     .filter(({ text }) => text.toLowerCase().includes(query.toLowerCase()));
-  const all = (): string => lines.map(({ text }) => text).join('\n');
-  if (!lines.length)
+  if (!output)
     return (
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <Empty title='No logs'>
-          {run.machineId
-            ? 'The machine printed nothing to its log while this run lasted.'
-            : 'This run did not say which machine it ran on.'}
+          {output === undefined ? '' : 'The script has not printed anything while this run lasted.'}
         </Empty>
       </div>
     );
   return (
     <div className='flex min-h-0 flex-1 flex-col p-4'>
       <div className='mb-3 flex shrink-0 items-center gap-2'>
-        <label className='flex items-center gap-2 text-sm whitespace-nowrap'>
-          <input
-            type='checkbox'
-            checked={stamps}
-            onChange={(event) => setStamps(event.target.checked)}
-            className='size-4 accent-(--w-primary)'
-          />{' '}
-          Timestamps
-        </label>
         <label className='relative min-w-0 flex-1'>
           <Search size={18} strokeWidth={1.6} className='absolute top-[7px] left-2.5 text-(--w-faint)' />
           <Input
@@ -202,22 +207,17 @@ function Logs({ run }: { run: Run }): React.JSX.Element {
             className='pl-9'
           />
         </label>
-        <Button icon={Copy} aria-label='Copy logs' onClick={() => void copyText(all())} />
+        <Button icon={Copy} aria-label='Copy logs' onClick={() => void copyText(output)} />
         <Button
           icon={Download}
           aria-label='Download logs'
-          onClick={() => void saveDownload('output.log', new TextEncoder().encode(`${all()}\n`))}
+          onClick={() => void saveDownload('output.log', new TextEncoder().encode(output))}
         />
       </div>
       <div className='min-h-0 flex-1 overflow-auto rounded-md border border-(--w-line) bg-(--w-card) py-2 font-mono text-[13px] leading-6'>
-        {shown.slice(-3000).map(({ n, at, text }) => (
+        {shown.slice(-3000).map(({ n, text }) => (
           <div key={n} className='flex gap-3 px-3 hover:bg-(--w-page)'>
             <span className='w-10 shrink-0 text-right text-(--w-faint) select-none'>{n}</span>
-            {stamps && (
-              <span className='shrink-0 self-start rounded bg-(--w-count) px-1 text-xs leading-5 whitespace-nowrap text-(--w-quiet) @max-3xl:hidden'>
-                {new Date(at).toISOString().slice(0, 19).replace('T', ' ')}
-              </span>
-            )}
             <span className='min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]'>{text}</span>
           </div>
         ))}
@@ -227,55 +227,83 @@ function Logs({ run }: { run: Run }): React.JSX.Element {
   );
 }
 
-/** The files W&B keeps of every run, made from what is known about it. */
-function filesOf(run: Run, now: number): { name: string; text: string }[] {
+interface RunFile {
+  path: string;
+  size: number;
+  read: () => Promise<Uint8Array>;
+}
+const encoded = (path: string, text: string): RunFile => {
+  const data = new TextEncoder().encode(text);
+  return { path, size: data.length, read: () => Promise.resolve(data) };
+};
+
+/** The files W&B keeps of every run: what the script sent, and what the site writes about it. */
+async function filesOf(run: Run): Promise<RunFile[]> {
+  const sent = (await vfs.tree(diskOf(run.id)).catch(() => []))
+    .filter(({ type }) => type === 'file')
+    .map(({ path, size }) => ({
+      path: path.slice(1),
+      size,
+      read: () => vfs.read(diskOf(run.id), path)
+    }));
   const yaml = (value: unknown): string =>
     typeof value === 'string' ? JSON.stringify(value) : String(value);
-  const log = logsOf(run, now);
-  const machine = run.machineId ? tryService('compute')?.machine(run.machineId) : undefined;
-  const files = [
-    {
-      name: 'config.yaml',
-      text: Object.entries(run.config)
-        .map(([key, value]) => `${key}:\n    value: ${yaml(value)}`)
-        .join('\n')
-    },
-    { name: 'output.log', text: log.map(({ text }) => text).join('\n') },
-    {
-      name: 'wandb-metadata.json',
-      text: JSON.stringify(
-        {
-          startedAt: new Date(run.startedAt).toISOString(),
-          host: machine?.name,
-          gpu_count: machine?.gpuCount,
-          cpu_count: machine?.vcpus,
-          memory: machine && { total: machine.ramGb * 1024 ** 3 }
-        },
-        null,
-        2
-      )
-    },
-    { name: 'wandb-summary.json', text: JSON.stringify(summaryOf(run)) },
-    {
-      name: 'wandb-history.jsonl',
-      text: run.history
-        .map(({ step, at, values }) => JSON.stringify({ _step: step, _timestamp: at / 1000, ...values }))
-        .join('\n')
-    }
-  ];
-  return files.filter(({ text }) => text);
+  const config = Object.entries(run.config);
+  return [
+    ...(config.length
+      ? [
+          encoded(
+            'config.yaml',
+            config.map(([key, value]) => `${key}:\n    value: ${yaml(value)}\n`).join('')
+          )
+        ]
+      : []),
+    ...sent,
+    ...(run.about ? [encoded('wandb-metadata.json', JSON.stringify(run.about, null, 2))] : []),
+    encoded('wandb-summary.json', JSON.stringify(summaryOf(run)))
+  ].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+const PICTURE = /\.(png|jpe?g|gif|webp|svg)$/i;
+
+function FileView({ file }: { file: RunFile }): React.JSX.Element {
+  const [data, setData] = useState<Uint8Array | null>();
+  useEffect(() => {
+    let alive = true;
+    void file.read().then(
+      (found) => alive && setData(found),
+      () => alive && setData(null)
+    );
+    return () => void (alive = false);
+  }, [file]);
+  if (data === undefined) return <p className='p-3 text-(--w-faint)'>Loading</p>;
+  if (data === null) return <p className='p-3 text-(--w-faint)'>This file cannot be read.</p>;
+  if (PICTURE.test(file.path)) return <Picture data={data} path={file.path} className='max-h-[60cqh] p-3' />;
+  return (
+    <pre className='max-h-[60cqh] overflow-auto p-3 font-mono text-[13px] leading-5'>
+      {data.subarray(0, 4000).includes(0)
+        ? 'This is not a text file. Download it to look at it.'
+        : new TextDecoder().decode(data.subarray(0, 200_000))}
+    </pre>
+  );
 }
 
 function Files({ run }: { run: Run }): React.JSX.Element {
-  const now = useNow(5000);
-  const files = useMemo(() => filesOf(run, now), [run, now]);
+  const [files, setFiles] = useState<RunFile[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void filesOf(run).then((found) => alive && setFiles(found));
+    return () => void (alive = false);
+  }, [run]);
   const [open, setOpen] = useState<string | null>(null);
-  const file = files.find(({ name }) => name === open);
+  const file = files.find(({ path }) => path === open);
+  const save = ({ path, read }: RunFile): void =>
+    void read().then((data) => saveDownload(path.slice(path.lastIndexOf('/') + 1), data));
   return (
     <div className='min-h-0 flex-1 overflow-y-auto p-4 @3xl:p-6'>
       <div className='mx-auto max-w-4xl'>
-        <nav aria-label='Folder' className='mb-3 flex items-center gap-2 text-sm'>
-          <Folder size={16} />
+        <nav aria-label='Folder' className='mb-3 flex min-w-0 items-center gap-2 text-sm'>
+          <Folder size={16} className='shrink-0' />
           <button
             type='button'
             className={cn('rounded', file && 'text-(--w-link) hover:underline', FOCUS)}
@@ -283,46 +311,37 @@ function Files({ run }: { run: Run }): React.JSX.Element {
           >
             root
           </button>
-          {file && <> / {file.name}</>}
+          {file && <span className='truncate'>/ {file.path}</span>}
         </nav>
         {file ? (
           <div className='rounded-md border border-(--w-line) bg-(--w-card)'>
             <div className='flex h-11 items-center border-b border-(--w-line) px-3'>
-              <span className='flex-1 font-semibold'>{file.name}</span>
-              <Button
-                tone='plain'
-                icon={Download}
-                aria-label='Download'
-                onClick={() => void saveDownload(file.name, new TextEncoder().encode(file.text))}
-              />
+              <span className='min-w-0 flex-1 truncate font-semibold'>{file.path}</span>
+              <Button tone='plain' icon={Download} aria-label='Download' onClick={() => save(file)} />
             </div>
-            <pre className='max-h-[60cqh] overflow-auto p-3 font-mono text-[13px] leading-5'>
-              {file.text.slice(0, 200_000)}
-            </pre>
+            <FileView file={file} />
           </div>
         ) : (
           <ul className='rounded-md border border-(--w-line) bg-(--w-card)'>
-            {files.map(({ name, text }) => (
-              <li key={name} className='flex items-center border-b border-(--w-line) pr-2 last:border-0'>
+            {files.map((item) => (
+              <li key={item.path} className='flex items-center border-b border-(--w-line) pr-2 last:border-0'>
                 <button
                   type='button'
-                  onClick={() => setOpen(name)}
+                  onClick={() => setOpen(item.path)}
                   className={cn(
                     'flex h-11 min-w-0 flex-1 items-center gap-3 px-3 text-left hover:underline',
                     FOCUS
                   )}
                 >
                   <FileText size={18} strokeWidth={1.6} className='shrink-0 text-(--w-faint)' />
-                  <span className='min-w-0 flex-1 truncate'>{name}</span>
-                  <span className='text-sm text-(--w-faint) tabular-nums'>
-                    {bytes(new TextEncoder().encode(text).length)}
-                  </span>
+                  <span className='min-w-0 flex-1 truncate'>{item.path}</span>
+                  <span className='text-sm text-(--w-faint) tabular-nums'>{bytes(item.size)}</span>
                 </button>
                 <Button
                   tone='plain'
                   icon={Download}
-                  aria-label={`Download ${name}`}
-                  onClick={() => void saveDownload(name, new TextEncoder().encode(text))}
+                  aria-label={`Download ${item.path}`}
+                  onClick={() => save(item)}
                 />
               </li>
             ))}
@@ -409,10 +428,6 @@ export function RunPage({
             items={[
               { label: 'Rename', onSelect: () => setTimeout(() => setName(run.name), 0) },
               { label: 'Copy run path', onSelect: () => void copyText(`${entity}/${run.project}/${run.id}`) },
-              Boolean(run.machineId) && {
-                label: 'Show the machine',
-                onSelect: () => openApp('runpod', `/pods/${run.machineId}`)
-              },
               'divider',
               { label: 'Delete run', danger: true, onSelect: () => setDeleting(true) }
             ]}

@@ -3,7 +3,9 @@ import cn from 'clsx';
 import { clock } from '@/kernel/clock';
 import { openApp } from '@/os/api';
 import { compact, RelativeTime, shortDate } from '@/ui/format';
+import { SimMark } from '@/ui/sim-mark';
 import { useAgreements } from '@/world/agreements';
+import { partners as talks } from '@/world/partners';
 import { usd } from '@/world/money';
 import {
   accountById,
@@ -25,7 +27,8 @@ import {
 } from '../../engine/partners';
 import { Card, CheckRow } from '../parts';
 import type { StoredAccount } from '../../../engine';
-import type { PostDeal } from '../../engine/partners';
+import type { Agreement } from '@/contracts/agreements';
+import type { Approach, PostDeal } from '../../engine/partners';
 
 const DUTY: Record<string, string> = { open: 'To do', met: 'Done', missed: 'Missed', waived: 'Waived' };
 
@@ -36,6 +39,9 @@ export function Partnerships(): React.JSX.Element | null {
   const approaches = useApproaches();
   const agreements = useAgreements();
   const open = partners.use((s) => !s.closed[me?.id ?? '']);
+  const over = talks.use((s) =>
+    approaches.map(({ actorId }) => s.byId[actorId]).map((talk) => (talk?.over ? talk.over.by : ''))
+  );
   if (!me) return null;
   const deals = postDeals(Object.fromEntries(agreements.map((a) => [a.id, a])));
   const worth = postWorth(me.id);
@@ -66,8 +72,9 @@ export function Partnerships(): React.JSX.Element | null {
       )}
 
       <section>
-        <h3 className='mb-1 text-[17px] font-bold'>Brands that wrote to you</h3>
-        {approaches.map(({ id, brandId, name, via, wants, at }) => {
+        <h3 className='mb-1 text-[17px] font-bold'>Offers from brands</h3>
+        {approaches.map((approach, i) => {
+          const { id, brandId, name, via, wants, gives, at } = approach;
           const account = accountById(brandId);
           return (
             <div key={id} className='flex gap-3 border-b border-(--x-line) py-3'>
@@ -76,11 +83,14 @@ export function Partnerships(): React.JSX.Element | null {
                 <p className='flex items-center gap-1'>
                   <b className='truncate'>{name}</b>
                   {account && <NameBadges account={account} />}
+                  {gives && <SimMark provenance='simulated' />}
                   <span className='shrink-0 text-(--x-dim)'>
                     · <RelativeTime at={at} />
                   </span>
                 </p>
+                {gives && <p className='font-bold'>{gives}</p>}
                 <p className='text-(--x-dim)'>{wants}</p>
+                <p className='text-[13px] text-(--x-dim)'>{statusOf(approach, agreements, over[i])}</p>
               </div>
               <XButton
                 size='sm'
@@ -118,6 +128,21 @@ export function Partnerships(): React.JSX.Element | null {
       </p>
     </div>
   );
+}
+
+/** Where an offer stands, from the contract and the talk itself. */
+function statusOf({ actorId, at, until }: Approach, agreements: Agreement[], over = ''): string {
+  const paper = agreements
+    .filter((one) => one.counterpartyId === actorId && one.offeredAt >= at)
+    .sort((a, b) => b.offeredAt - a.offeredAt)[0];
+  if (paper?.status === 'offered') return 'Contract waits for your signature';
+  if (paper?.status === 'signed') return 'Signed';
+  if (paper?.status === 'completed') return 'Done and paid';
+  if (paper) return 'Contract ended';
+  if (over === 'player') return 'You said no';
+  if (over) return 'They took it back';
+  if (until === undefined) return 'Open';
+  return until < clock.now() ? 'Ran out' : `Open until ${shortDate(until)}`;
 }
 
 function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Element {
@@ -192,14 +217,14 @@ function Pitch(): React.JSX.Element {
   const go = (account: StoredAccount): void => {
     if (!me) return;
     startConversation(me.id, account.id);
-    const text = `Hi! I’m ${me.name}, I post as @${me.handle}. I’d like to do a paid post about ${account.name}. My usual post is seen ${compact(postWorth(me.id).views)} times. Interested?`;
+    const text = `Hi! I’m ${me.name}, I post as @${me.handle}. I’d like a paid partnership: a post about ${account.name}. My usual post is seen ${compact(postWorth(me.id).views)} times. Interested?`;
     navigate(`${to.message(account.handle)}&text=${encodeURIComponent(text)}`);
   };
   return (
     <Card>
-      <h3 className='font-bold'>Pitch a partnership</h3>
+      <h3 className='font-bold'>Offer a deal</h3>
       <p className='mb-3 text-(--x-dim)'>
-        Pick a company. They decide whether they answer, and what they offer.
+        Pick a company, say in your own words what you want to do together. They decide what they answer.
       </p>
       <form
         className='flex h-10 items-center gap-2 rounded-full border border-(--x-line-strong) px-4 focus-within:border-(--x-accent)'

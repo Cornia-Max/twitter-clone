@@ -9,6 +9,7 @@ import { startHelping } from './engine/helper';
 import { startAutopilotMail } from './engine/autopilot';
 import { startFilling } from './engine/autofill';
 import { startMailings } from './engine/alerts';
+import { startCompanyMail } from './engine/company-mail';
 import { startSending } from './engine/compose';
 import { startCorrespondence } from './engine/correspondence';
 import { startMailHands } from './engine/hands';
@@ -93,6 +94,7 @@ const definition: ModuleDef = {
       startHelping(),
       startAutopilotMail(),
       ...startMailings(),
+      ...startCompanyMail(),
       startPageTalk(),
       startWorkspaces(),
       ...startDesk(),

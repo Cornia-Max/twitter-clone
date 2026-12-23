@@ -28,6 +28,8 @@ export interface Voice {
 
 export interface MovePlan {
   to: GeoPlace;
+  /** Where it sat when this was worked out. */
+  from?: GeoPlace;
   /** Street and number, from the open map. */
   address?: string;
   spot?: { lat: number; lon: number };
@@ -51,7 +53,7 @@ export interface MovePlan {
 }
 
 export type MoveKind = 'move' | 'open' | 'close';
-export interface Move extends MovePlan {
+export interface Move extends Omit<MovePlan, 'from'> {
   id: Id;
   companyId: Id;
   /** Who acts as the organisation in this world. */
@@ -88,9 +90,19 @@ interface Entry {
   closed: string[];
 }
 
+/** Worked out and not decided: it waits in the console. */
+export interface Draft {
+  kind: Exclude<MoveKind, 'close'>;
+  plan: MovePlan;
+  why: string;
+  at: Ms;
+  /** Who worked it out, when the player asked somebody. */
+  by?: Id;
+}
+
 export const offices = createSlice(
   'offices',
-  () => ({ byId: {} as Record<Id, Entry>, moves: [] as Move[] }),
+  () => ({ byId: {} as Record<Id, Entry>, moves: [] as Move[], drafts: {} as Record<Id, Draft> }),
   {
     compact: (s) => ({
       ...s,
@@ -150,7 +162,9 @@ export async function headOffice(id: Id): Promise<OfficeNow | null> {
 /** 'Austin, Texas': only what is different from reality, so that a real profile keeps its own words otherwise. */
 export function movedTo(id: Id | undefined): string | undefined {
   const place = id ? entryOf(id)?.seat?.place : undefined;
-  return place && [townName(place), place.region !== townName(place) && place.region].filter(Boolean).join(', ');
+  return (
+    place && [townName(place), place.region !== townName(place) && place.region].filter(Boolean).join(', ')
+  );
 }
 export const useMovedTo = (id: Id | undefined): string | undefined => {
   offices.use((s) => (id ? entryIn(s.byId, id)?.seat : undefined));
@@ -174,6 +188,26 @@ export const useMoves = (id: Id): Move[] => {
 export const useOthers = (id: Id): OtherOffice[] | undefined =>
   offices.use((s) => entryIn(s.byId, id)?.others);
 
+export const saveDraft = (companyId: Id, draft: Draft | null): void =>
+  offices.set((s) => {
+    // Worlds from before there were drafts.
+    s.drafts ??= {};
+    if (draft) s.drafts[companyId] = draft;
+    else delete s.drafts[companyId];
+  });
+export const useDraft = (companyId: Id): Draft | undefined => offices.use((s) => s.drafts?.[companyId]);
+
+/** What somebody who works there thinks of the move that is under way, for a prompt about them. */
+export function moverLine(actorId: Id): string | undefined {
+  for (const move of offices.get().moves) {
+    if (move.status !== 'under_way') continue;
+    const one = move.staff.find((mover) => mover.actorId === actorId);
+    if (one)
+      return `The company ${headingOf(move)} on ${new Date(move.dayAt).toDateString()}. You were asked whether you come along and said ${one.comes ? 'yes' : 'no'}: "${one.says}" You can still change your mind for a good reason.`;
+  }
+  return undefined;
+}
+
 /** 'Austin, Texas; also Dublin': one line for a prompt about somebody who works there or speaks for it. */
 export function officeLine(id: Id, now: Ms = clock.now()): string | undefined {
   const entry = entryOf(id);
@@ -190,7 +224,7 @@ export function officeLine(id: Id, now: Ms = clock.now()): string | undefined {
 
 export const headingOf = ({ kind, to, from }: Pick<Move, 'kind' | 'to' | 'from'>): string =>
   kind === 'move'
-    ? `moves its head office from ${from ? townName(from) : 'where it was'} to ${townName(to)}`
+    ? `moves its head office ${from ? `from ${townName(from)} ` : ''}to ${townName(to)}`
     : kind === 'open'
       ? `opens an office in ${townName(to)}`
       : `closes its office in ${townName(to)}`;

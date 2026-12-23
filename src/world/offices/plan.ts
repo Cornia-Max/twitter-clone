@@ -5,10 +5,12 @@ import { clock } from '@/kernel/clock';
 import { clamp, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
+import { describeCompany, isAbroad } from '@/world/companies';
 import { getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { activeEmployees, companies } from '@/world/company';
 import { sameTown, townName } from '@/world/head-office';
+import { getPlayer } from '@/world/player';
 import { knownFacts } from '@/world/public-facts';
 import { headOffice, placeText } from './state';
 import type { Cents, GeoPlace, Id } from '@/contracts/common';
@@ -71,18 +73,16 @@ export function subjectOf(companyId: Id): Subject | null {
     about: oneLine(
       [
         inside?.description ?? own?.description ?? actor?.bio ?? '',
-        own && `${own.type}, registered in ${own.state}.`
+        own && (isAbroad(own) ? `${describeCompany(own)}.` : `${own.type}, registered in ${own.state}.`)
       ]
         .filter(Boolean)
         .join(' ')
     ).slice(0, 400),
     heads: Math.max(1, Math.round(own ? team.length + 1 : (inside?.headcount ?? published ?? 200))),
-    staff: team
-      .slice(0, 10)
-      .flatMap(({ actorId, title }) => {
-        const who = getActor(actorId);
-        return who ? [{ actorId, name: who.name, title }] : [];
-      })
+    staff: team.slice(0, 10).flatMap(({ actorId, title }) => {
+      const who = getActor(actorId);
+      return who ? [{ actorId, name: who.name, title }] : [];
+    })
   };
 }
 
@@ -172,8 +172,14 @@ export async function planMove(
       : desks * 0.4
   );
   const costs = [
-    { what: `Deposit and first month for ${desks} desks`, cents: deskCents * desks * 3 },
-    { what: `Moving ${coming} ${coming === 1 ? 'person' : 'people'}`, cents: dollars(said.moving_one, 200, 60_000) * coming },
+    {
+      what: `Deposit and first month for ${desks === 1 ? 'one desk' : `${desks.toLocaleString('en-US')} desks`}`,
+      cents: deskCents * desks * 3
+    },
+    {
+      what: coming === 1 ? 'Moving one person' : `Moving ${coming.toLocaleString('en-US')} people`,
+      cents: dollars(said.moving_one, 200, 60_000) * coming
+    },
     { what: 'Furniture, network and building work', cents: Math.round(deskCents * desks * 1.6) },
     kind === 'move' &&
       deskNowCents > 0 && { what: 'Notice period of the old lease', cents: deskNowCents * desks * 3 },
@@ -181,10 +187,15 @@ export async function planMove(
   ].filter((row): row is { what: string; cents: Cents } => !!row && row.cents > 0);
   const quote = ({ who, says }: { who: string; says: string }) => ({
     who: oneLine(who).slice(0, 80),
-    says: oneLine(says).replace(/^["“]|["”]$/g, '').slice(0, 300)
+    says: oneLine(says)
+      .replace(/^["“]|["”]$/g, '')
+      .slice(0, 300)
   });
+  // Without an office it is run from the home of its owner.
+  const from = now?.place ?? (companies.get().items[companyId] ? getPlayer()?.home : undefined);
   return {
     to,
+    ...(from && { from }),
     ...building,
     deskCents,
     deskNowCents,

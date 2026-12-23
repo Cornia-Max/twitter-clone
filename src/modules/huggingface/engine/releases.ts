@@ -8,20 +8,42 @@ import { findOrg, orgActor } from '@/world/orgs';
 import { compact } from '@/ui/format';
 import { setMeta } from './card';
 import { namespaceOf } from './me';
-import { commit, createRepo } from './repos';
-import type { LabModel } from '@/contracts/race';
+import { commit, createRepo, setGated } from './repos';
+import { expectVersions } from './versions';
+import type { LabModel, OpenLicense } from '@/contracts/race';
 import type { Person } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     /** A lab of this world puts the weights it announced on the Hub. */
-    'huggingface.release': { model: LabModel };
+    'huggingface.release': { model: LabModel; gated?: boolean; text?: string };
   }
 }
 
 const SYSTEM = `Write the README body (Markdown, no YAML header) of the official Hugging Face model card for a model a lab has just released in this world. Use only the supplied facts. Benchmarks, dates, sizes or partners that are not supplied do not exist: leave such sections out. Usual parts: one paragraph on what it is, what it is for, how to load it with transformers, limitations, licence. Sober, in the house style of that lab's real cards. Under 350 words.`;
 
-onTask('huggingface.release', async ({ model }, task) => {
+/** As the Hub writes them, and what the file next to the weights says. */
+const TERMS: Record<OpenLicense, { license: string; named?: string; words: string }> = {
+  'apache-2.0': {
+    license: 'apache-2.0',
+    words:
+      'Licensed under the Apache License, Version 2.0. You may use, change and distribute it, also in products you sell, if you keep this notice and say what you changed. The full text: https://www.apache.org/licenses/LICENSE-2.0'
+  },
+  mit: {
+    license: 'mit',
+    words:
+      'MIT License. You may use, copy, change, merge, publish, distribute and sell it, if you keep this notice. The full text: https://opensource.org/license/mit'
+  },
+  own: { license: 'other', named: 'license', words: '' },
+  research: {
+    license: 'other',
+    named: 'research-license',
+    words:
+      'For research and evaluation only. No commercial use, neither of the weights nor of what is made with them.'
+  }
+};
+
+onTask('huggingface.release', async ({ model, gated, text }, task) => {
   const lab = tryService('race')
     ?.labs()
     .find(({ id }) => id === model.labId);
@@ -29,15 +51,23 @@ onTask('huggingface.release', async ({ model }, task) => {
   const namespace = org && namespaceOf(org.domain);
   if (!lab || !org || !namespace) return;
   const weights = model.params ? Math.round(model.params * 2) : 0;
-  const facts = `Lab: ${lab.name}. Model: ${model.name}. Context length: ${compact(model.contextLength)} tokens.${model.params ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}`;
+  const terms = model.license && TERMS[model.license];
+  const conditions = [terms?.words, text].filter(Boolean).join('\n\n');
+  const facts = `Lab: ${lab.name}. Model: ${model.name}.${terms ? ` Until now it ran only with ${lab.name}; today its weights were given away for good, ${gated ? 'to everybody who leaves a name and an address, ' : ''}on these terms: ${conditions}` : ''} Context length: ${compact(model.contextLength)} tokens.${model.params ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}`;
+  const id = `${namespace}/${model.name
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')}`;
   let body = `# ${model.name}\n\n${model.blurb}\n`;
-  if (brainAvailable('ambient'))
+  // Somebody has just given the order and looks for the page.
+  const lane = terms ? 'react' : 'ambient';
+  if (brainAvailable(lane))
     try {
       body = await brain.text({
         task: 'huggingface.release',
-        lane: 'ambient',
+        lane,
         system: SYSTEM,
-        prompt: `<facts>\n${facts}\n</facts>`
+        prompt: `<facts>\n${facts}\nAddress: https://huggingface.co/${id}\n</facts>`
       });
     } catch (error) {
       if (error instanceof BrainError && error.problem !== 'refused' && waitedFor(task) < DAY)
@@ -50,10 +80,6 @@ onTask('huggingface.release', async ({ model }, task) => {
     actorId: actor.id,
     provenance: 'simulated'
   };
-  const id = `${namespace}/${model.name
-    .replace(/[^\w.-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-+|-+$/g, '')}`;
   const made = createRepo({
     id,
     type: 'model',
@@ -72,10 +98,31 @@ onTask('huggingface.release', async ({ model }, task) => {
         content: setMeta(`\n${body.trim()}\n`, {
           library_name: 'transformers',
           pipeline_tag: 'text-generation',
-          license: 'other',
-          license_name: `${namespace}-license`
+          license: terms?.license ?? 'other',
+          ...((!terms || terms.named) && {
+            license_name: `${namespace}-${terms?.named ?? 'license'}`,
+            ...(conditions && { license_link: 'LICENSE' })
+          })
         })
       },
+      ...(conditions ? [{ path: 'LICENSE', content: `${conditions}\n` }] : []),
+      ...(weights
+        ? [
+            {
+              path: 'config.json',
+              content: `${JSON.stringify(
+                {
+                  model_type: namespace.toLowerCase(),
+                  architectures: [`${namespace.replace(/\W/g, '')}ForCausalLM`],
+                  max_position_embeddings: model.contextLength,
+                  torch_dtype: 'bfloat16'
+                },
+                null,
+                2
+              )}\n`
+            }
+          ]
+        : []),
       ...(weights
         ? Array.from({ length: Math.min(shards, 200) }, (_, i) => {
             const size = Math.round(weights / Math.min(shards, 200));
@@ -91,9 +138,14 @@ onTask('huggingface.release', async ({ model }, task) => {
         : [])
     ]
   });
+  if (gated) setGated(made.repo.key, 'auto');
+  if (weights) expectVersions(id);
 });
 
 export const startReleases = (): (() => void)[] => [
+  bus.on('race.opened', ({ model, gated, text }) =>
+    schedule('huggingface.release', { model, gated, text }, { in: 20_000, key: `hf.release:${model.id}` })
+  ),
   bus.on('race.release', (model) => {
     if (!model.openWeights || model.provenance !== 'simulated') return;
     schedule('huggingface.release', { model }, { in: 1000 * 60, key: `hf.release:${model.id}` });

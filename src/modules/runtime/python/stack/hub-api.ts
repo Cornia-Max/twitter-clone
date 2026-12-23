@@ -1,4 +1,4 @@
-import type { HubFile, HubRepo, RepoType } from '@/contracts/hub';
+import type { HubCommit, HubDiscussion, HubFile, HubRefs, HubRepo, RepoType } from '@/contracts/hub';
 
 /** What a request to huggingface.co is about. */
 export type HubRoute =
@@ -9,6 +9,11 @@ export type HubRoute =
   | { kind: 'list'; type: RepoType; author: string | null; search: string }
   | { kind: 'info' | 'refs' | 'commits'; type: RepoType; id: string }
   | { kind: 'tree' | 'resolve' | 'paths'; type: RepoType; id: string; path: string }
+  | { kind: 'branch' | 'tag'; type: RepoType; id: string; name: string }
+  | { kind: 'settings'; type: RepoType; id: string }
+  /** `num` 0: all of them. `action`: 'comment', 'status', 'merge', 'title'. */
+  | { kind: 'discussions'; type: RepoType; id: string; num: number; action?: string }
+  | { kind: 'delete' | 'move' }
   | { kind: 'other'; type?: RepoType; id?: string };
 
 const typeOf = (plural: string): RepoType => plural.slice(0, -1) as RepoType;
@@ -20,7 +25,8 @@ export function routeOf(url: string): HubRoute {
     if (parts[1] === 'whoami-v2') return { kind: 'whoami' };
     if (parts[1] === 'validate-yaml') return { kind: 'validate' };
     if (parts[1] === 'telemetry' || parts[1] === 'event') return { kind: 'telemetry' };
-    if (parts[1] === 'repos' && parts[2] === 'create') return { kind: 'create' };
+    if (parts[1] === 'repos' && /^(create|delete|move)$/.test(parts[2] ?? ''))
+      return { kind: parts[2] as 'create' | 'delete' | 'move' };
     if (!/^(models|datasets|spaces)$/.test(parts[1] ?? '')) return { kind: 'other' };
     const type = typeOf(parts[1]);
     if (!parts[2])
@@ -31,15 +37,21 @@ export function routeOf(url: string): HubRoute {
         search: searchParams.get('search') ?? ''
       };
     // Old repos have no owner in their name: /api/models/gpt2/tree/main
-    const words = /^(revision|tree|refs|commits|paths-info|resolve|preupload|commit|settings|branch|tag)$/;
+    const words =
+      /^(revision|tree|refs|commits|paths-info|resolve|preupload|commit|settings|branch|tag|discussions)$/;
     const long = !!parts[3] && !words.test(parts[3]);
     const id = parts.slice(2, long ? 4 : 3).join('/');
-    const [what, , ...rest] = parts.slice(long ? 4 : 3);
+    const [what, first, ...rest] = parts.slice(long ? 4 : 3);
     if (!what || what === 'revision') return { kind: 'info', type, id };
     if (what === 'refs' || what === 'commits') return { kind: what, type, id };
     if (what === 'tree') return { kind: 'tree', type, id, path: rest.join('/') };
     if (what === 'paths-info') return { kind: 'paths', type, id, path: '' };
     if (what === 'resolve') return { kind: 'resolve', type, id, path: rest.join('/') };
+    if ((what === 'branch' || what === 'tag') && first)
+      return { kind: what, type, id, name: [first, ...rest].join('/') };
+    if (what === 'settings') return { kind: 'settings', type, id };
+    if (what === 'discussions')
+      return { kind: 'discussions', type, id, num: Number(first) || 0, action: rest[0] };
     return { kind: 'other', type, id };
   }
   const prefixed = /^(datasets|spaces)$/.test(parts[0] ?? '');
@@ -53,7 +65,9 @@ export function routeOf(url: string): HubRoute {
 /** The commit, branch or pull request ('refs/pr/3') a request is about. */
 export function revisionOf(url: string): string {
   const parts = new URL(url).pathname.split('/').filter(Boolean);
-  const at = parts.findIndex((part, i) => i > 0 && /^(revision|tree|resolve|raw|paths-info)$/.test(part));
+  const at = parts.findIndex(
+    (part, i) => i > 0 && /^(revision|tree|resolve|raw|paths-info|commits)$/.test(part)
+  );
   return decodeURIComponent((at > 0 && parts[at + 1]) || 'main');
 }
 
@@ -71,7 +85,8 @@ export function digest(text: string, length: 40 | 64): string {
   return out.slice(0, length);
 }
 
-export const commitOf = (repo: HubRepo): string => digest(`${repo.type}/${repo.id}@${repo.updatedAt}`, 40);
+export const commitOf = (repo: HubRepo): string =>
+  repo.head ?? digest(`${repo.type}/${repo.id}@${repo.updatedAt}`, 40);
 export const blobOf = (repo: HubRepo, file: HubFile): string =>
   digest(`${repo.type}/${repo.id}/${file.path}#${file.size}@${repo.updatedAt}`, file.lfs ? 64 : 40);
 
@@ -142,18 +157,63 @@ export const infoOf = (repo: HubRepo): object => ({
   usedStorage: repo.files.reduce((sum, { size }) => sum + size, 0)
 });
 
-export const refsOf = (repo: HubRepo): object => ({
-  tags: [],
-  branches: [{ name: 'main', ref: 'refs/heads/main', targetCommit: commitOf(repo) }],
+export const refsOf = (repo: HubRepo, refs?: HubRefs | null): object => ({
+  tags: (refs?.tags ?? []).map(({ name, sha }) => ({ name, ref: `refs/tags/${name}`, targetCommit: sha })),
+  branches: (refs?.branches ?? [{ name: 'main', sha: commitOf(repo) }]).map(({ name, sha }) => ({
+    name,
+    ref: `refs/heads/${name}`,
+    targetCommit: sha
+  })),
+  pullRequests: (refs?.pulls ?? []).map(({ name, sha }) => ({ name, ref: name, targetCommit: sha })),
   converts: []
 });
 
-export const commitsOf = (repo: HubRepo): object[] => [
-  {
-    id: commitOf(repo),
-    title: 'Latest state of the repository',
-    message: '',
-    date: iso(repo.updatedAt),
-    authors: [{ user: repo.owner }]
-  }
-];
+export const commitsOf = (repo: HubRepo, list: HubCommit[]): object[] =>
+  (list.length
+    ? list
+    : [{ sha: commitOf(repo), title: 'initial commit', at: repo.updatedAt, author: repo.owner, body: '' }]
+  ).map(({ sha, title, body = '', at, author }) => ({
+    id: sha,
+    title,
+    message: body,
+    date: iso(at),
+    authors: [{ user: author }]
+  }));
+
+const headOf = ({
+  num,
+  title,
+  author,
+  status,
+  isPullRequest,
+  createdAt,
+  type,
+  repoId
+}: HubDiscussion): object => ({
+  num,
+  title,
+  author: { name: author },
+  status,
+  isPullRequest,
+  createdAt: iso(createdAt),
+  repo: { type, name: repoId }
+});
+export const discussionsOf = (list: HubDiscussion[]): object => ({
+  discussions: list.map(headOf),
+  start: 0,
+  count: list.length,
+  numClosedDiscussions: list.filter(({ status }) => status !== 'open').length
+});
+export const discussionOf = (one: HubDiscussion): object => ({
+  ...headOf(one),
+  events: one.comments.map(({ author, text, at }, i) => ({
+    id: digest(`${one.repoId}#${one.num}/${i}`, 40).slice(0, 24),
+    type: 'comment',
+    author: { name: author },
+    createdAt: iso(at),
+    data: { edited: false, hidden: false, latest: { raw: text, html: '' } }
+  })),
+  filesWithConflicts: false,
+  changes: { base: 'refs/heads/main' },
+  diff: ''
+});

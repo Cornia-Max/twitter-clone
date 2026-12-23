@@ -6,7 +6,7 @@ import { bus } from '@/kernel/bus';
 import { contributeBrief } from '@/world/brief';
 import { startAsks } from './asks';
 import { startBills } from './bills';
-import { startDays } from './daily';
+import { startAway, startDays } from './daily';
 import { arrived, lookIn, startLooking } from './look';
 import { showSign } from './notice';
 import { running } from './state';
@@ -14,10 +14,10 @@ import { startStop } from './stop';
 import { startTalks } from './talks';
 import type { Unsubscribe } from '@/contracts/common';
 
-export { answerAsk, answerFreely } from './asks';
+export { answerAsk, answerFreely, letDecide } from './asks';
 export { payer } from './bills';
 export { talkTo } from './chat';
-export { dayText, sumOf } from './daily';
+export { dayText, sawIt, sumOf, sumSince } from './daily';
 export { goodLimits } from './limits';
 export { arrived, shareLimit, shareSpent } from './look';
 export { pathOf } from './notice';
@@ -27,13 +27,16 @@ export {
   addRule,
   dropRule,
   keepMine,
+  limitsFor,
   mayTakeBack,
+  setAccept,
   setLimits,
   startPilot,
   stopAll,
   stopPilot,
   takeBack,
-  teach
+  teach,
+  turn
 } from './stop';
 export { talkMatter } from './talks';
 export type * from './types';
@@ -54,6 +57,7 @@ export function startAutopilot(): Unsubscribe[] {
     ...startTalks(),
     ...startBills(),
     ...startDays(),
+    startAway(),
     ...startLooking(),
     bus.on('agreement.changed', () => arrived()),
     bus.on('customer.changed', () => arrived()),

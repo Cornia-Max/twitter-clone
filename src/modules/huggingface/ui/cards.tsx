@@ -4,7 +4,7 @@ import { SimMark } from '@/ui/sim-mark';
 import { likesOf, ownerAvatar } from '../engine/repos';
 import { lastMonth, trendingAt } from '../engine/growth';
 import { pipelineOf } from '../engine/card';
-import { pathOf } from '../engine/state';
+import { grantOf, pathOf } from '../engine/state';
 import { taskOf } from '../data/facets';
 import { time } from '../data/api';
 import { A, card, Dot, Face, Icon, mono, Time } from './kit';
@@ -116,7 +116,8 @@ export function fromRecord(repo: RepoRecord, now: Ms): Listed {
     emoji: meta.emoji,
     colours: [meta.colorFrom ?? 'gray', meta.colorTo ?? 'gray'],
     about: meta.short,
-    stage: repo.disabled ? 'PAUSED' : meta.sdk === 'static' ? 'RUNNING' : 'PAUSED'
+    hardware: grantOf(repo.key)?.hardware,
+    stage: repo.disabled || meta.sdk === 'docker' ? 'PAUSED' : meta.sdk === 'static' ? 'RUNNING' : 'SLEEPING'
   };
 }
 

@@ -14,7 +14,7 @@ export function floorCents(input: { worthCents: Cents; share: number; listed: bo
   return Math.round(part * factor);
 }
 
-export type ApprovalKind = 'board' | 'holders' | 'competition' | 'investment';
+export type ApprovalKind = 'own' | 'board' | 'holders' | 'competition' | 'investment';
 
 export interface Requirement {
   kind: ApprovalKind;
@@ -97,13 +97,26 @@ export interface DealFacts {
   sector?: Sector;
   targetCountry?: string;
   buyerCountry: string;
+  /** The board of the company that buys, when it has to agree first. */
+  ownBoard?: string;
 }
 
 export function requirements(facts: DealFacts): Requirement[] {
   const { priceCents, after, listed, small, sector, targetCountry = 'US', buyerCountry } = facts;
-  if (small) return [];
+  const own: Requirement[] = facts.ownBoard
+    ? [
+        {
+          kind: 'own',
+          body: facts.ownBoard,
+          days: 2,
+          why: 'the price is above what its head may decide alone'
+        }
+      ]
+    : [];
+  if (small) return own;
   const control = after > 0.5;
   const list: Requirement[] = [
+    ...own,
     {
       kind: 'board',
       body: 'Board of directors',

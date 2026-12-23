@@ -6,6 +6,7 @@ import {
   DoorOpen,
   MapPin,
   MessageSquare,
+  Plane,
   Receipt,
   Send,
   Users,
@@ -21,6 +22,7 @@ import { getActor } from '@/world/actors';
 import { sms } from '@/world/comms';
 import { usd } from '@/world/money';
 import { numberOf, textAbout } from '../engine/contact';
+import { metresBetween } from '../engine/geo';
 import { dateTime, spanText, timeOf } from '../engine/localtime';
 import { enterVisit } from '../engine/scene';
 import { currentPlace, homePlace, outside } from '../engine/state';
@@ -484,6 +486,17 @@ export function VisitSheet({
               Directions
             </Pill>
           )}
+          {ready.state !== 'ready' &&
+            !visit.byVideo &&
+            visit.status === 'open' &&
+            metresBetween(visit.place, currentPlace()) > 200_000 && (
+              <Pill
+                icon={<Plane size={17} />}
+                onClick={() => openApp('outside', `/travel/new?visit=${visit.id}`)}
+              >
+                Plan the trip
+              </Pill>
+            )}
           {reachable.slice(0, 1).map((actorId) => (
             <Pill key={actorId} icon={<MessageSquare size={17} />} onClick={() => setWritingTo(actorId)}>
               Message

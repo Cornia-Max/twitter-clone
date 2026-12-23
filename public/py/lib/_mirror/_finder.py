@@ -5,8 +5,9 @@ packages (torch and friends) from this site, the rest from the Pyodide distribut
 import importlib
 import importlib.machinery
 import importlib.metadata
+import importlib.util
 import io
-import json
+from json import dumps, loads  # Its own: a program may replace what is in the module.
 import os
 import re
 import sys
@@ -32,6 +33,8 @@ _lock = {}
 _providers = {}
 _fetched = set()
 _refused = {}
+#: (distribution, version) -> what PyPI says about it
+_releases = {}
 #: What the wheels loaded so far depend on: distribution -> version specifiers
 _required = {}
 #: The same by the library that needs it: distribution -> distributions
@@ -45,11 +48,17 @@ def normalize(name):
 #: The Hugging Face libraries are the real ones from PyPI; public/py/stack/_stack connects them to this world.
 _STACK = {'transformers', 'tokenizers', 'datasets', 'huggingface_hub', 'safetensors', 'accelerate', 'peft', 'trl', 'evaluate',
           'bitsandbytes', 'lm_eval', 'sentence_transformers', 'unsloth', 'vllm', 'wandb', 'tensorboard', 'tensorboardX',
-          'gradio', 'diffusers', 'timm'}
+          'gradio', 'diffusers', 'timm', 'torchvision'}
 
 
 #: Imported by packages of the Pyodide distribution that do not declare them.
 _NEEDED = {'pandas', 'pyarrow', 'requests', 'packaging', 'typing-extensions', 'pyyaml', 'tqdm', 'regex', 'setuptools', 'six'}
+
+#: Libraries use these where they are, and do without them where they are not.
+_CHOSEN = {'gradio', 'unsloth', 'vllm', 'wandb'}
+
+#: Only Python files, but they are nothing without the compiled half of PyTorch.
+_NO_USE = {'torchao', 'xformers', 'flash-attn', 'triton', 'apex'}
 
 
 def set_packages(pip):
@@ -96,6 +105,30 @@ def _own(name):
     return owns(name)
 
 
+def _folder_only(name):
+    found = importlib.machinery.PathFinder.find_spec(name, sys.path)
+    return found is not None and found.origin is None and found.submodule_search_locations is not None
+
+
+class Hidden(ModuleNotFoundError):
+    """This interpreter has it, the machine has not."""
+
+
+Hidden.__name__ = Hidden.__qualname__ = 'ModuleNotFoundError'
+Hidden.__module__ = 'builtins'
+
+
+def _find_spec(name, package=None):
+    """importlib.util.find_spec: 'not there' is an answer, not an error."""
+    try:
+        return _real_find_spec(name, package)
+    except Hidden:
+        return None
+
+
+_real_find_spec = importlib.util.find_spec
+
+
 class Gate(importlib.metadata.DistributionFinder):
     """First on the path: hides packages this interpreter has but the machine has not."""
 
@@ -103,16 +136,24 @@ class Gate(importlib.metadata.DistributionFinder):
         if path is not None or name.startswith('_') or name in sys.stdlib_module_names:
             return None
         dist = _ALIASES.get(name) or _providers.get(name) or (normalize(name) if _own(name) else None)
-        if dist and not _installed(dist) and not _asked_by_library():
-            raise ModuleNotFoundError(f'No module named {name!r}', name=name)
-        if name in _STACK:
+        if dist and not _installed(dist) and (name in _CHOSEN or not _asked_by_library()):
+            raise Hidden(f'No module named {name!r}', name=name)
+        if name in ('anyio', 'pyarrow'):
+            import _stack
+            _stack.install()
+        elif name in _STACK:
             # These take a while to import. The terminal keeps the last name to tell what it waits for.
             import _mirror_js
             _mirror_js.progress(f'Loading {name}')
             _mirror_js.progress('')
             import _stack
-            _stack.install()  # Its finder takes the place behind this one, so it sees this very import.
-        return None
+            _stack.install()
+        # A plain folder of that name, like the ./wandb of an earlier run, must not hide a package that is not here yet.
+        if _folder_only(name):
+            _provide(name)
+            importlib.invalidate_caches()
+        # Its finder sits behind this one, but an import that has already begun does not see a finder that is new.
+        return sys.modules['_stack'].Adjuster().find_spec(name) if '_stack' in sys.modules else None
 
     def find_distributions(self, context=importlib.metadata.DistributionFinder.Context()):
         """Versions as pip lists them, whether or not the files were needed already."""
@@ -178,13 +219,19 @@ def _provide(name):
                 if importlib.machinery.PathFinder.find_spec(name, sys.path):
                     return True
         return dist in _required and dist not in _fetched and _wheel(dist)
-    # Import names that differ from the project's name: look into what was installed by hand, newest first.
+    # Import names that differ from the project's name: ask what was installed by hand, newest first.
     for other in reversed(_mirror.host().get('added', [])):
         other = normalize(other)
-        if other not in _fetched and other not in _lock and not _own(other.replace('-', '_')) and _wheel(other):
-            if importlib.machinery.PathFinder.find_spec(name, sys.path):
-                return True
+        if other in _pip and other not in _fetched and other not in _lock and name in _modules(other):
+            return _wheel(other)
     return False
+
+
+def _modules(dist):
+    try:
+        return (_release(dist, _pip[dist].partition('+')[0]) or {}).get('modules') or ()
+    except Exception:
+        return ()
 
 
 def fetch_own(name):
@@ -248,16 +295,27 @@ def _note_requirements(archive):
             needs.append(normalize(found[1]))
 
 
-def _fitting(info, specifiers):
-    """The newest release that satisfies what the library asked for; None when that is the newest of all."""
-    if '<' not in specifiers and '=' not in specifiers.replace('>=', ''):
-        return None
+def _ask(what, **query):
+    """What this site's reader of PyPI knows: the same source pip has here."""
+    from urllib.parse import urlencode
+    return loads(_download(f'/api/mirror/pypi/{what}?{urlencode(query)}'))
+
+
+def _release(dist, version):
+    key = dist, version
+    if key not in _releases:
+        _releases[key] = _ask('release', name=dist, version=version)
+    return _releases[key]
+
+
+def _newest(dist, specifiers):
+    """The newest release that satisfies what the library asked for."""
     from packaging.specifiers import SpecifierSet
     from packaging.version import InvalidVersion, Version
     allowed, found = SpecifierSet(specifiers), []
-    for text, files in info['releases'].items():
+    for text in (_ask('project', name=dist) or {'versions': []})['versions']:
         try:
-            if files and Version(text) in allowed:
+            if Version(text) in allowed:
                 found.append(Version(text))
         except InvalidVersion:
             continue
@@ -277,39 +335,52 @@ def _download(url):
             time.sleep(wait)
 
 
+def _unpack_source(data, where):
+    """A project that only publishes its source. Without compiled parts that is all there is to install."""
+    import tarfile
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        files = [m for m in archive.getmembers() if m.isfile()]
+        if any(m.name.endswith(('.c', '.cc', '.cpp', '.pyx', '.rs', '.f90')) for m in files):
+            return False
+        inner = [(m, m.name.partition('/')[2]) for m in files]
+        if any(name.startswith('src/') and name.endswith('.py') for _, name in inner):
+            inner = [(m, name[4:]) for m, name in inner if name.startswith('src/')]
+        packages = {name.partition('/')[0] for _, name in inner if name.count('/') == 1 and name.endswith('/__init__.py')}
+        for member, name in inner:
+            top, slash, _ = name.partition('/')
+            if top in packages if slash else top.endswith('.py') and top not in ('setup.py', 'conftest.py'):
+                path = os.path.join(where, *(part for part in name.split('/') if part not in ('..', '')))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'wb') as file:
+                    file.write(archive.extractfile(member).read())
+    return True
+
+
 def _wheel(dist):
     """Installs a pure-Python wheel from PyPI. Compiled ones cannot run in a browser."""
     import _mirror_js
-    if dist in _fetched:
-        return False
-    if dist in _refused:
+    if dist in _fetched or dist in _refused:
         return False
     version = _pip.get(dist, '').partition('+')[0]
     # Libraries try things they can do without. Only what a program itself imports is worth a message.
     quiet = '_stack' in sys.modules and _asked_by_library()
     _mirror_js.progress(f'Loading {dist}')
     try:
-        path = f'{dist}/{version}/json' if version else f'{dist}/json'
-        info = json.loads(_download(f'https://pypi.org/pypi/{path}'))
-        older = '' if version else _fitting(info, _required.get(dist, ''))
-        if older and older != info['info']['version']:
-            info = json.loads(_download(f'https://pypi.org/pypi/{dist}/{older}/json'))
-        wheels = [f for f in info['urls'] if f['packagetype'] == 'bdist_wheel']
-        fits = [f for f in wheels if re.search(r'-(py3|py2\.py3|py3\d*|cp3\d+)-none-any\.whl$', f['filename']) or
-                'cp314-pyemscripten_2026_0_wasm32' in f['filename']]
-        if not fits and dist in _STACK:
-            from _stack import wheels
-            if wheels.install(dist, info, SITE):
-                _fetched.add(dist)
-                importlib.invalidate_caches()
-                return True
-        if not fits:
+        version = version or _newest(dist, _required.get(dist, ''))
+        file = _release(dist, version) if version else None
+        name = file['filename'] if file else ''
+        if dist in _NO_USE:
+            name = ''
+        if name.endswith('-none-any.whl'):
+            _unpack(_download(file['url']), SITE)
+        elif name.endswith('.tar.gz') and _unpack_source(_download(file['url']), SITE):
+            pass
+        elif not (dist in _STACK and _stacked(dist, version)):
             _refused[dist] = True
             if not quiet:
-                print(f'[mirrorworld] {dist} {version} contains compiled code and cannot be imported in the browser.',
+                print(f'[mirrorworld] {dist} {version or ""} works on compiled code and cannot be imported in the browser.',
                       file=sys.stderr)
             return False
-        _unpack(_download(fits[0]['url']), SITE)
     except Exception as error:
         reason = 'pypi.org cannot be reached' if 'XMLHttpRequest' in str(error) else error
         # What is installed on the machine is there: the reason has to be told, whoever asked for it.
@@ -321,6 +392,12 @@ def _wheel(dist):
     _fetched.add(dist)
     importlib.invalidate_caches()
     return True
+
+
+def _stacked(dist, version):
+    """The Python part of a wheel whose compiled part public/py/stack replaces."""
+    from _stack import wheels
+    return wheels.install(dist, version, SITE)
 
 
 def wanted(code, folder):
@@ -358,12 +435,13 @@ def loaded(names):
 
 def install():
     import _mirror_js
-    _lock.update(json.loads(_mirror_js.lock))
+    _lock.update(loads(_mirror_js.lock))
     for name, package in _lock.items():
         if name.endswith('-tests'):
             continue
         for module in package['imports']:
             _providers.setdefault(module.partition('.')[0], name)
     _fetched.update(['numpy', 'torch', '_mirror'])
+    importlib.util.find_spec = _find_spec
     sys.meta_path.insert(0, Gate())
     sys.meta_path.append(Fetcher())

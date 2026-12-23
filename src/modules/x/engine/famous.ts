@@ -1,6 +1,7 @@
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { converse, strikesOf } from '@/world/actors';
 import { officeOf, officialOf } from '@/world/governments';
 import { attentionOf } from '@/world/governments/voice';
@@ -10,7 +11,7 @@ import { CATALOGUE } from './catalogue';
 import { onClaudeTask } from './claude-task';
 import { collectVotes } from './consequences';
 import { addWave, finalMetrics } from './metrics';
-import { seePictures, withPictures } from './pictures';
+import { makePiece, seePictures, withPictures } from './pictures';
 import {
   ancestorsOf,
   bystanderWave,
@@ -28,6 +29,7 @@ import { lookup } from './sync';
 import { topicOf } from './topics';
 import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { SocialService } from '@/contracts/social';
 import type { StoredAccount, StoredPost } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -88,6 +90,8 @@ export function callReal(post: StoredPost): void {
           schedule('x.real', { postId: post.id, realId: found.id }, { in: chaos.float(20, 90) * SECOND });
       });
   for (const real of realTargets(post)) {
+    // Companies and stars are asked all at once by the `brands` module, or each of them would answer twice.
+    if (tryService('brands')?.hears(real.handle)) continue;
     const actor = actorOfAccount(real);
     if (
       actor &&
@@ -119,6 +123,7 @@ export function inviteGuests(
   post: StoredPost,
   reaction: { views: number; start: Ms; tau: Ms; pull: number }
 ): void {
+  if (tryService('brands')) return;
   const { views, start, tau, pull } = reaction;
   const size = Math.log10(views + 1);
   const named = namedIn(post.text);
@@ -173,15 +178,17 @@ async function speak(
 function publish(
   post: StoredPost,
   real: StoredAccount,
-  said: { text: string; when: Ms },
-  quote: boolean
-): void {
-  const { text, when } = said;
+  said: { text: string; when: Ms; picture?: string },
+  quote: boolean,
+  /** The post in the same thread they answer instead. */
+  parent?: StoredPost
+): Id {
+  const { text, when, picture } = said;
   const reply = writtenPost({
     author: real,
     text,
     at: when,
-    ...(quote ? { quoteId: post.id } : { replyTo: post })
+    ...(quote ? { quoteId: post.id } : { replyTo: parent ?? post })
   });
   reply.waves = [
     bystanderWave({
@@ -192,12 +199,15 @@ function publish(
       seed: reply.id
     })
   ];
+  if (picture) reply.making = true;
   putPosts([reply]);
+  if (picture) makePiece(reply.id, { picture });
   schedule(
     'x.arrive',
-    { accountId: post.authorId, postId: reply.id, kind: quote ? 'quote' : 'reply' },
+    { accountId: post.authorId, postId: reply.id, kind: quote ? 'quote' : parent ? 'mention' : 'reply' },
     { at: when }
   );
+  if (parent) return reply.id;
   // Their followers now see the player's post too.
   const views = Math.round(real.followers * chaos.float(0.0015, 0.008));
   const wave = { at: when, tau: 3 * HOUR, views, likes: Math.round(views * chaos.float(0.004, 0.015)) };
@@ -206,7 +216,7 @@ function publish(
     collectVotes(p, wave);
   });
   addPulse({ at: when, weight: pulseWeight(views), mood: 0.2 });
-  if (views < 1500) return;
+  if (views < 1500) return reply.id;
   const because = `@${real.handle} (${real.name}) just ${quote ? 'quoted' : 'answered'} it with "${text.slice(0, 200)}", and their followers pour in: many talk about that, take sides, or want a piece of the attention.`;
   for (const [count, wait] of views > 40_000
     ? [
@@ -226,7 +236,31 @@ function publish(
       importance: clamp(0.12 + (Math.log10(real.followers) - 6) * 0.1, 0.1, 0.4),
       tags: ['x', real.handle]
     });
+  return reply.id;
 }
+
+/** The same for somebody whose words were written elsewhere, see `SocialService.comeBy`. */
+export const comeBy: SocialService['comeBy'] = ({
+  postId,
+  accountId,
+  handle,
+  does,
+  text,
+  toPostId,
+  picture,
+  at
+}) => {
+  const post = storedPost(postId);
+  const real = findAccount(handle);
+  if (!post || !real || real.isPlayer || post.status !== 'live') return undefined;
+  if (does === 'reply' || does === 'quote')
+    return text
+      ? publish(post, real, { text, when: at, picture }, does === 'quote', storedPost(toPostId))
+      : undefined;
+  if (does === 'follow') schedule('x.follow', { accountId, byId: real.id, postId }, { at });
+  else schedule('x.engage', { accountId, postId, kind: does, actorIds: [real.id] }, { at });
+  return undefined;
+};
 
 async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void> {
   const post = storedPost(postId);

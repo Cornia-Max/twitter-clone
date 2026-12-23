@@ -10,6 +10,7 @@ import { mimeOf } from '@/ui/mime';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { freePath } from '@/ui/phone-files';
 import { mail, mailArrives } from '@/world/comms';
+import { senderName } from '@/world/inname';
 import { isAddress, sameMailbox } from './addresses';
 import {
   escapeHtml,
@@ -54,7 +55,7 @@ export function sendersOf(account: SimAccount): EmailAddress[] {
   const aliases = [
     ...(workspaceOf(account)?.aliases ?? []),
     ...((account.data?.aliases as string[] | undefined) ?? [])
-  ].map((email) => ({ name: account.displayName, email }));
+  ].map((email) => ({ name: senderName(account, email), email }));
   const all = [{ name: account.displayName, email: account.email ?? '' }, ...sendAs, ...aliases];
   return all.sort((a, b) => Number(b.email === defaultFrom) - Number(a.email === defaultFrom));
 }
