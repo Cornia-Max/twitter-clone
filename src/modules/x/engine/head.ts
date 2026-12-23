@@ -20,6 +20,8 @@ import type { StoredAccount } from './types';
 
 const RUSH: Ms = 1.2 * DAY;
 const LATER: Ms = 16 * DAY;
+/** The first ones come with a name if Claude knows the place by then; nobody else waits for that. */
+const PATIENCE: Ms = 40_000;
 /** What a verified organisation gives its people on X: the blue check and its own logo next to the name. */
 function wear(place: StoredAccount, own: StoredAccount): void {
   if (own.affiliation || !['gold', 'grey'].includes(place.verified)) return;
@@ -58,9 +60,11 @@ async function follow(placeId: Id): Promise<void> {
   if (!place || !isBrought(place) || holdingOf(placeId)?.parent || place.followers < KNOWN) return;
   if (life.get().heads[placeId] || asked.has(placeId) || !personalAccount()) return;
   asked.add(placeId);
-  const fans = await comeUnder(placeId, { count: 7, seed: 'head' })
-    .catch(() => undefined)
-    .finally(() => asked.delete(placeId));
+  const fans = await Promise.race([
+    comeUnder(placeId, { count: 7, seed: 'head' }).catch(() => undefined),
+    new Promise<undefined>((late) => setTimeout(late, PATIENCE))
+  ]);
+  asked.delete(placeId);
   const own = personalAccount();
   if (!own || life.get().heads[placeId] || !accountOfCompany(placeId)) return;
   const r = rng(`head:${placeId}:${own.id}`);

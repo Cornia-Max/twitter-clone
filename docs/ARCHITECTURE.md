@@ -387,6 +387,15 @@ and disappears otherwise. An app where fans may speak up joins with `addFanPlace
 nobody: only people who have really paid or had to do with it can become fans of it. Who governs has as many supporters as
 opponents, by the same words for every party and country.
 
+### The head of a well-known place
+
+Whoever is put at the head of a place everybody knows is known for it. `x/engine/head.ts` brings the followers: a rush of
+1.8 to 4 % of the place's own within a day, a trickle for two weeks, the place's badge next to the name, and with the
+chair some of it goes again. A quarter of those who follow the place also read what its head posts under their own name
+(`Standing.office`, `withinReach()`); they read and like, but cannot unfollow. LinkedIn works out the same from `seats`
+(`ownFollowers`, `placeFollowers` in `people/engine/network.ts`). Use `addFollowers(account, amount, at, tau, {placeId})`
+for people who come because of a place: a reply speed chosen by the player does not hurry them.
+
 ### Hands
 
 Whoever says "I'll do it" on a chat really does it, at a computer of their own (`src/world/hands`, contract in `src/contracts/hands.ts`). Nobody has to: it is one power among others (`at_computer`), and they can say no, later, or not for free.

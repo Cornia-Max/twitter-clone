@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { mirror } from '@/mirror';
+import * as fans from '@/world/fans';
 import { setHolding } from '@/world/holdings';
 import { accountById, me, saveProfile } from './accounts';
 import { companyAccount } from './companies';
@@ -52,7 +53,10 @@ beforeEach(async () => {
     handle.toLowerCase() === 'deepseek_ai' ? lab : null
   );
 });
-afterEach(closeTestWorld);
+afterEach(() => {
+  vi.useRealTimers();
+  closeTestWorld();
+});
 
 it('is followed for the chair in the first days, and by more over the weeks', async () => {
   const own = me()!.id;
@@ -108,6 +112,16 @@ it('gives it to somebody who sat there before this was thought of', async () => 
   expect(state.life.get().heads).not.toEqual({});
   expect(state.accounts.get().byId[own].growth!.length).toBeGreaterThan(0);
   next.closeTestWorld();
+});
+
+it('does not wait for an answer about the place that never comes', async () => {
+  vi.spyOn(fans, 'comeUnder').mockReturnValue(new Promise(() => {}));
+  const own = me()!.id;
+  vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true });
+  await chair(true);
+  expect(onTheWay(own)).toBeLessThan(5);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(onTheWay(own)).toBeGreaterThan(18_000);
 });
 
 it('is read by those who follow the place, who are not counted as followers', async () => {
